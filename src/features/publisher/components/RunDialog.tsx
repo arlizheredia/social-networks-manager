@@ -147,7 +147,7 @@ function Auto({ R, e }: { R: RunState; e: HistoryEntry }) {
       {R.retry && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-warn-container p-3 text-warn">
           <Icon name="autorenew" />
-          <div className="flex-1"><b>{R.retry.reason}</b><div className="text-xs">Reintento {R.retry.n} de {R.retry.max} en {Math.max(0, Math.ceil((R.retry.until - now) / 1000))} s. Si no se resuelve, se detendrá por completo.</div></div>
+          <div className="flex-1"><b>{R.retry.reason}</b><div className="text-xs">{R.retry.max ? <>Reintento {R.retry.n} de {R.retry.max} en {Math.max(0, Math.ceil((R.retry.until - now) / 1000))} s. Si no se resuelve, se detendrá por completo.</> : <>Reintento {R.retry.n} en {Math.max(0, Math.ceil((R.retry.until - now) / 1000))} s. La difusión sigue sola cuando vuelva la conexión: no hace falta que estés delante.</>}</div></div>
           <Button size="sm" variant="tonal" icon="refresh" onClick={() => retryNow()}>Reintentar ahora</Button>
         </div>
       )}

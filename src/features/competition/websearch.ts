@@ -3,7 +3,9 @@
  * normal) por cada provincia y tipo de negocio, lee los sitios encontrados y la IA de la app (local) decide cuáles son
  * competidores y rellena su ficha. Los nuevos quedan «por confirmar»: el usuario los confirma o los descarta.
  */
-import { onPublisherProgress, publisherCommand, useExtension } from '@/features/extension/bridge'
+import { onPublisherProgress, publisherCommand, publisherCommandRetry as retryCmd, useExtension } from '@/features/extension/bridge'
+/** Búsquedas y lecturas con reintentos ante problemas de conexión. */
+const publisherCommandRetry = (cmd: string, job?: unknown, timeoutMs?: number, onWait?: (msg: string) => void) => retryCmd(cmd, job, timeoutMs, onWait, publisherCommand)
 import { generate, parseJsonLoose, useAI } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
@@ -149,7 +151,7 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   step(`Buscando «${c.name}» en Google…`, 5)
   const offP = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 5 + (45 * (+m[1] - 1)) / +m[2] : undefined) })
   let r: Awaited<ReturnType<typeof publisherCommand>>
-  try { r = await publisherCommand('search', { queries, parallel: 2 }, 5 * 60_000) } finally { offP() }
+  try { r = await publisherCommandRetry('search', { queries, parallel: 2 }, 5 * 60_000, (msg) => step(msg)) } finally { offP() }
   const all = (r.results as SearchHit[]) || []
   const keys = names.map((n) => normL(n)), flat = (x: string) => normL(x).replace(/[^a-z0-9]/g, '')
   const refs = (c.refUrls || []).filter((u) => /^https?:\/\//.test(u))
@@ -169,7 +171,7 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   ]
   if (sites.length) {
     step(refs.length ? `Leyendo las direcciones de referencia de ${c.name}…` : `Leyendo el sitio de ${c.name}…`, 60)
-    const rs = await publisherCommand('sites', { sites, perSite: 5 }, 6 * 60_000)
+    const rs = await publisherCommandRetry('sites', { sites, perSite: 5 }, 6 * 60_000, (msg) => step(msg))
     if (rs.ok) ps = ((rs.sites as { key: string; pages: SitePage[] }[]) || []).flatMap((x) => x.pages || [])
   }
   step('Actualizando la ficha…', 95)
@@ -189,7 +191,7 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   if (!targets.length) return { list, deepened: [] }
   const qOf = (c: Competitor) => `"${c.name}" combos precios contenido libras Zelle opiniones`
   step(`Buscando en Google datos de ${targets.length} competidor${targets.length === 1 ? '' : 'es'}…`, 92)
-  const r = await publisherCommand('search', { queries: targets.map(qOf), parallel: 2 }, 8 * 60_000)
+  const r = await publisherCommandRetry('search', { queries: targets.map(qOf), parallel: 2 }, 8 * 60_000, (msg) => step(msg))
   const hits = ((r.results as SearchHit[]) || [])
   const domOf = (c: Competitor) => (c.url ? rootDomain(host(c.url)) : '')
   const mine = (c: Competitor) => hits.filter((h) => h.query === qOf(c) && ((domOf(c) && rootDomain(host(h.url)) === domOf(c)) || normL(h.title + ' ' + h.snippet).includes(normL(c.name))))
@@ -198,7 +200,7 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   let pages = new Map<string, SitePage[]>()
   if (sites.length) {
     step('Leyendo las páginas de combos y precios de la competencia…', 95)
-    const rs = await publisherCommand('sites', { sites, perSite: 5 }, 8 * 60_000)
+    const rs = await publisherCommandRetry('sites', { sites, perSite: 5 }, 8 * 60_000, (msg) => step(msg))
     if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
   }
   const deepened: string[] = []
@@ -235,7 +237,7 @@ export async function researchOnWeb(opts: {
   // la extensión avisa «Buscando en Google (2 de 4)…»: de ahí sale el porcentaje de la búsqueda
   const offP = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 2 + (50 * (+m[1] - 1)) / +m[2] : undefined) })
   let r: Awaited<ReturnType<typeof publisherCommand>>
-  try { r = await publisherCommand('search', { queries: [...bq, ...cq], parallel: 2 }, 12 * 60_000) } finally { offP() }
+  try { r = await publisherCommandRetry('search', { queries: [...bq, ...cq], parallel: 2 }, 12 * 60_000, (msg) => step(msg)) } finally { offP() }
   const hits = (r.results as SearchHit[]) || []
   if (!hits.length) return { ...none, blocked: !!r.blocked, error: String(r.error || 'Google no devolvió resultados.') }
   const bk = opts.brandKeys.map((k) => k.replace(/[^a-z0-9]/g, '')).filter((k) => k.length >= 4)
@@ -264,7 +266,7 @@ export async function researchOnWeb(opts: {
     let readN = 0
     const offS = onPublisherProgress((t) => { if (/^Leyendo /.test(t)) { readN++; step(t, 55 + Math.min(23, (23 * readN) / Math.max(1, sites.length * 1.5))) } })
     let rs: Awaited<ReturnType<typeof publisherCommand>>
-    try { rs = await publisherCommand('sites', { sites, perSite: 2 }, 8 * 60_000) } finally { offS() }
+    try { rs = await publisherCommandRetry('sites', { sites, perSite: 2 }, 8 * 60_000, (msg) => step(msg)) } finally { offS() }
     if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
   }
   /* ---- ficha de la marca ---- */

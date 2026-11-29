@@ -346,8 +346,13 @@ export const closeTrackWin = () => useTR.setState((s) => (s.win && s.runs.includ
 const NO_RETRY = /no está instalada|Enlace no admitido|no admitido|no responde\. Instálala/i
 const isRetryable = (e: Error) => !!e && e.name !== 'AbortError' && !NO_RETRY.test(e.message || '')
 const isFatal = (e: Error) => /no está instalada|no responde\. Instálala/i.test(e?.message || '')
-const retryDelay = (n: number, base: number) => Math.min(300000, base * 1000 * Math.pow(2, n - 1))
+const retryDelay = (n: number, base: number) => Math.min(300000, base * 1000 * Math.pow(2, Math.min(10, n - 1)))
+/** Fallos de conexión (sin Internet, red, tiempo agotado, extensión sin responder): se reintentan sin límite. */
+const NET_ERR = /(red|conexi[oó]n|network|internet|tiempo|timeout|timed out|no respond|sin respuesta|failed to fetch|err_|desconect|offline|se cerr[oó] la conexi)/i
+export const isNetError = (e: Error) => !navigator.onLine || NET_ERR.test(e?.message || '')
 export const retryNow = (tid = useTR.getState().running) => { if (tid) ctl(tid).retryNow = true }
+// al volver la conexión, los seguimientos que esperaban reintentan en el acto
+if (typeof window !== 'undefined') window.addEventListener('online', () => CTL.forEach((c) => { c.retryNow = true }))
 
 function uniqueIds(parsed: Parsed, postId: string) {
   const fix = (v: string) => (v && /^(x|local)-/.test(v) ? postId + '-' + v : v)
@@ -467,7 +472,7 @@ export async function runTracking(tid: string) {
   const roundStart = new Date().toISOString()
   await putTracking(t)
   const opts = extOpts(), gap = opts.gap * 1000
-  let last = 0
+  let last = 0, failsInRow = 0
   const save = () => { const now = Date.now(); if (now - last > 1500) { last = now; DB.put('trackings', t).catch(() => {}) } bump() }
 
   for (const id of t.postIds) {
@@ -530,9 +535,11 @@ export async function runTracking(tid: string) {
         } catch (err) {
           const e = err as Error & { exhausted?: boolean; attempts?: number }
           if (e.name === 'AbortError' || RUN.stopReq || !isRetryable(e)) throw e
-          if (attempt >= opts.retries) { e.exhausted = true; e.attempts = attempt; throw e }
+          // los problemas de conexión no agotan los reintentos: se espera (cada vez más, hasta 5 min) y se sigue solo
+          const net = isNetError(e)
+          if (!net && attempt >= opts.retries) { e.exhausted = true; e.attempts = attempt; throw e }
           const ms = retryDelay(attempt, opts.retryBase)
-          it.retry = { attempt: attempt + 1, max: opts.retries, error: e.message, left: Math.ceil(ms / 1000) }
+          it.retry = { attempt: attempt + 1, max: net ? 0 : opts.retries, error: e.message, left: Math.ceil(ms / 1000) }
           Object.assign(it, { phase: 'retry', count: 0, total: null })
           await DB.put('trackings', t).catch(() => {})
           const end = Date.now() + ms
@@ -565,9 +572,12 @@ export async function runTracking(tid: string) {
       else {
         it.status = 'error'; it.diag = e.diag || null
         it.error = e.exhausted ? `${e.message} (sin éxito tras ${countTxt(e.attempts!, 'intento', 'intentos')})` : e.message
-        if (e.exhausted || isFatal(e)) { RUN.stopReq = true; RUN.halt = { post: postLabel(p), error: it.error } }
+        // una publicación que falla se marca y se sigue con las demás; si fallan dos seguidas (p. ej. sesión cerrada), se detiene
+        failsInRow++
+        if (isFatal(e) || failsInRow >= 2) { RUN.stopReq = true; RUN.halt = { post: postLabel(p), error: it.error } }
       }
     }
+    if (it.status === 'done') failsInRow = 0
     delete it.retry
     it.phase = ''
     await putTracking(t)

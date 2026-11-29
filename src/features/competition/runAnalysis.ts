@@ -7,6 +7,7 @@ import { alertBox, toast } from '@/components/ui'
 import { useExtension } from '@/features/extension/bridge'
 import { useTR } from '@/features/comments/tracking'
 import { SITE_AUDIT_VERSION, versionAtLeast } from './siteAudit'
+import { waitOnline } from '@/lib/retry'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
 import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport } from './store'
@@ -26,6 +27,8 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     // búsqueda en Internet (Google, anuncios, Telegram) con las provincias del análisis
     let bp = brand, cs = competitors
     let webInfo: CompModel['webInfo']
+    // sin conexión: se espera a que vuelva (hasta 30 min) antes de buscar en Internet; el análisis sigue solo
+    if (withWeb && !navigator.onLine) { setStep('Sin conexión a Internet: el análisis sigue solo cuando vuelva…', 1); await waitOnline(30 * 60_000) }
     if (withWeb) {
       try {
         const r = await runResearch((x, p) => setStep(x || 'Buscando en Internet…', p == null ? undefined : p * 0.4), { maxAgeMs: 12 * 3600_000, provinces: a.provinces })
@@ -113,7 +116,7 @@ export function useAnalysisScheduler() {
     const tick = async () => {
       if (!alive) return
       if (!useCompHistory.getState().loaded) await loadCompHistory()
-      if (!useTR.getState().loaded) return
+      if (!useTR.getState().loaded || !navigator.onLine) return
       const run = useCompRun.getState()
       if (run.step || run.research || asking) return
       const now = Date.now()

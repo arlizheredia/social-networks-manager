@@ -5,7 +5,9 @@
  * - Canales públicos de Telegram (vista web t.me/s/…): catálogos, precios y combos que publican.
  * Todo se lee con la extensión (sin iniciar sesión en esos sitios).
  */
-import { publisherCommand, onPublisherProgress, useExtension } from '@/features/extension/bridge'
+import { publisherCommand, publisherCommandRetry as retryCmd, onPublisherProgress, useExtension } from '@/features/extension/bridge'
+/** Búsquedas y lecturas con reintentos ante problemas de conexión. */
+const publisherCommandRetry = (cmd: string, job?: unknown, timeoutMs?: number, onWait?: (msg: string) => void) => retryCmd(cmd, job, timeoutMs, onWait, publisherCommand)
 import { normL } from '@/features/comments/text'
 import { extractCombos } from './combos'
 import { pricedItems, type Province } from './data'
@@ -120,7 +122,7 @@ export async function researchMoreSources(opts: {
     const queries = [`site:t.me combos a domicilio ${provs}`, ...top.slice(0, 3).map((c) => `"${c.name}" telegram`)]
     step('Buscando canales de Telegram…', 3)
     try {
-      const r = await publisherCommand('search', { queries, parallel: 2 }, 6 * 60_000)
+      const r = await publisherCommandRetry('search', { queries, parallel: 2 }, 6 * 60_000)
       ;((r.results as SearchHit[]) || []).forEach((h) => {
         const ch = tgChannel(h.url)
         if (!ch || channels.has(ch.toLowerCase())) return
@@ -142,7 +144,7 @@ export async function researchMoreSources(opts: {
   let readN = 0
   const off = onPublisherProgress((t) => { if (/^Leyendo /.test(t)) { readN++; step(t.replace(/^Leyendo ads:.*/, 'Leyendo la Biblioteca de anuncios…').replace(/^Leyendo tg:/, 'Leyendo el canal de Telegram '), 10 + Math.min(80, (80 * readN) / sites.length)) } })
   let rs: Awaited<ReturnType<typeof publisherCommand>>
-  try { rs = await publisherCommand('sites', { sites, perSite: 1 }, 10 * 60_000) } finally { off() }
+  try { rs = await publisherCommandRetry('sites', { sites, perSite: 1 }, 10 * 60_000) } finally { off() }
   if (!rs.ok) { out.error = String(rs.error || 'No se pudieron leer los anuncios ni Telegram.'); return out }
   const pages = new Map(((rs.sites as { key: string; pages: { title: string; text: string; url: string }[] }[]) || []).map((x) => [x.key, x.pages[0]]))
 

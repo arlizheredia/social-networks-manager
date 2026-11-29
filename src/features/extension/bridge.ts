@@ -6,6 +6,7 @@
  *  - Extracción de comentarios: la app envía {source:'sca-app', type, ...} y recibe {source:'sca-ext', type, ...} (job, progreso, resultados).
  * Ambos anuncian {type:'hello', version} al cargar.
  */
+import { isNetProblem, withNetRetry } from '@/lib/retry'
 import { create } from 'zustand'
 
 export interface ExtensionState {
@@ -62,6 +63,14 @@ export function publisherCommand(cmd: string, job?: unknown, timeoutMs = 10 * 60
     pending.set(id, (res) => { clearTimeout(t); resolve(res ?? { ok: false, error: 'Sin respuesta de la extensión' }) })
     window.postMessage({ src: 'fbp-app', cmd, id, job }, location.origin === 'null' ? '*' : location.origin)
   })
+}
+
+/**
+ * Como `publisherCommand`, pero si falla por la conexión (sin Internet, la extensión o la red sin responder) espera y
+ * reintenta solo (con esperas crecientes): para las búsquedas y lecturas de los procesos automáticos.
+ */
+export function publisherCommandRetry(cmd: string, job?: unknown, timeoutMs = 10 * 60_000, onWait?: (msg: string) => void, send: typeof publisherCommand = publisherCommand) {
+  return withNetRetry(() => send(cmd, job, timeoutMs), { tries: 4, isNetFail: (r) => !r.ok && !r.blocked && (r.step === 'ext' || isNetProblem(r.error)), onWait })
 }
 
 export function onPublisherProgress(l: ProgressListener) {

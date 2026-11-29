@@ -298,14 +298,21 @@ export function clearForm() {
 }
 
 /* ---------- Modo automático ---------- */
-async function retryWait(me: string, reason: string): Promise<boolean> {
+/**
+ * Espera y reintenta. Los problemas de conexión (sin Internet, Facebook o la extensión sin responder) se reintentan sin
+ * límite, cada vez con más espera (hasta 5 min), y se reanuda en cuanto vuelve la conexión: el usuario puede irse y la
+ * difusión sigue sola. Lo que necesita al usuario (sesión de Facebook cerrada) tiene un número máximo de reintentos.
+ */
+async function retryWait(me: string, reason: string, net = false): Promise<boolean> {
   const r = RR(me)!
-  const retries = r.retries + 1, max = getPub().settings.retries
-  if (retries > max) {
+  const retries = r.retries + 1, max = net ? 0 : getPub().settings.retries
+  if (max && retries > max) {
     patchId(me, { retries, stop: true, stopMsg: `${reason} Se agotaron los ${max} reintentos y se ha detenido la publicación. Tu progreso está guardado: pulsa «Continuar» cuando se resuelva.` })
     return false
   }
-  patchId(me, { retries, retry: { n: retries, max, until: Date.now() + getPub().settings.retryEvery * 1000, reason }, phase: 'retry' })
+  const base = getPub().settings.retryEvery * 1000
+  const wait = net ? Math.min(5 * 60_000, base * 2 ** Math.min(6, retries - 1)) : base
+  patchId(me, { retries, retry: { n: retries, max, until: Date.now() + wait, reason }, phase: 'retry' })
   publisherCommand('badge', { text: '↻' }, 3000)
   while (RR(me)?.retry && Date.now() < RR(me)!.retry!.until && !RR(me)!.stop) await wsleep(1000)
   patchId(me, { retry: null })
@@ -320,7 +327,6 @@ export const stopAfterCurrent = (id = S().front) => {
 }
 
 window.addEventListener('online', () => S().runs.forEach((x) => retryNow(x.entryId)))
-window.addEventListener('offline', () => S().runs.forEach((x) => { if (x.autoRunning && !x.stop) patchId(x.entryId, { stop: true, stopMsg: 'Se perdió la conexión a Internet. Pulsa «Continuar» cuando vuelva; tu progreso está guardado.' }) }))
 window.addEventListener('beforeunload', (e) => { if (S().runs.some((x) => x.autoRunning && !x.stop)) { e.preventDefault(); e.returnValue = '' } })
 
 /* Archivos de cada publicación (se copian al empezarla). */
@@ -345,6 +351,7 @@ export async function runAuto(id = S().front ?? '') {
   // el progreso de la extensión es de la publicación que tiene el turno
   const off = onPublisherProgress((step) => { const r = RR(me); if (r && poster === me) set({ step, log: [...r.log, step].slice(-20) }) })
   let blockAlert: { g: string; e: string } | null = null
+  const loadFails = new Map<string, number>()
 
   while (alive() && !cur().stop) {
     let e = runEntry(me)!
@@ -379,11 +386,11 @@ export async function runAuto(id = S().front ?? '') {
         mutateHistory((hs) => { const x = hs.find((h) => h.id === me)!.items[idx]; Object.assign(x, { status: 'skipped', error: 'Ya publicaste aquí hace menos de 24 h', at: Date.now() }) })
         continue
       }
-      if (!navigator.onLine) { release(); poster = null; if (await retryWait(me, 'Sin conexión a Internet.')) continue; break }
+      if (!navigator.onLine) { release(); poster = null; if (await retryWait(me, 'Sin conexión a Internet: se reanuda sola cuando vuelva.', true)) continue; break }
       set({ phase: 'posting', step: 'Comprobando conexión y sesión…', log: [] })
       const f = await checkFb(true)
       if (!alive()) break
-      if (f.state === 'offline') { release(); poster = null; if (await retryWait(me, 'No hay conexión con Facebook.')) continue; break }
+      if (f.state === 'offline') { release(); poster = null; if (await retryWait(me, 'No hay conexión con Facebook: se reintenta sola.', true)) continue; break }
       if (f.state === 'out') { release(); poster = null; if (await retryWait(me, 'No hay ninguna sesión de Facebook iniciada en este navegador.')) continue; break }
       set({ step: 'Preparando…' })
       if (!test) mutateHistory((hs) => { hs.find((h) => h.id === me)!.items[idx].inflight = Date.now() })
@@ -417,9 +424,15 @@ export async function runAuto(id = S().front ?? '') {
         break
       } else if (['login', 'network', 'load'].includes(String(res.step)) || (res.step === 'ext' && /no está instalada|no está activa|Sin respuesta|Ya hay una publicación|Origen|no respondió/.test(err))) {
         if (res.step === 'login') useFb.setState({ state: 'out' })
-        const why = res.step === 'login' ? 'No hay ninguna sesión de Facebook iniciada en este navegador.' : res.step === 'network' ? 'No hay conexión con Facebook.' : res.step === 'load' ? `El grupo «${it.name}» no terminó de cargar.` : 'La extensión no responde.'
+        // un grupo que no carga varias veces se salta (puede ser el grupo) y se sigue con los demás
+        if (res.step === 'load' && (loadFails.set(it.gid, (loadFails.get(it.gid) || 0) + 1).get(it.gid) || 0) >= 3) {
+          mutateHistory((hs) => { Object.assign(hs.find((h) => h.id === me)!.items[idx], { status: 'skipped', at: Date.now(), error: 'El grupo no terminó de cargar en 3 intentos [load]' }) })
+          set({ retries: 0 })
+          continue
+        }
+        const why = res.step === 'login' ? 'No hay ninguna sesión de Facebook iniciada en este navegador.' : res.step === 'network' ? 'No hay conexión con Facebook: se reintenta sola.' : res.step === 'load' ? `El grupo «${it.name}» no terminó de cargar.` : 'La extensión no responde: se reintenta sola.'
         release(); poster = null
-        if (await retryWait(me, why)) continue
+        if (await retryWait(me, why, res.step !== 'login')) continue
         break
       } else if (res.step === 'timeout') {
         mutateHistory((hs) => { Object.assign(hs.find((h) => h.id === me)!.items[idx], { status: 'skipped', at: Date.now(), error: 'La extensión no respondió mientras se enviaba: revisa en el grupo si llegó a publicarse antes de reintentar [timeout]' }) })
