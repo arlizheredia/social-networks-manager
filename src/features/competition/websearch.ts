@@ -7,7 +7,7 @@ import { onPublisherProgress, publisherCommand, useExtension } from '@/features/
 import { generate, parseJsonLoose, useAI } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
-import { mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
+import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
 import { extractCombos, type Combo } from './combos'
 import { keyOf } from './discover'
 import { newCompetitor, type BrandProfile, type Competitor } from './store'
@@ -268,7 +268,7 @@ export async function researchOnWeb(opts: {
     if (rev.length) { det.reviews = [det.reviews, ...rev].filter(Boolean).join(', '); det.evidence.reviews = mentions.find((h) => rev.includes(host(h.url)))?.snippet || det.evidence.reviews || '' }
     // el resumen de la IA solo se rehace si cambió lo leído (ahorra una consulta lenta)
     const sig = [...bPages, ...bSnips].map((p) => p.url + ':' + p.text.length).sort().join('|')
-    const summary = opts.brandProfile.summary && opts.brandProfile.sig === sig ? opts.brandProfile.summary : await summarizeBrand([...bPages, ...bSnips], opts.brand, step)
+    const summary = brandSummary(opts.brandProfile.summary) && opts.brandProfile.sig === sig ? opts.brandProfile.summary : await summarizeBrand([...bPages, ...bSnips], opts.brand, step)
     const { found, evidence, ...profile } = det
     brandFound = found
     const bItems = pricedItems(bPages.map((p) => p.text).join('\n')).map((x) => ({ product: x.product, price: x.price, currency: x.currency, note: 'Publicado en su sitio' }))

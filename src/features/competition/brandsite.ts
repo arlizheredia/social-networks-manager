@@ -69,6 +69,27 @@ export function mergeBrand(cur: BrandProfile, det: Partial<BrandProfile>): Brand
   return next
 }
 
+/** Palabras de lo que vende una tienda de combos y envíos (un resumen de la marca habla de alguna). */
+const DOMAIN = /(combo|envio|envia|entrega|domicilio|pago|pagar|tarjeta|zelle|paypal|remesa|aliment|comida|producto|tienda|compra|cuba|provincia|municipio|cobertura|rapid|precio|oferta|mercado|delivery|cliente)/
+/** Señales de que la IA no resumió, sino que divagó (preguntas, opciones de examen, hablar de sí misma, instrucciones). */
+const OFF = /(\?|(^|\s)[a-d]\)|\bpregunta|\brespuesta|\bopcion|\bentender|\bentenderia|\bpausa|\bteclado|\bcomo modelo|\blo siento|\bno puedo|\binstruccion|\bresumen:|\btexto proporcionado|\bsobre la clave)/
+/**
+ * ¿El resumen de la marca es creíble? Debe hablar de lo que ofrece (envíos, pagos, combos…), sin divagar, y —si se
+ * da el texto de origen— con palabras que salen en él. Un resumen inventado no llega al informe.
+ */
+export function plausibleBrandSummary(summary: string, source?: string): boolean {
+  const n = normL(summary || '')
+  if (n.length < 20 || OFF.test(n) || !DOMAIN.test(n)) return false
+  if (source) {
+    const src = normL(source)
+    const words = [...new Set(n.split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 5))]
+    if (words.length && words.filter((w) => src.includes(w)).length / words.length < 0.4) return false
+  }
+  return true
+}
+/** El resumen guardado, solo si es creíble (los inventados de versiones anteriores dejan de mostrarse). */
+export const brandSummary = (s?: string | null) => (s && plausibleBrandSummary(s) ? s : '')
+
 /** La IA de la app resume la propuesta de la marca a partir de lo leído. */
 export async function summarizeBrand(pages: SitePage[], brand: string, onStep?: (s: string, pct?: number) => void) {
   if (!useAI.getState().installed || !pages.length) return ''
@@ -76,7 +97,7 @@ export async function summarizeBrand(pages: SitePage[], brand: string, onStep?: 
     onStep?.('Resumiendo la propuesta de tu marca…', 94)
     const txt = await generate('Eres analista de marketing. Resumes en una o dos frases, en español, solo con lo que dice el texto.',
       `Marca: ${brand}\nTexto sobre la marca (su sitio y lo que dicen de ella):\n${pages.map((p) => p.title + '. ' + p.text).join('\n').replace(/\s+/g, ' ').slice(0, 3500)}\n\n¿Qué ofrece y por qué la elegirían (cobertura, rapidez, pago, combos)?`, { maxTokens: 90, onProgress: (x) => onStep?.('Resumiendo la propuesta de tu marca…', 94 + 5 * x) })
-    const s = String(txt || '').replace(/\s+/g, ' ').trim()
-    return s.length > 20 ? s.slice(0, 300) : ''
+    const s = String(txt || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+    return plausibleBrandSummary(s, pages.map((p) => p.title + ' ' + p.text).join(' ')) ? s : ''
   } catch { return '' }
 }

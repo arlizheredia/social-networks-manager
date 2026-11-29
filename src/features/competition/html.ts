@@ -2,6 +2,7 @@
 import { esc } from '@/lib/util'
 import type { CompModel, CompRow, Threat } from './analyze'
 import type { SavedCompReport } from './store'
+import { brandSummary } from './brandsite'
 
 /** Título de todos los informes de competencia: «Informe de la competencia y redes sociales - <cliente/marca>». */
 export const compTitle = (m: Pick<CompModel, 'brand'>) => `Informe de la competencia y redes sociales - ${m.brand}`
@@ -88,7 +89,7 @@ export function compHtml(m: CompModel) {
   if (m.detected.length) H.push(`<p class="muted">Detectados en comentarios sin ficha: ${esc(m.detected.map((d) => `${d.name} (${d.n})`).join(', '))}.</p>`)
 
   H.push(`<h2>3. Consolidación por provincia</h2>`)
-  if (m.brandSite?.summary) H.push(`<p><b>${esc(m.brand)} según su sitio:</b> ${esc(m.brandSite.summary)}</p>`)
+  if (brandSummary(m.brandSite?.summary)) H.push(`<p><b>${esc(m.brand)} según su sitio:</b> ${esc(m.brandSite!.summary)}</p>`)
   H.push(table(['', ...m.provinceRows.map((r) => r.name)], [
     ['Competidores con presencia', ...m.provinceRows.map((r) => r.present.join(', ') || '—')],
     ['Con Zelle o PayPal', ...m.provinceRows.map((r) => r.strongPay.join(', ') || '—')],
