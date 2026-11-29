@@ -4,6 +4,7 @@
  * ΔE ≥ 14 con daltonismo y contraste ≥ 3:1 en claro y oscuro); los «por confirmar», con contorno discontinuo.
  * Cada gráfico tiene información al pasar el ratón y una vista de tabla.
  */
+import { SITE_DIMS, type SiteDim, type SiteRow } from './siteAudit'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '@/components/ui'
 import { DataTable, SegmentedBar, ViewToggle } from '@/components/charts/Charts'
@@ -186,6 +187,27 @@ function HBars({ rows, unit, note }: { rows: { label: string; value: number; kin
   )
 }
 
+/* ---------- Sitios: puntuación de cada aspecto (escala de un solo tono) ---------- */
+function SiteMatrix({ rows }: { rows: SiteRow[] }) {
+  const cols = [...SITE_DIMS.map((d) => ({ id: d.id as string, label: d.label, hint: d.hint })), { id: 'total', label: 'Total', hint: 'media de los aspectos' }]
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px] border-separate border-spacing-[2px] text-[13px]">
+        <thead><tr><th className="text-left font-medium text-text-2" />{cols.map((c) => <th key={c.id} title={c.hint} className="px-1 pb-1 text-center text-xs font-medium text-text-2">{c.label}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.name + r.url}>
+            <td className={cn('max-w-40 truncate pr-2', r.isBrand ? 'font-medium text-text' : 'text-text-2')} title={r.url}>{r.name}</td>
+            {cols.map((c) => { const v = c.id === 'total' ? r.total : r.scores[c.id as SiteDim]; return (
+              <td key={c.id} title={`${r.name} · ${c.label}: ${v} de 100`} className={cn('h-8 rounded-[4px] text-center tabular-nums', c.id === 'total' && 'font-medium')}
+                style={{ background: `color-mix(in oklab, var(--viz-1) ${Math.round(8 + v * 0.62)}%, var(--viz-surface))`, color: v >= 76 ? 'var(--viz-on-fill)' : 'var(--viz-ink)' }}>{v}</td>
+            ) })}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )
+}
+
 /* ---------- Matriz de capacidades ---------- */
 const ABBR: Record<string, string> = { 'Las Tunas': 'LT', Granma: 'GR', Holguín: 'HO', 'Santiago de Cuba': 'SC', Guantánamo: 'GT' }
 const CAPS: { key: string; label: string; test: (r: CompRow) => boolean }[] = [
@@ -275,6 +297,14 @@ export function CompDashboard({ m }: { m: CompModel }) {
           <Panel title={`Opinión sobre ${m.brand}`} sub={`${m.social.total} comentarios en Facebook`} table={{ head: ['Opinión', 'Comentarios', '%'], rows: [['A favor', m.social.pos, m.social.posPct], ['Neutrales', m.social.neu, 100 - m.social.posPct - m.social.negPct], ['En contra', m.social.neg, m.social.negPct]] }}>
             <SegmentedBar parts={[{ label: 'A favor', value: m.social.pos, color: 'var(--viz-pos)', ink: 'var(--viz-on-fill)' }, { label: 'Neutrales', value: m.social.neu, color: 'var(--viz-neu)', ink: 'var(--viz-on-neu)' }, { label: 'En contra', value: m.social.neg, color: 'var(--viz-neg)', ink: 'var(--viz-on-fill)' }]} />
             {!!C?.demanded.length && <p className="mt-3 text-xs text-text-2">Lo que más piden: {C.demanded.slice(0, 5).map((d) => `${d.product.toLowerCase()} (${d.count})`).join(', ')}.</p>}
+          </Panel>
+        )}
+        {m.siteCompare && (
+          <Panel title="Sitio oficial frente a la competencia" sub="Portada de cada sitio, de 0 a 100 en lo que influye en la compra · más intenso es mejor" className="lg:col-span-2"
+            table={{ head: ['Sitio', ...SITE_DIMS.map((d) => d.label), 'Total'], rows: m.siteCompare.rows.map((r) => [r.name, ...SITE_DIMS.map((d) => r.scores[d.id]), r.total]) }}>
+            <SiteMatrix rows={m.siteCompare.rows} />
+            {!!m.siteCompare.improve.length && <div className="mt-3 text-[13px]"><div className="mb-1 font-medium">Qué mejorar primero en el sitio de {m.brand}</div>
+              <ol className="list-decimal space-y-0.5 pl-5 text-text-2">{m.siteCompare.improve.slice(0, 3).map((x) => <li key={x}>{x}</li>)}</ol></div>}
           </Panel>
         )}
       </div>

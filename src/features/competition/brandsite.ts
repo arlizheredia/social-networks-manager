@@ -7,8 +7,9 @@ import { generate, useAI } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES, PROVINCES, type Province } from './data'
 import type { BrandProfile } from './store'
+import type { SiteAudit } from './siteAudit'
 
-export interface SitePage { url: string; title: string; text: string }
+export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const has = (t: string, w: string) => new RegExp('(^|[^a-z])' + esc(normL(w)) + '($|[^a-z])').test(t)

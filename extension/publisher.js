@@ -99,6 +99,44 @@ function pageText(html) {
   const text = ent(body).replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim();
   return {title, text: ((desc ? desc + '\n' : '') + text).slice(0, 20000)};
 }
+/* Señales de diseño, confianza y venta de la portada de un sitio (para comparar el sitio de la marca con los de la
+   competencia): se calculan del HTML, sin datos personales. */
+function auditHtml(html, url, ms) {
+  const low = html.toLowerCase();
+  const body = low.replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/g, ' ');
+  const text = ent(body.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const count = (re) => (body.match(re) || []).length;
+  const imgs = [...body.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+  const hrefs = [...low.matchAll(/href=["']([^"']+)["']/g)].map((m) => m[1]);
+  const anchors = [...body.matchAll(/<(a|button)\b[^>]*>([\s\S]{0,160}?)<\/\1>/g)].map((m) => m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+  const social = ['facebook', 'instagram', 'telegram', 'tiktok', 'youtube', 'twitter', 'x.com', 'linkedin'].filter((k) => hrefs.some((h) => h.includes(k === 'telegram' ? 't.me/' : k === 'x.com' ? '//x.com' : k + '.')));
+  const fonts = [...new Set([...html.matchAll(/fonts\.googleapis\.com\/css2?\?family=([^"'&]+)/gi)].flatMap((m) => decodeURIComponent(m[1]).split('|').map((f) => f.split(':')[0].replace(/\+/g, ' '))))].slice(0, 4);
+  const colors = {};
+  for (const m of low.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/g)) { let c = m[1]; if (c.length === 3) c = c.split('').map((x) => x + x).join(''); if (!/^(f{6}|0{6}|e{6}|d{6}|c{6}|3{6}|6{6}|9{6})$/.test(c)) colors[c] = (colors[c] || 0) + 1; }
+  const platform = /cdn\.shopify|shopify\.com/.test(low) ? 'Shopify' : /woocommerce/.test(low) ? 'WooCommerce' : /wix\.com|wixstatic/.test(low) ? 'Wix' : /prestashop/.test(low) ? 'PrestaShop' : /magento/.test(low) ? 'Magento' : /vtex/.test(low) ? 'VTEX' : /wp-content|wordpress/.test(low) ? 'WordPress' : /_next\/|__next/.test(low) ? 'Next.js' : '';
+  const h1 = ent((html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').match(/<h1\b[^>]*>([\s\S]{0,300}?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const cta = anchors.filter((a) => /(comprar|compra ya|añadir|anadir|agregar al carrito|al carrito|pedir|haz tu pedido|ordenar|encargar|enviar a cuba|ver combos|ver productos|ver ofertas|comprar ahora|shop now|buy|add to cart)/.test(a)).length;
+  return {
+    url, ms: Math.round(ms || 0), kb: Math.round(html.length / 1024), https: /^https:/.test(url),
+    mobile: /<meta[^>]+name=["']viewport["']/.test(low), lang: ((low.match(/<html[^>]*\blang=["']([a-z-]+)/) || [])[1] || ''),
+    title: ent(((html.match(/<title[^>]*>([^<]{1,300})<\/title>/i) || [])[1] || '').trim()).slice(0, 120),
+    description: !!(meta(html, 'description') || meta(html, 'og:description')), ogImage: !!meta(html, 'og:image'), themeColor: meta(html, 'theme-color') || '',
+    favicon: /<link[^>]+rel=["'][^"']*icon/.test(low), h1: h1.slice(0, 120), h2: count(/<h2\b/g),
+    images: imgs.length, imgAlt: imgs.length ? Math.round((100 * imgs.filter((i) => /\balt=["'][^"']+["']/.test(i)).length) / imgs.length) : 0,
+    lazy: imgs.filter((i) => /loading=["']lazy|data-src|lazyload/.test(i)).length, video: count(/<video\b|youtube\.com\/embed|player\.vimeo/g),
+    cta, cart: /(carrito|\/cart|checkout|add-to-cart|añadir al carrito|mini-cart)/.test(low), search: /<input[^>]+(type=["']search["']|name=["'](s|q|search)["'])/.test(low),
+    whatsapp: hrefs.some((h) => /wa\.me|api\.whatsapp|whatsapp\.com\/send/.test(h)), phone: hrefs.some((h) => h.startsWith('tel:')), email: hrefs.some((h) => h.startsWith('mailto:')),
+    chat: /(tawk\.to|crisp\.chat|intercom|tidio|livechat|zendesk|jivosite|messenger.*plugin|smartsupp)/.test(low), social,
+    reviews: /(reseñas|resenas|opiniones|testimonios|valoraciones|lo que dicen|clientes satisfechos|★|trustpilot|estrellas)/.test(text),
+    trust: ['garantía|garantia', 'devoluci|reembols', 'pago seguro|compra segura|ssl', 'términos|terminos|condiciones', 'privacidad', 'preguntas frecuentes|faq'].filter((k) => new RegExp(k).test(text)).length,
+    promo: /(descuento|oferta|promoci|rebaja|% off|envío gratis|envio gratis|cupón|cupon|black friday|2x1)/.test(text),
+    newsletter: /(suscríbete|suscribete|newsletter|boletín|boletin)/.test(text),
+    tracking: [/googletagmanager|gtag\(|google-analytics/.test(low) && 'Google Analytics', /fbq\(|connect\.facebook\.net/.test(low) && 'Píxel de Meta', /tiktok\.com\/i18n\/pixel|ttq\./.test(low) && 'Píxel de TikTok'].filter(Boolean),
+    prices: (text.match(/(\$|usd|us\$|€|eur)\s?\d{1,4}([.,]\d{2})?|\d{1,4}([.,]\d{2})?\s?(\$|usd|€)/g) || []).length,
+    platform, fonts, colors: Object.entries(colors).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c]) => '#' + c),
+    words: text.split(' ').length,
+  };
+}
 const linksOf = (html, base) => [...html.matchAll(/<a\s[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)].map((m) => { try { return {url: new URL(ent(m[1]), base).href.split('#')[0], label: m[2].replace(/<[^>]+>/g, ' ')}; } catch { return null; } }).filter(Boolean);
 async function askSitePermission(origins) {
   if (await chrome.permissions.contains({origins})) return true;
@@ -120,7 +158,7 @@ async function renderedText(url, wait = 1200) {
     await sleep(wait);
     // páginas que cargan más al desplazarse (p. ej. la Biblioteca de anuncios): dos desplazamientos antes de leer
     if (wait > 1200) for (let i = 0; i < 2; i++) { await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => window.scrollTo(0, document.body ? document.body.scrollHeight : 0)}).catch(() => {}); await sleep(1500); }
-    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''}))})});
+    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''})), html: document.documentElement.outerHTML.slice(0, 3e6)})});
     return r && r.result;
   } catch { return null; } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
 }
@@ -132,15 +170,19 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     if (seen.has(url)) continue;
     seen.add(url);
     progress(`Leyendo ${label || new URL(url).hostname}${new URL(url).pathname} (${pages.length + 1})…`);
-    let title = '', text = '', links = [];
+    let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url;
     try {
       if (force) throw 0; // se lee directamente en una pestaña (páginas generadas con JavaScript)
+      const t0 = Date.now();
       const r = await fetch(url, {credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(7000)});
       const type = r.headers.get('content-type') || '';
-      if (r.ok && /html/i.test(type)) { const html = (await r.text()).slice(0, 3e6); ({title, text} = pageText(html)); links = linksOf(html, r.url || url); }
+      if (r.ok && /html/i.test(type)) { html = (await r.text()).slice(0, 3e6); ms = Date.now() - t0; finalUrl = r.url || url; ({title, text} = pageText(html)); links = linksOf(html, finalUrl); }
     } catch {}
-    if (render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) { const got = await renderedText(url, wait); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; } }
-    if (text) pages.push({url, title: title.slice(0, 200), text});
+    if (render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) { const got = await renderedText(url, wait); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; } }
+    // la portada de cada sitio lleva sus señales de diseño y venta (para la comparativa con la competencia)
+    let audit;
+    if (html && !pages.length) { try { audit = auditHtml(html, finalUrl, ms); } catch {} }
+    if (text) pages.push(audit ? {url, title: title.slice(0, 200), text, audit} : {url, title: title.slice(0, 200), text});
     links.filter((l) => { try { return allowed.has(new URL(l.url).origin) && SITE_KEYS.test(l.url + ' ' + l.label); } catch { return false; } })
       .map((l) => l.url).filter((u) => !seen.has(u) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(u)).slice(0, 12).forEach((u) => { if (!queue.includes(u)) queue.push(u); });
   }

@@ -1,4 +1,5 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
+import type { SiteAudit } from './siteAudit'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { createStore, del, get, keys, set } from 'idb-keyval'
@@ -43,6 +44,8 @@ export interface Competitor {
   combos?: Combo[]
   /** Publicidad activa en Facebook e Instagram (Biblioteca de anuncios de Meta). */
   ads?: AdsInfo | null
+  /** Señales de diseño y venta de la portada de su sitio (comparativa con la marca). */
+  site?: SiteAudit | null
   /** Canal público de Telegram (catálogo, precios y ofertas). */
   telegram?: TelegramInfo | null
 }
@@ -71,6 +74,8 @@ export interface BrandProfile {
   prices?: PriceRef[]
   /** Combos de comida de su sitio. */
   combos?: Combo[]
+  /** Señales de diseño y venta de la portada de su sitio (comparativa con la competencia). */
+  site?: SiteAudit | null
 }
 
 /**

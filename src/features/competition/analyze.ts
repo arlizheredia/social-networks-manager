@@ -15,6 +15,7 @@ import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, p
 import { fullCompetitor, type BrandProfile, type Competitor } from './store'
 import { autoFillCompetitors } from './discover'
 import { brandSummary } from './brandsite'
+import { compareSites, type SiteCompare } from './siteAudit'
 import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
 
 export interface Quote { author: string; text: string; reactions?: number }
@@ -71,6 +72,10 @@ export interface CompModel {
   fichas?: { created: string[]; updated: string[] }
   /** Ficha de la marca: de qué sitio salió y su propuesta. */
   brandSite?: { urls: string[]; analyzedAt: number | null; summary: string }
+  /** Sitio oficial de la marca frente a los de la competencia (diseño, productos, confianza, venta). */
+  siteCompare?: SiteCompare | null
+  /** Lo que falta para completar la comparativa de sitios. */
+  siteGaps?: { brandUrl: boolean; brandMeasured: boolean; noUrl: string[]; notMeasured: string[] }
   /** Encontrados en Internet, pendientes de confirmar por el usuario. */
   webPending?: { name: string; url: string; provinces: string[]; payments: string[]; why: string }[]
   webInfo?: { found: string[]; refreshed: string[]; blocked: boolean; error: string }
@@ -286,6 +291,10 @@ export async function buildCompetitionModel(opts: {
   threats.filter((t) => t.tier === 'referencia' && t.mentions).forEach((t) => R.push(`Verificar la cobertura real de ${t.name} en ${provTxt} antes de tratarlo como amenaza directa.`))
   if (unanswered.length) R.push('Responder las consultas de cobertura pendientes con una respuesta institucional rápida.')
   weakA.forEach((a) => R.push(`${a.name}: ${a.advice}`))
+  // sitio oficial frente a la competencia: lo que más influye en que el internauta compre
+  const siteCompare = compareSites({ name: brand, url: bp.urls?.[0], audit: bp.site, combos: bp.combos?.length || 0 },
+    comps.filter((c) => c.site).map((c) => ({ name: c.name, url: c.url, audit: c.site, combos: c.combos?.length || 0 })))
+  siteCompare?.improve.slice(0, 2).forEach((x) => R.push(`Sitio web: ${x.replace(/ \(lo tienen? .*\)$/, '')}.`))
   const pending: string[] = []
   const old = Date.now() - 7 * 864e5
   comps.filter((c) => !c.verifiedAt || c.verifiedAt < old).forEach((c) => pending.push(`Verificar los datos de ${c.name} (${c.verifiedAt ? 'última verificación hace más de una semana' : 'sin verificar'}).`))
@@ -400,6 +409,8 @@ export async function buildCompetitionModel(opts: {
     combos: combosInfo,
     webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: c.model })),
     webInfo: opts.webInfo,
+    siteCompare,
+    siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
     aiUsed: false,
   }

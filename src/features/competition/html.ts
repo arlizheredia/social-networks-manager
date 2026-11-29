@@ -3,6 +3,7 @@ import { esc } from '@/lib/util'
 import type { CompModel, CompRow, Threat } from './analyze'
 import type { SavedCompReport } from './store'
 import { brandSummary } from './brandsite'
+import { SITE_DIMS } from './siteAudit'
 
 /** Título de todos los informes de competencia: «Informe de la competencia y redes sociales - <cliente/marca>». */
 export const compTitle = (m: Pick<CompModel, 'brand'>) => `Informe de la competencia y redes sociales - ${m.brand}`
@@ -21,6 +22,41 @@ function comparisonHtml(m: CompModel) {
     r.minPrice ? `${r.minPrice.value} ${r.minPrice.currency}` : '—', r.rating != null ? `${r.rating}/5` : '—', yes(r.publicPrices),
   ])))
   return H.join('\n')
+}
+/** 2.6 El sitio oficial de la marca frente a los de la competencia: diseño, estilo, productos, confianza y venta. */
+function sitesHtml(m: CompModel) {
+  const S = m.siteCompare
+  const H: string[] = ['<h3>2.6 Sitio oficial frente a la competencia</h3>']
+  if (!S) {
+    if (!m.brandSite?.urls?.length && !(m.comparison || []).length) return ''
+    H.push(`<p class="muted">Este informe todavía no tiene la comparativa: para hacerla, la app abre la portada del sitio de ${esc(m.brand)} y la de cada competidor y mide su diseño, productos, confianza y facilidad para comprar. Eso ocurre al pulsar <b>Actualizar</b> en el análisis con la búsqueda en Internet activada y la extensión de Chrome en la versión 2.3.7 o superior; este informe se generó sin esa medición.</p>`)
+    H.push(siteGapsHtml(m))
+    return H.join('\n')
+  }
+  H.push(`<p>Portada de cada sitio puntuada de 0 a 100 en lo que influye en que un internauta compre: ${SITE_DIMS.map((d) => `<b>${esc(d.label.toLowerCase())}</b> (${esc(d.hint)})`).join('; ')}.${S.noBrand ? ` No se pudo medir el sitio de ${esc(m.brand)}: solo se compara la competencia.` : ''}</p>`)
+  H.push(table(['Sitio', ...SITE_DIMS.map((d) => d.label), 'Total'], S.rows.map((r) => [r.isBrand ? `${r.name} (marca)` : r.name, ...SITE_DIMS.map((d) => String(r.scores[d.id])), String(r.total)])))
+  H.push('<h4>Estilo y productos</h4>', table(['Sitio', 'Estilo', 'Productos', 'Lo que tiene'], S.rows.map((r) => {
+    const a = r.audit
+    const has = [a.mobile && 'versión móvil', a.cart && 'carrito', a.cta ? `${a.cta} ${a.cta === 1 ? 'botón' : 'botones'} de compra` : '', a.whatsapp && 'WhatsApp', a.chat && 'chat', a.reviews && 'reseñas', a.promo && 'ofertas', a.search && 'buscador', a.social.length ? `redes: ${a.social.join(', ')}` : '', a.tracking.length ? a.tracking.join(', ') : ''].filter(Boolean).join(' · ')
+    return [r.name, r.style || '—', r.products, has || '—']
+  })))
+  if (S.strengths.length) H.push(`<h4>Puntos fuertes del sitio de ${esc(m.brand)}</h4>`, ul(S.strengths))
+  if (S.improve.length) H.push(`<h4>Qué mejorar en el sitio de ${esc(m.brand)} para vender más</h4>`, '<p class="muted">De lo que más influye en la compra a lo que menos.</p>', '<ol>' + S.improve.map((x) => `<li>${esc(x)}.</li>`).join('') + '</ol>')
+  else if (!S.noBrand) H.push(`<p>El sitio de ${esc(m.brand)} cubre todo lo que se mide; mantenerlo actualizado con combos, precios y reseñas recientes.</p>`)
+  if (S.ideas.length) H.push('<h4>Ideas para influir en el internauta</h4>', ul(S.ideas))
+  H.push(siteGapsHtml(m))
+  return H.join('\n')
+}
+/** Qué falta para que la comparativa de sitios esté completa (y cómo resolverlo). */
+function siteGapsHtml(m: CompModel) {
+  const g = m.siteGaps
+  if (!g) return ''
+  const L: string[] = []
+  if (!g.brandUrl) L.push(`No se conoce el sitio de ${m.brand}: indícalo en Competidores › Tu marca (o se detecta si Google lo encuentra).`)
+  else if (!g.brandMeasured) L.push(`El sitio de ${m.brand} aún no se ha medido.`)
+  if (g.noUrl.length) L.push(`Sin dirección web en su ficha (no se pueden comparar): ${join(g.noUrl)}. Añádela con «Corregir ficha» si tienen sitio propio.`)
+  if (g.notMeasured.length) L.push(`Con sitio pero aún sin medir: ${join(g.notMeasured)}.`)
+  return L.length ? '<p class="muted">' + L.map(esc).join(' ') + '</p>' : ''
 }
 /** Combos de comida: precios, pesos, contenido, marcas, más vendidos y lo que piden los clientes. */
 function combosHtml(m: CompModel) {
@@ -86,6 +122,7 @@ export function compHtml(m: CompModel) {
     if (m.adsTg.telegram.length) H.push('<p>Canales públicos de Telegram donde publican catálogo y precios.</p>',
       table(['Competidor', 'Canal', 'Combos publicados', 'Precios'], m.adsTg.telegram.map((t) => [t.name, `${t.channel} (${t.url.replace(/^https?:\/\//, '')})`, String(t.combos || '—'), t.prices || '—'])))
   }
+  H.push(sitesHtml(m))
   if (m.detected.length) H.push(`<p class="muted">Detectados en comentarios sin ficha: ${esc(m.detected.map((d) => `${d.name} (${d.n})`).join(', '))}.</p>`)
 
   H.push(`<h2>3. Consolidación por provincia</h2>`)
