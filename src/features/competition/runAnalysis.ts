@@ -125,7 +125,7 @@ export function useAnalysisScheduler() {
       asking = true
       try {
         const ok = await alertBox('radar', 'Actualización automática del análisis',
-          `Le toca actualizarse al análisis de la competencia «${analysisName(due.provinces)}» (${EVERY_TXT[due.every ?? '2weeks'].toLowerCase()}).\n\nBusca información nueva de los competidores y analiza los comentarios desde el inicio del análisis; puede tardar unos minutos y la app se puede seguir usando mientras tanto.`,
+          `Le toca actualizarse al análisis de la competencia «${analysisName(due.provinces)}» (${EVERY_TXT[due.every ?? 'week'].toLowerCase()}).\n\nBusca información nueva de los competidores y analiza los comentarios desde el inicio del análisis; puede tardar unos minutos y la app se puede seguir usando mientras tanto.`,
           { ok: 'Aceptar', cancel: 'Más tarde' })
         if (!alive) return
         if (!ok) { SNOOZE.set(due.id, Date.now() + SNOOZE_MS); toast('Actualización pospuesta: se volverá a proponer en unas horas. También puedes actualizarlo desde Competencia.', 'schedule'); return }

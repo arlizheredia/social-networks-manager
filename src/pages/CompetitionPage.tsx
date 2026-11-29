@@ -45,7 +45,7 @@ function Analyses({ brand }: { brand: string }) {
   const [creating, setCreating] = useState(!analyses.length)
   const [provs, setProvs] = useState<Province[]>([...PROVINCES])
   const [since, setSince] = useState(ymd(Date.now() - 29 * 864e5))
-  const [every, setEvery] = useState<Every>('2weeks')
+  const [every, setEvery] = useState<Every>('week')
   const dup = analyses.find((a) => a.id === provKey(provs))
 
   const run = (a: Analysis) => updateAnalysis(a)
@@ -90,7 +90,7 @@ function Analyses({ brand }: { brand: string }) {
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-text-2">
                       <Icon name="event_repeat" className="!text-[16px]" />
-                      <select aria-label="Actualización automática" className="rounded-md border border-outline-2 bg-surface px-1.5 py-0.5 text-xs text-text" value={a.every || '2weeks'} onChange={(e) => setAnalysisEvery(a.id, e.target.value as Every)}>
+                      <select aria-label="Actualización automática" className="rounded-md border border-outline-2 bg-surface px-1.5 py-0.5 text-xs text-text" value={a.every || 'week'} onChange={(e) => setAnalysisEvery(a.id, e.target.value as Every)}>
                         {(Object.keys(EVERY_TXT) as Every[]).map((k) => <option key={k} value={k}>{EVERY_TXT[k]}</option>)}
                       </select>
                       <span>Próxima: {(() => { const t = nextRunAt(a, hist.list); return t <= Date.now() ? 'en cuanto sea posible' : new Date(t).toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' }) })()}</span>

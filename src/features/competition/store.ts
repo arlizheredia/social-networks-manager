@@ -83,14 +83,14 @@ export interface BrandProfile {
  * ejecución analiza los comentarios desde `since` hasta ese día con las fichas al día, y queda como un informe más
  * del análisis (para ver su evolución).
  */
-export interface Analysis { id: string; provinces: Province[]; createdAt: number; /** inicio del periodo de comentarios (AAAA-MM-DD) */ since: string; /** cada cuánto se actualiza solo (por defecto, cada 2 semanas) */ every?: Every }
+export interface Analysis { id: string; provinces: Province[]; createdAt: number; /** inicio del periodo de comentarios (AAAA-MM-DD) */ since: string; /** cada cuánto se actualiza solo (por defecto, semanal) */ every?: Every }
 export type Every = 'week' | '2weeks' | 'month'
 export const EVERY_DAYS: Record<Every, number> = { week: 7, '2weeks': 14, month: 30 }
 export const EVERY_TXT: Record<Every, string> = { week: 'Semanal', '2weeks': 'Cada 2 semanas', month: 'Mensual' }
 /** Próxima actualización automática de un análisis (desde la última, o desde que se creó). */
 export function nextRunAt(a: Analysis, reports: SavedCompReport[]) {
   const last = runsOf(reports, a)[0]?.createdAt || a.createdAt
-  return last + EVERY_DAYS[a.every || '2weeks'] * 864e5
+  return last + EVERY_DAYS[a.every || 'week'] * 864e5
 }
 export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ analyses: s.analyses.map((a) => (a.id === id ? { ...a, every } : a)) }))
 /** Clave del conjunto de provincias (orden fijo): dos análisis no pueden tener la misma. */
@@ -109,9 +109,11 @@ export const useCompetition = create<CompState>()(persist(() => ({
   adLibrary: true as boolean,
   telegram: true as boolean,
 }), {
-  name: 'snm.competition', version: 6,
+  name: 'snm.competition', version: 7,
   migrate: (p0, v) => {
     const p = { analyses: [], ignored: [], webSearch: true, adLibrary: true, telegram: true, ...(p0 as object) } as unknown as CompState
+    // la periodicidad por defecto pasa a semanal: los análisis creados con el valor anterior (cada 2 semanas) se actualizan
+    if (v < 7) p.analyses = (p.analyses || []).map((a) => (!a.every || a.every === '2weeks' ? { ...a, every: 'week' as const } : a))
     // antes el valor inicial era solo Santiago y Guantánamo: pasa a todo el oriente
     if (v < 3 && p.provinces?.length === 2 && p.provinces.includes('Santiago de Cuba') && p.provinces.includes('Guantánamo')) p.provinces = [...PROVINCES]
     return p
@@ -227,7 +229,7 @@ export function syncAnalyses(reports: SavedCompReport[]) {
   if (add.length) setComp((s) => ({ analyses: [...s.analyses, ...add] }))
 }
 /** Crea un análisis nuevo; si ya existe uno con esas provincias, devuelve ese (no se duplica). */
-export function createAnalysis(provinces: Province[], since: string, every: Every = '2weeks'): { analysis: Analysis; existed: boolean } {
+export function createAnalysis(provinces: Province[], since: string, every: Every = 'week'): { analysis: Analysis; existed: boolean } {
   const id = provKey(provinces)
   const ex = useCompetition.getState().analyses.find((a) => a.id === id)
   if (ex) return { analysis: ex, existed: true }
