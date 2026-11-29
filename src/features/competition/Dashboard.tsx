@@ -299,6 +299,17 @@ export function CompDashboard({ m }: { m: CompModel }) {
             {!!C?.demanded.length && <p className="mt-3 text-xs text-text-2">Lo que más piden: {C.demanded.slice(0, 5).map((d) => `${d.product.toLowerCase()} (${d.count})`).join(', ')}.</p>}
           </Panel>
         )}
+        {!!m.fieldDigital?.opportunities.length && (
+          <Panel title="Oportunidades y acciones" sub="Del comparativo en terreno y digital · las de prioridad alta primero" className="lg:col-span-2"
+            table={{ head: ['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], rows: m.fieldDigital.opportunities.map((o) => [o.prioridad, `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion]) }}>
+            <ul className="space-y-2 text-[13px]">{m.fieldDigital.opportunities.slice(0, 6).map((o) => (
+              <li key={o.hallazgo} className="flex gap-2">
+                <span className={cn('mt-0.5 h-fit shrink-0 rounded-md px-1.5 text-[11px] font-medium', o.prioridad === 'alta' ? 'bg-error-container text-error' : 'bg-surface-3 text-text-2')}>{o.prioridad === 'alta' ? 'Alta' : 'Media'}</span>
+                <span className="min-w-0"><span className="text-text-2">{o.area} · {o.canal.toLowerCase()}: </span>{o.hallazgo} <b className="font-medium">→ {o.accion}</b></span>
+              </li>
+            ))}</ul>
+          </Panel>
+        )}
         {m.siteCompare && (
           <Panel title="Sitio oficial frente a la competencia" sub="Portada de cada sitio, de 0 a 100 en lo que influye en la compra · más intenso es mejor" className="lg:col-span-2"
             table={{ head: ['Sitio', ...SITE_DIMS.map((d) => d.label), 'Total'], rows: m.siteCompare.rows.map((r) => [r.name, ...SITE_DIMS.map((d) => r.scores[d.id]), r.total]) }}>

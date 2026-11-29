@@ -59,6 +59,32 @@ function siteGapsHtml(m: CompModel) {
   if (g.notMeasured.length) L.push(`Con sitio pero aún sin medir: ${join(g.notMeasured)}.`)
   return L.length ? '<p class="muted">' + L.map(esc).join(' ') + '</p>' : ''
 }
+/** 2.7 Comparativo en terreno y digital: ofertas, servicio y contenido; oportunidades y acciones propuestas. */
+function fieldDigitalHtml(m: CompModel) {
+  const F = m.fieldDigital
+  if (!F || F.rows.length < 2) return ''
+  const H: string[] = ['<h3>2.7 Comparativo en terreno y digital</h3>', `<p>${esc(m.brand)} frente a la competencia con presencia en ${esc(join(m.provinces))}. <b>En terreno</b>: lo que se entrega y cómo (combos y precios, cobertura, plazo, pago contra entrega, reputación, lo que dicen los clientes). <b>Digital</b>: cómo se vende y se comunica en Internet (anuncios, Telegram, sitio web, pagos a distancia, canales de compra).</p>`]
+  const areas = ['Ofertas', 'Servicio', 'Contenido'] as const
+  areas.forEach((a) => {
+    H.push(`<h4>${a}</h4>`, table(['', 'En terreno', 'Digital'], F.rows.map((r) => [r.isBrand ? `${r.name} (marca)` : r.name, r.cells[`${a}|Terreno`], r.cells[`${a}|Digital`]])))
+  })
+  if (F.opportunities.length) H.push('<h4>Oportunidades y acciones propuestas</h4>', table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], F.opportunities.map((o) => [o.prioridad === 'alta' ? 'Alta' : 'Media', `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])))
+  return H.join('\n')
+}
+/** 5. Contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
+function regionalHtml(m: CompModel) {
+  const R = m.regional
+  if (!R) return m.proposals.length ? ['<h2>5. Propuestas de contenido para Facebook</h2>', ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`)].join('\n') : ''
+  const H: string[] = ['<h2>5. Propuesta de contenidos para el posicionamiento regional</h2>', `<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ideas concretas para cada provincia a partir de la cobertura, las consultas y lo que piden los clientes.</p>`,
+    '<h3>5.1 Mensaje central</h3>', `<p><b>${esc(R.message)}</b></p>`, '<h3>5.2 Por red social</h3>']
+  R.networks.forEach((n) => {
+    H.push(`<h4>${esc(n.network)}</h4>`, `<p><b>Objetivo:</b> ${esc(n.goal)}</p>`, `<p><b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
+      table(['Provincia', 'Contenido propuesto'], n.ideas.map((x) => [x.province, x.text])))
+  })
+  H.push('<h3>5.3 Calendario de la semana</h3>', table(['Día', 'Red', 'Contenido'], R.calendar.map((c) => [c.day, c.network, c.content])))
+  if (m.proposals.length) H.push('<h3>5.4 Publicaciones listas para Facebook</h3>', ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
+  return H.join('\n')
+}
 /** Combos de comida: precios, pesos, contenido, marcas, más vendidos y lo que piden los clientes. */
 function combosHtml(m: CompModel) {
   const C = m.combos
@@ -126,6 +152,7 @@ export function compHtml(m: CompModel) {
       table(['Competidor', 'Canal', 'Combos publicados', 'Precios'], m.adsTg.telegram.map((t) => [t.name, `${t.channel} (${t.url.replace(/^https?:\/\//, '')})`, String(t.combos || '—'), t.prices || '—'])))
   }
   H.push(sitesHtml(m))
+  H.push(fieldDigitalHtml(m))
   if (m.detected.length) H.push(`<p class="muted">Detectados en comentarios sin ficha: ${esc(m.detected.map((d) => `${d.name} (${d.n})`).join(', '))}.</p>`)
 
   H.push(`<h2>3. Consolidación por provincia</h2>`)
@@ -146,7 +173,7 @@ export function compHtml(m: CompModel) {
   if (m.evidence.length) H.push('<h3>Lo que dicen sobre pagos, cobertura y precios</h3>', ...m.evidence.map((e) => `<p><b>${esc(e.topic)}</b></p>` + e.items.map((x) => `<blockquote>«${esc(x.text)}» — <b>${esc(x.author)}</b></blockquote>`).join('')))
   if (m.coverageQs.length) H.push('<h3>Consultas de cobertura</h3>', table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])))
 
-  if (m.proposals.length) H.push('<h2>5. Propuestas de contenido para Facebook</h2>', ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
+  H.push(regionalHtml(m))
   H.push('<h2>6. Recomendaciones y próximos pasos</h2>', '<ol>' + m.recommendations.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>')
   H.push('<h2>7. Conclusiones</h2>', ...m.conclusions.map((c) => `<p>${esc(c)}</p>`))
   if (m.annexes.length) H.push('<h2>8. Anexos</h2>', ul(m.annexes))

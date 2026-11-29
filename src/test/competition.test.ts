@@ -178,7 +178,7 @@ describe('Informe de competencia', () => {
     expect(m.summary.join(' ')).toMatch(/la conversación sobre Kanasta24 en Facebook/)
     expect(m.summary.join(' ')).toMatch(/Fagales Market \(acepta Zelle, entrega en 24 h/)
     expect(m.summary.join(' ')).toMatch(/Kanasta24 tiene .*pero .*no publica combos con precio y contenido/)
-    for (const h of ['1. Resumen del periodo', '2. Análisis de la competencia', '3. Consolidación por provincia', '4. Análisis de redes sociales', '5. Propuestas de contenido', '6. Recomendaciones', '7. Conclusiones', '8. Anexos']) expect(html).toContain(h)
+    for (const h of ['1. Resumen del periodo', '2. Análisis de la competencia', '3. Consolidación por provincia', '4. Análisis de redes sociales', '2.7 Comparativo en terreno y digital', 'Oportunidades y acciones propuestas', '5. Propuesta de contenidos para el posicionamiento regional', '5.1 Mensaje central', 'Instagram', 'TikTok', 'WhatsApp', 'Telegram', '5.3 Calendario de la semana', '6. Recomendaciones', '7. Conclusiones', '8. Anexos']) expect(html).toContain(h)
     expect(html).toContain('<h1>Informe de la competencia y redes sociales - Kanasta24</h1>')
     // consolidado: el más reciente es la referencia y se compara con el anterior
     const older = structuredClone(m), newer = structuredClone(m)

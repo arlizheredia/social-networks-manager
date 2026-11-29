@@ -17,6 +17,7 @@ import { fullCompetitor, type BrandProfile, type Competitor } from './store'
 import { autoFillCompetitors } from './discover'
 import { brandSummary } from './brandsite'
 import { compareSites, type SiteCompare } from './siteAudit'
+import { buildFieldDigital, buildRegionalContent, type FieldDigital, type RegionalContent } from './strategy'
 import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
 
 export interface Quote { author: string; text: string; reactions?: number }
@@ -75,6 +76,10 @@ export interface CompModel {
   brandSite?: { urls: string[]; analyzedAt: number | null; summary: string }
   /** Sitio oficial de la marca frente a los de la competencia (diseño, productos, confianza, venta). */
   siteCompare?: SiteCompare | null
+  /** Comparativo en terreno y digital (ofertas, servicio, contenido) con oportunidades y acciones. */
+  fieldDigital?: FieldDigital | null
+  /** Propuesta de contenidos para el posicionamiento regional por red social. */
+  regional?: RegionalContent | null
   /** Lo que falta para completar la comparativa de sitios. */
   siteGaps?: { brandUrl: boolean; brandMeasured: boolean; noUrl: string[]; notMeasured: string[] }
   /** Encontrados en Internet, pendientes de confirmar por el usuario. */
@@ -387,6 +392,10 @@ export async function buildCompetitionModel(opts: {
   if (top.length) C.push(`La competencia que más presiona combina pago, confianza y producto: ${list(top.map((t) => t.name))}.`)
   C.push('El criterio de fondo: competir con información útil (combos con precio, entregas reales, respuestas de cobertura) además de con publicaciones bonitas.')
 
+  // complementos estratégicos: comparativo en terreno y digital, y contenidos regionales por red social
+  const stratIn = { brand, provs, bp, comps, threats, comparison, combos: combosInfo, provinceRows, siteCompare, coverageQs, social: { total: s.total, posPct: pct(s.pos), negPct: pct(s.neg), improve } }
+  const fieldDigital = buildFieldDigital(stratIn)
+  const regional = buildRegionalContent({ ...stratIn, fieldDigital })
   const model: CompModel = {
     brand, author: prefs.author, from: opts.from, to: opts.to, period: periodTxt(opts.from, opts.to),
     provinces: provs, generatedAt: new Date().toISOString(), network: 'Facebook',
@@ -410,7 +419,7 @@ export async function buildCompetitionModel(opts: {
     combos: combosInfo,
     webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC }) || 'Señalado por la búsqueda en Internet.' })),
     webInfo: opts.webInfo,
-    siteCompare,
+    siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
     aiUsed: false,
