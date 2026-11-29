@@ -14,6 +14,7 @@ import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
 import { researchCompetitor, researchOnWeb } from './websearch'
 import { researchMoreSources } from './adsTelegram'
+import { brandSummary } from './brandsite'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
 import { useExtension } from '@/features/extension/bridge'
@@ -227,7 +228,7 @@ function BrandCard({ brand }: { brand: string }) {
           <p className="mt-2 text-xs text-text-2">Si un dato no aparece, puede que el sitio lo muestre en imágenes o solo al pagar: corrígelo a mano y no se volverá a cambiar.</p>
         </details>
       )}
-      {b.summary && <p className="mb-4 rounded-2xl bg-surface-2 p-3 text-sm"><b className="font-medium">Propuesta (según el sitio):</b> {b.summary}</p>}
+      {brandSummary(b.summary) && <p className="mb-4 rounded-2xl bg-surface-2 p-3 text-sm"><b className="font-medium">Propuesta (según el sitio):</b> {b.summary}</p>}
       <div className="mb-1 text-[13px] font-medium text-text-2">Cobertura por provincia{tag('coverage')}</div>
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">{PROVINCES.map((p) => (
         <label key={p} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"><span className="w-36 shrink-0">{p}</span><div className="min-w-[min(100%,8rem)] flex-1"><Input className="!h-10" placeholder="Sin presencia" value={b.coverage[p] || ''} onChange={(e) => up({ coverage: { ...b.coverage, [p]: e.target.value } })} /></div></label>
@@ -263,7 +264,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
       )}
       {pending.length > 0 && (
         <Card filled>
-          <CardHead title={`Encontrados en Internet · por confirmar (${pending.length})`} sub="La búsqueda en Google los señala como posibles competidores. Confírmalos para incluirlos en el ranking o descártalos (no volverán a aparecer)." />
+          <CardHead title={`Encontrados en Internet · por confirmar (${pending.length})`} sub="La búsqueda en Google los señala como posibles competidores. Confírmalos para incluirlos en el ranking (el informe de cada análisis se actualiza solo) o descártalos (no volverán a aparecer)." />
           <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2 bg-surface">
             {pending.map((c) => (
               <div key={c.id} data-row-id={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 min-[400px]:px-4">
@@ -274,7 +275,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                   {c.web?.snippet && <div className="truncate text-xs text-text-3">«{c.web.snippet}» · búsqueda: {c.web.query}</div>}
                 </div>
                 <div className="flex w-full items-center gap-1 sm:ml-auto sm:w-auto">
-                <Button size="sm" className="grow sm:grow-0" icon="check" onClick={() => { confirmCompetitor(c.id); toast(`«${c.name}» confirmado como competidor`) }}>Confirmar</Button>
+                <Button size="sm" className="grow sm:grow-0" icon="check" onClick={() => { confirmCompetitor(c.id); toast(`«${c.name}» confirmado como competidor: se actualizan los informes`); void import('./runAnalysis').then((x) => x.refreshReportsSoon()) }}>Confirmar</Button>
                 <IconButton size="sm" icon="edit" label="Corregir ficha" onClick={() => setEdit(c)} />
                 <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Se borra su ficha. Si vuelve a aparecer en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
                 <IconButton size="sm" icon="block" label="Descartar: no es un competidor (no volverá a aparecer)" onClick={async () => { await collapseRows([c.id]); deleteCompetitor(c.id); toast(`«${c.name}» descartado`) }} />
@@ -320,6 +321,27 @@ export function CompetitorsTab({ brand }: { brand: string }) {
   )
 }
 
+/* ---------- Vistas de informe que siguen al informe guardado ---------- */
+export interface CompView { html: string; title: string; file: string; model?: CompModel; /** informe guardado que se muestra */ rid?: string; /** análisis cuya evolución se muestra */ aid?: string }
+export const reportView = (r: SavedCompReport): CompView => { const m = r.model as CompModel; return { rid: r.id, html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || r.createdAt), model: m } }
+export const evolutionView = (aid: string, provinces: Province[], rs: SavedCompReport[]): CompView => {
+  const b = (rs[0]?.model as CompModel | undefined)?.brand || ''
+  return { aid, html: consolidatedHtml(rs), title: `Evolución de la competencia - ${analysisName(provinces)} - ${b}`, file: `Evolución de la competencia - ${analysisName(provinces)} - ${b}-${stamp(Date.now())}` }
+}
+/**
+ * Si el informe que se está viendo se rehace (p. ej. al confirmar un competidor), el panel y lo que se exporta pasan
+ * a la versión nueva sin cerrar la vista.
+ */
+export function useLiveView(view: CompView | null, setView: (v: CompView | null) => void) {
+  const list = useCompHistory((s) => s.list)
+  const analyses = useCompetition((s) => s.analyses)
+  useEffect(() => {
+    if (!view) return
+    if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model !== view.model) setView(reportView(r)) }
+    else if (view.aid) { const a = analyses.find((x) => x.id === view.aid); if (a) { const v = evolutionView(a.id, a.provinces, runsOf(list, a)); if (v.html !== view.html) setView(v) } }
+  }, [list]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 /* ---------- Historial ---------- */
 export function CompHistoryTab() {
   const { list, loaded } = useCompHistory()
@@ -327,10 +349,11 @@ export function CompHistoryTab() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const [view, setView] = useState<{ html: string; title: string; file: string; model?: CompModel } | null>(null)
+  const [view, setView] = useState<CompView | null>(null)
+  useLiveView(view, setView)
   const shown = list.filter((r) => (!from || r.to >= from) && (!to || r.from <= to))
   const ids = [...sel].filter((id) => shown.some((r) => r.id === id))
-  const open = (r: SavedCompReport) => { const m = r.model as CompModel; setView({ html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || r.createdAt), model: m }) }
+  const open = (r: SavedCompReport) => setView(reportView(r))
   const consolidate = (rs: SavedCompReport[]) => {
     if (!rs.length) { toast('Elige informes o un rango de fechas con informes'); return }
     const brand = (rs[0].model as CompModel).brand
@@ -385,7 +408,8 @@ export function CompReportsTab() {
   const analyses = useCompetition((s) => s.analyses)
   const { list, loaded } = useCompHistory()
   useEffect(() => { if (!loaded) loadCompHistory() }, [loaded])
-  const [view, setView] = useState<{ html: string; title: string; file: string; model?: CompModel } | null>(null)
+  const [view, setView] = useState<CompView | null>(null)
+  useLiveView(view, setView)
   if (view) return <CompReportView {...view} dashboard={view.model ? <CompDashboard m={view.model} /> : undefined} back={{ label: 'Volver a los análisis', onClick: () => setView(null) }} />
   if (!loaded) return <SkeletonList rows={2} />
   const withRuns = analyses.map((a) => ({ a, rs: runsOf(list, a) })).filter((x) => x.rs.length)
@@ -399,7 +423,7 @@ export function CompReportsTab() {
       <p className="mb-3 text-sm text-text-2">El informe de cada análisis es el de su última actualización. «Evolución» compara todas sus actualizaciones. Para recoger información nueva, actualízalo en Competencia.</p>
       <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
         {withRuns.map(({ a, rs }) => {
-          const last = rs[0], m = last.model as CompModel
+          const last = rs[0]
           return (
             <div key={a.id} className="flex flex-wrap items-center gap-3 px-3 py-3 min-[400px]:px-4">
               <span className="hidden size-10 shrink-0 place-items-center rounded-full bg-secondary-container text-on-secondary-container min-[360px]:grid"><Icon name="radar" /></span>
@@ -410,8 +434,8 @@ export function CompReportsTab() {
               </div>
               {/* en pantallas estrechas los botones ocupan todo el ancho */}
               <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:gap-1 [&>button]:grow sm:[&>button]:grow-0">
-                <Button size="sm" icon="description" onClick={() => setView({ html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || last.createdAt), model: m })}>Ver informe</Button>
-                {rs.length > 1 && <Button size="sm" variant="tonal" icon="timeline" onClick={() => setView({ html: consolidatedHtml(rs), title: `Evolución de la competencia - ${analysisName(a.provinces)} - ${m.brand}`, file: `Evolución de la competencia - ${analysisName(a.provinces)} - ${m.brand}-${stamp(Date.now())}` })}>Evolución</Button>}
+                <Button size="sm" icon="description" onClick={() => setView(reportView(last))}>Ver informe</Button>
+                {rs.length > 1 && <Button size="sm" variant="tonal" icon="timeline" onClick={() => setView(evolutionView(a.id, a.provinces, rs))}>Evolución</Button>}
                 <Button size="sm" variant="text" icon="refresh" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Actualizar</Button>
               </div>
             </div>

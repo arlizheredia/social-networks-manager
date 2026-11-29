@@ -12,8 +12,9 @@ import { normL } from '@/features/comments/text'
 import type { Comment } from '@/features/comments/types'
 import { generate, useAI } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
-import type { BrandProfile, Competitor } from './store'
+import { fullCompetitor, type BrandProfile, type Competitor } from './store'
 import { autoFillCompetitors } from './discover'
+import { brandSummary } from './brandsite'
 import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
 
 export interface Quote { author: string; text: string; reactions?: number }
@@ -107,6 +108,7 @@ export async function buildCompetitionModel(opts: {
   /** Recibe las fichas creadas o actualizadas por la detección automática (para guardarlas). */
   onCompetitors?: (list: Competitor[]) => void
 }): Promise<CompModel> {
+  opts = { ...opts, competitors: opts.competitors.map(fullCompetitor) }
   const prefs = getPrefs().report
   const brand = prefs.client || prefs.terms.split(',')[0]?.trim() || 'la marca'
   const aiOn = useAI.getState().installed
@@ -398,7 +400,7 @@ export async function buildCompetitionModel(opts: {
     combos: combosInfo,
     webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: c.model })),
     webInfo: opts.webInfo,
-    brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: bp.summary || '' } : undefined,
+    brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
     aiUsed: false,
   }
 

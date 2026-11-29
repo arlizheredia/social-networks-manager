@@ -5,14 +5,14 @@ import { countTxt, useTR } from '@/features/comments/tracking'
 import { useAI } from '@/features/ai/engine'
 import { NeedsAI } from '@/features/ai/AIDialog'
 import { type CompModel } from '@/features/competition/analyze'
-import { compHtml, compTitle, consolidatedHtml } from '@/features/competition/html'
+import { compHtml, compTitle } from '@/features/competition/html'
 import { CompDashboard } from '@/features/competition/Dashboard'
 import { EVERY_TXT, analysisName, createAnalysis, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
 import { updateAnalysis } from '@/features/competition/runAnalysis'
 import { PROVINCES, type Province } from '@/features/competition/data'
 import { collapseRows } from '@/lib/motion'
 import { pruneNonBusiness } from '@/features/competition/discover'
-import { CompReportView, CompetitorsTab, ProvincePicker, compFileName, stamp } from '@/features/competition/components'
+import { CompReportView, CompetitorsTab, ProvincePicker, compFileName, evolutionView, reportView, useLiveView, type CompView } from '@/features/competition/components'
 import { useExtension } from '@/features/extension/bridge'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -38,7 +38,8 @@ function Analyses({ brand }: { brand: string }) {
   // el estado vive fuera del componente: cambiar de pestaña o de sección no lo pierde
   const run0 = useCompRun()
   const step = run0.step, pct = run0.pct
-  const [view, setView] = useState<{ html: string; title: string; file: string; model?: CompModel } | null>(null)
+  const [view, setView] = useState<CompView | null>(null)
+  useLiveView(view, setView)
   const model = run0.model as CompModel | null
   // nuevo análisis
   const [creating, setCreating] = useState(!analyses.length)
@@ -58,13 +59,10 @@ function Analyses({ brand }: { brand: string }) {
   const openLatest = (a: Analysis) => {
     const r = runsOf(hist.list, a)[0]
     if (!r) return
-    const m = r.model as CompModel
-    setView({ html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || r.createdAt), model: m })
+    setView(reportView(r))
   }
   const openEvolution = (a: Analysis) => {
-    const rs = runsOf(hist.list, a)
-    const b = (rs[0]?.model as CompModel | undefined)?.brand || brand
-    setView({ html: consolidatedHtml(rs), title: `Evolución de la competencia - ${analysisName(a.provinces)} - ${b}`, file: `Evolución de la competencia - ${analysisName(a.provinces)} - ${b}-${stamp(Date.now())}` })
+    setView(evolutionView(a.id, a.provinces, runsOf(hist.list, a)))
   }
 
   if (model) return <CompReportView html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />

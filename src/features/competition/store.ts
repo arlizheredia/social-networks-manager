@@ -111,13 +111,26 @@ export const useCompetition = create<CompState>()(persist(() => ({
     if (v < 3 && p.provinces?.length === 2 && p.provinces.includes('Santiago de Cuba') && p.provinces.includes('Guantánamo')) p.provinces = [...PROVINCES]
     return p
   },
+  // fichas incompletas (de versiones anteriores o importadas) se completan al cargar: no rompen la app
+  merge: (saved, cur) => {
+    const p = { ...cur, ...(saved as Partial<CompState>) }
+    p.competitors = (Array.isArray(p.competitors) ? p.competitors : []).filter((c) => c && c.id && c.name).map(fullCompetitor)
+    return p
+  },
 }))
 export const setComp = useCompetition.setState
 
-export const newCompetitor = (name: string, extra: Partial<Competitor> = {}): Competitor => ({
-  id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim(), aliases: [], provinces: [], payments: [], deliveryHours: 0,
-  coverage: '', prices: [], rating: null, reputation: '', model: '', url: '', verifiedAt: null, source: 'manual', ...extra,
-})
+export function newCompetitor(name: string, extra: Partial<Competitor> = {}): Competitor {
+  return {
+    id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim(), aliases: [], provinces: [], payments: [], deliveryHours: 0,
+    coverage: '', prices: [], rating: null, reputation: '', model: '', url: '', verifiedAt: null, source: 'manual', ...extra,
+  }
+}
+/** Ficha con todos sus campos (las guardadas por versiones anteriores o incompletas no rompen el informe). */
+export function fullCompetitor(c: Partial<Competitor> & { id: string; name: string }): Competitor {
+  const d = newCompetitor(String(c.name || ''), { id: c.id })
+  return { ...d, ...c, aliases: Array.isArray(c.aliases) ? c.aliases : [], provinces: Array.isArray(c.provinces) ? c.provinces : [], payments: Array.isArray(c.payments) ? c.payments : [], prices: Array.isArray(c.prices) ? c.prices : [] } as Competitor
+}
 export function upsertCompetitor(c: Competitor) {
   setComp((s) => ({ competitors: s.competitors.some((x) => x.id === c.id) ? s.competitors.map((x) => (x.id === c.id ? c : x)) : [...s.competitors, c] }))
 }

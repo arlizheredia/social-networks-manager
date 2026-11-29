@@ -8,7 +8,7 @@ import { useExtension } from '@/features/extension/bridge'
 import { useTR } from '@/features/comments/tracking'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
-import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis } from './store'
+import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport } from './store'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const setStep = (v: string | null, p?: number) => setRun((st) => ({ step: v, pct: v == null ? 0 : p == null ? st.pct : Math.max(st.pct, Math.min(99, Math.round(p))) }))
@@ -43,7 +43,50 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
       opts.auto ? { label: 'Ver informe', onClick: () => { setRun({ model: m, done: null, tab: 'new' }); location.hash = '#/competencia' } } : undefined)
     return true
   } catch (e) { toast('No se pudo actualizar el análisis: ' + (e as Error).message); return false }
-  finally { setStep(null); setRun({ active: null }) }
+  finally { setStep(null); setRun({ active: null }); if (refreshPending) { refreshPending = false; refreshReportsSoon() } }
+}
+
+/* ---------- Rehacer los informes cuando cambian las fichas (p. ej. al confirmar un competidor) ---------- */
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let refreshPending = false
+
+/** Rehace en breve el último informe de cada análisis (agrupa varias confirmaciones seguidas en una sola vez). */
+export function refreshReportsSoon(delay = 1500) {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => { void refreshReports() }, delay)
+}
+
+/**
+ * Rehace el último informe de cada análisis con las fichas actuales: mismo periodo y provincias, sin volver a buscar
+ * en Internet (se conserva lo que encontró esa actualización). Sustituye al informe (no cuenta como una actualización
+ * nueva), así el panel y lo que se exporta ya incluyen al competidor confirmado. Si hay otra actualización en curso,
+ * se hace al terminar esa.
+ */
+export async function refreshReports() {
+  if (useCompRun.getState().step) { refreshPending = true; return }
+  if (!useCompHistory.getState().loaded) await loadCompHistory()
+  const todo = useCompetition.getState().analyses.map((a) => ({ a, last: runsOf(useCompHistory.getState().list, a)[0] })).filter((x): x is { a: Analysis; last: SavedCompReport } => !!x.last)
+  if (!todo.length) return
+  let ok = 0
+  for (const [i, { a, last }] of todo.entries()) {
+    if (useCompRun.getState().step) { refreshPending = true; break }
+    const { competitors, brand, ignored } = useCompetition.getState()
+    const old = last.model as CompModel
+    setRun({ active: a.id, bg: true, done: null, web: false })
+    const label = `Actualizando el informe «${analysisName(a.provinces)}» con las fichas confirmadas`
+    setStep(`${label}…`, 0)
+    try {
+      const m = await buildCompetitionModel({ from: last.from, to: last.to, provinces: a.provinces, tids: tracksInRange(last.from, last.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo,
+        onStep: (x, p) => setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p), onCompetitors: (list) => setComp({ competitors: list }) })
+      await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
+      // si ese informe estaba abierto tras su actualización, se muestra el nuevo
+      if (useCompRun.getState().model === old) setRun({ model: m })
+      ok++
+    } catch (e) { toast(`No se pudo actualizar el informe «${analysisName(a.provinces)}»: ${(e as Error).message}`) }
+    finally { setStep(null); setRun({ active: null }) }
+  }
+  if (ok) toast(ok === 1 ? 'Informe de la competencia actualizado con las fichas confirmadas' : `${ok} informes de la competencia actualizados con las fichas confirmadas`, 'radar')
+  if (refreshPending && !useCompRun.getState().step) { refreshPending = false; refreshReportsSoon() }
 }
 
 /** Análisis a los que les toca actualizarse (el que más tiempo lleva esperando, primero). */
