@@ -135,6 +135,12 @@ export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Comp
  * Busca de nuevo un competidor concreto con los datos de su ficha (nombre, otros nombres y enlace): una búsqueda
  * por nombre (como mucho 3), su sitio si no se conocía, y la lectura de sus páginas de combos y precios.
  */
+/** Señales de la portada de su propio sitio (no de una red social ni de otra web que hable de él). */
+function siteAuditOf(pages: SitePage[], urls: (string | undefined)[]) {
+  const doms = urls.filter(Boolean).map((u) => rootDomain(host(u!))).filter((d) => d && !NOT_BUSINESS.test(d + '.'))
+  return pages.map((p) => p.audit).find((a) => a && doms.includes(rootDomain(host(a.url)))) || null
+}
+
 export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct?: number) => void): Promise<{ competitor: Competitor; hits: number; pages: number; error: string }> {
   const step = onStep || (() => {})
   if (!useExtension.getState().publisher) return { competitor: c, hits: 0, pages: 0, error: 'La búsqueda en Internet necesita la extensión de Chrome.' }
@@ -167,7 +173,8 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
     if (rs.ok) ps = ((rs.sites as { key: string; pages: SitePage[] }[]) || []).flatMap((x) => x.pages || [])
   }
   step('Actualizando la ficha…', 95)
-  const competitor = hs.length || ps.length ? mergeFound({ ...c, url }, hs, ps) : c
+  const site = siteAuditOf(ps, [url])
+  const competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url }, hs, ps), ...(site ? { site } : {}) } : c
   return { competitor, hits: hs.length, pages: ps.length, error: r.ok ? (hs.length || ps.length ? '' : 'Google no devolvió resultados sobre este competidor.') : String(r.error || 'No se pudo buscar en Google.') }
 }
 
@@ -200,7 +207,8 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
     const hs = mine(c), ps = pages.get(c.id) || []
     if (!hs.length && !ps.length) return c
     deepened.push(c.name)
-    return mergeFound(c, hs, ps)
+    const site = siteAuditOf(ps, [c.url])
+    return { ...mergeFound(c, hs, ps), ...(site ? { site } : {}) }
   })
   return { list: out, deepened }
 }
@@ -234,13 +242,16 @@ export async function researchOnWeb(opts: {
   const isBrandDomain = (d: string) => bk.some((k) => d.replace(/[^a-z0-9]/g, '').includes(k))
   // sitios de la marca: dominios con su nombre que no son redes, noticias ni directorios
   const brandDomains = [...new Set(hits.map((h) => rootDomain(host(h.url))).filter((d) => d && isBrandDomain(d) && !NOT_BUSINESS.test(d + '.')))]
-  const brandOrigins = brandDomains.map((d) => hits.find((h) => rootDomain(host(h.url)) === d)!).map((h) => { try { return new URL(h.url).origin } catch { return '' } }).filter(Boolean)
+  // el sitio de la marca: el que encuentra Google y, si no aparece, el guardado en su ficha
+  const brandOrigins = [...new Set([...brandDomains.map((d) => hits.find((h) => rootDomain(host(h.url)) === d)!).map((h) => { try { return new URL(h.url).origin } catch { return '' } }),
+    ...(opts.brandProfile.urls || []).map((u) => { try { return new URL(u).origin } catch { return '' } })].filter(Boolean))]
   // lo que otros sitios dicen de la marca (reseñas, directorios, noticias)
   const mentions = hits.filter((h) => bq.includes(h.query) && !brandDomains.includes(rootDomain(host(h.url))) && bk.some((k) => normL(h.title + ' ' + h.snippet).replace(/[^a-z0-9 ]/g, '').replace(/ /g, '').includes(k)))
   const known = new Map(opts.competitors.map((c) => [host(c.url) && rootDomain(host(c.url)), c]))
   const cands = candidatesFrom(hits.filter((h) => cq.includes(h.query)), { brandDomains, brandKeys: opts.brandKeys, ignored: opts.ignored })
   const fresh = cands.filter((c) => !known.has(c.domain) && !opts.competitors.some((x) => keyOf(x.name) === keyOf(c.name))).slice(0, opts.maxNew ?? 6)
-  const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente').slice(0, 4)
+  // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
+  const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
   const sites = [
     ...(brandOrigins.length ? [{ key: 'brand', urls: brandOrigins.slice(0, 2), per: 3 }] : []),
     ...fresh.map((c) => ({ key: c.domain, urls: [c.url], per: 1 })),
@@ -272,7 +283,8 @@ export async function researchOnWeb(opts: {
     const { found, evidence, ...profile } = det
     brandFound = found
     const bItems = pricedItems(bPages.map((p) => p.text).join('\n')).map((x) => ({ product: x.product, price: x.price, currency: x.currency, note: 'Publicado en su sitio' }))
-    brandProfile = { ...mergeBrand(opts.brandProfile, { ...profile, ...(summary ? { summary } : {}) }), ...(bItems.length && !(opts.brandProfile.manual || []).includes('prices') ? { prices: bItems } : {}), combos: combosOf(bPages), sig, urls: brandOrigins.length ? brandOrigins : opts.brandProfile.urls, evidence, analyzedAt: Date.now(),
+    const site = siteAuditOf(bPages, brandOrigins) || opts.brandProfile.site || null
+    brandProfile = { ...mergeBrand(opts.brandProfile, { ...profile, ...(summary ? { summary } : {}) }), site, ...(bItems.length && !(opts.brandProfile.manual || []).includes('prices') ? { prices: bItems } : {}), combos: combosOf(bPages), sig, urls: brandOrigins.length ? brandOrigins : opts.brandProfile.urls, evidence, analyzedAt: Date.now(),
       pages: [...bPages.map((p) => ({ url: p.url, title: p.title, chars: p.text.length })), ...mentions.slice(0, 6).map((h) => ({ url: h.url, title: `${h.title} (mención)`, chars: h.snippet.length }))] }
   }
   /* ---- competidores ---- */
@@ -287,7 +299,7 @@ export async function researchOnWeb(opts: {
       url: c.url, aliases: [c.domain], provinces: PROVINCES.filter((x) => p.coverage[x] || c.provinces.includes(x)), payments: p.payments, deliveryHours: p.deliveryHours,
       prices: [], coverage: Object.entries(p.coverage).map(([k, x]) => `${k}: ${x}`).join('; '), reputation: p.reviews ? `Reseñas: ${p.reviews}` : '',
       model: v.why, source: 'web', status: 'pendiente', detectedAt: Date.now(), lastSeen: Date.now(), mentions: 0,
-      combos: combosOf(ps.length ? ps : c.hits.map((h) => ({ url: h.url, title: h.title, text: h.snippet }))),
+      combos: combosOf(ps.length ? ps : c.hits.map((h) => ({ url: h.url, title: h.title, text: h.snippet }))), site: siteAuditOf(ps, [c.url]),
       web: { query: c.hits[0]?.query || '', snippet: c.hits[0]?.snippet || '', evidence: p.evidence },
     }))
     found.push(v.name)
@@ -298,7 +310,7 @@ export async function researchOnWeb(opts: {
     const p = profileFromSite(ps), man = new Set(c.manual || []), i = next.findIndex((x) => x.id === c.id)
     next[i] = { ...c, provinces: man.has('provinces') ? c.provinces : PROVINCES.filter((x) => c.provinces.includes(x) || p.coverage[x]),
       payments: man.has('payments') ? c.payments : [...new Set([...c.payments, ...p.payments])],
-      deliveryHours: man.has('deliveryHours') || !p.deliveryHours ? c.deliveryHours : p.deliveryHours, lastSeen: Date.now() }
+      deliveryHours: man.has('deliveryHours') || !p.deliveryHours ? c.deliveryHours : p.deliveryHours, lastSeen: Date.now(), site: siteAuditOf(ps, [c.url]) || c.site || null }
     refreshed.push(c.name)
   })
   /* ---- en profundidad: precios, pagos, plazos y reseñas de los principales ---- */

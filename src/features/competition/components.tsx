@@ -15,6 +15,7 @@ import type { CompModel } from './analyze'
 import { researchCompetitor, researchOnWeb } from './websearch'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
+import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
 import { useExtension } from '@/features/extension/bridge'
@@ -157,7 +158,10 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   const st = opts.provinces?.length ? { ...st0, provinces: opts.provinces } : st0
   // si se buscó hace poco (p. ej. hoy) para las mismas provincias, se reutiliza: no se repite la búsqueda en Google
   const key = 'v4|' + st.provinces.join('|') + (st.adLibrary ? '|ads' : '') + (st.telegram ? '|tg' : '') // v4: anuncios y Telegram
-  if (opts.maxAgeMs && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
+  // con la extensión que mide sitios, si falta medir el de la marca o el de algún competidor con dirección web, se busca de nuevo
+  const canMeasure = versionAtLeast(useExtension.getState().publisher)
+  const unmeasured = canMeasure && ((!st.brand.site && !!st.brand.urls?.length) || st.competitors.some((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || '') && !c.site))
+  if (opts.maxAgeMs && !unmeasured && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
     return { brandProfile: st.brand, brandFound: [], competitors: st.competitors, found: [], refreshed: [], blocked: false, error: '', brand: prefs.client || 'tu marca', reused: true }
   }
   const brand = prefs.client || prefs.terms.split(',')[0]?.trim() || 'tu marca'
@@ -218,6 +222,16 @@ function BrandCard({ brand }: { brand: string }) {
   return (
     <Card>
       <CardHead title={`Tu marca: ${brand}`} sub={`La ficha se completa buscando ${brand} en Internet (Google): su sitio, sus formas de pago, entregas y lo que dicen de ella otros sitios. Se compara con la competencia en cada provincia. Puedes corregir cualquier dato: lo corregido no se sobrescribe.`} />
+      <Field label="Sitio oficial" hint="Su portada se mide y se compara con los sitios de la competencia (apartado 2.6 del informe). Si se deja vacío, se usa el que encuentre Google.">
+        <Input type="url" placeholder="https://…" defaultValue={b.urls?.[0] || ''} key={b.urls?.[0] || ''}
+          onBlur={(e) => {
+            const v = e.target.value.trim()
+            if (!v) { if (b.urls?.length) setComp({ brand: { ...b, urls: [], site: null } }); return }
+            let origin = ''
+            try { origin = new URL(/^https?:\/\//.test(v) ? v : 'https://' + v).origin } catch { toast('Escribe una dirección válida, p. ej. https://tumarca.com'); return }
+            if (origin !== b.urls?.[0]) { setComp({ brand: { ...b, urls: [origin, ...(b.urls || []).filter((u) => u !== origin)], site: null } }); toast('Sitio guardado: se medirá en la próxima actualización con búsqueda en Internet') }
+          }} />
+      </Field>
       <div className="mb-5"><WebResearch /></div>
       {!!b.pages?.length && (
         <details className="mb-4 rounded-2xl border border-outline-2 px-4 py-2 text-sm">

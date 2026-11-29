@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 import { alertBox, toast } from '@/components/ui'
 import { useExtension } from '@/features/extension/bridge'
 import { useTR } from '@/features/comments/tracking'
+import { SITE_AUDIT_VERSION, versionAtLeast } from './siteAudit'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
 import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport } from './store'
@@ -19,6 +20,7 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
   const { competitors, brand, ignored, webSearch } = useCompetition.getState()
   const withWeb = webSearch && !!useExtension.getState().publisher
   setRun({ active: a.id, bg: !!opts.bg, done: null, web: withWeb })
+  if (withWeb && !versionAtLeast(useExtension.getState().publisher)) toast(`Para comparar el sitio de tu marca con los de la competencia, actualiza la extensión de Chrome a la versión ${SITE_AUDIT_VERSION} o superior (Ajustes › Extensión).`, 'extension')
   setStep(opts.auto ? 'Actualización automática: preparando…' : 'Preparando…', 0)
   try {
     // búsqueda en Internet (Google, anuncios, Telegram) con las provincias del análisis
