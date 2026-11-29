@@ -4,6 +4,7 @@ import type { CompModel, CompRow, Threat } from './analyze'
 import type { SavedCompReport } from './store'
 import { brandSummary } from './brandsite'
 import { SITE_DIMS } from './siteAudit'
+import { checkAI } from '@/features/ai/guard'
 
 /** Título de todos los informes de competencia: «Informe de la competencia y redes sociales - <cliente/marca>». */
 export const compTitle = (m: Pick<CompModel, 'brand'>) => `Informe de la competencia y redes sociales - ${m.brand}`
@@ -95,7 +96,9 @@ export function compHtml(m: CompModel) {
   H.push(`<p class="meta"><b>Red revisada:</b> ${esc(m.network)}</p>`)
   H.push(`<p class="muted meta">Generado el ${new Date(m.generatedAt).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' })}${m.aiUsed ? ' · resumen redactado con la IA de la app' : ''}</p>`)
 
-  H.push('<h2>1. Resumen del periodo</h2>', ...m.summary.map((s) => `<p>${esc(s)}</p>`), `<p><b>Recomendación principal:</b> ${esc(m.mainRec)}</p>`)
+  // informes guardados antes del control de calidad: un resumen de la IA que no pasa el control no se muestra
+  const summary = m.aiUsed && m.summary.length > 1 && !checkAI(m.summary[0], { min: 80, mustInclude: [m.brand] }) ? m.summary.slice(1) : m.summary
+  H.push('<h2>1. Resumen del periodo</h2>', ...summary.map((s) => `<p>${esc(s)}</p>`), `<p><b>Recomendación principal:</b> ${esc(m.mainRec)}</p>`)
 
   H.push('<h2>2. Análisis de la competencia</h2>')
   const alta = m.threats.filter((t) => t.tier === 'alta'), media = m.threats.filter((t) => t.tier === 'media'), ref = m.threats.filter((t) => t.tier === 'referencia')

@@ -3,6 +3,7 @@
  * comentarios de los seguimientos del periodo. La IA de la app (local, sin Internet) busca por significado en esos
  * comentarios (pagos, cobertura, precios) y redacta el resumen y la lectura de opinión; sin IA se usa texto fijo.
  */
+import { checkAI, COMMERCE_TOPIC } from '@/features/ai/guard'
 import { brandIn, brandKeys, finalize } from '@/features/comments/normalize'
 import { computeTeam, detectRivals, semanticScores } from '@/features/comments/analysis'
 import { buildReport, gather } from '@/features/comments/report'
@@ -196,7 +197,7 @@ export async function buildCompetitionModel(opts: {
     else B.push(`Sin presencia confirmada en ${list(provs)}${c.coverage ? `; cobertura: ${c.coverage}` : ''}.`)
     if (pays.length) B.push(`Pago: ${pays.join(', ')}.${pays.includes('Zelle') ? ' Elimina la barrera de pago para la diáspora.' : ''}`)
     if (h) B.push(`Plazo de entrega: ${hoursTxt(h)}.`)
-    if (c.model) B.push(`Propuesta: ${c.model}.`)
+    if (checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC })) B.push(`Propuesta: ${c.model.replace(/[.\s]+$/, '')}.`)
     if (c.rating != null || c.reputation) B.push(`Reputación: ${c.rating != null ? `${c.rating}/5` : ''}${c.rating != null && c.reputation ? ' · ' : ''}${c.reputation.replace(/\.$/, '')}.`)
     if (ms.length) B.push(`En los comentarios: ${ms.length} ${ms.length === 1 ? 'mención' : 'menciones'}${favor ? `, ${favor} a su favor frente a ${brand}` : ''}.`)
     if (c.prices.length) B.push(`Precios publicados: ${c.prices.slice(0, 3).map((p) => `${p.product} ${p.price} ${p.currency}`).join('; ')}.`)
@@ -407,7 +408,7 @@ export async function buildCompetitionModel(opts: {
     detected, fichas: { created: auto.created, updated: auto.updated },
     comparison,
     combos: combosInfo,
-    webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: c.model })),
+    webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC }) || 'Señalado por la búsqueda en Internet.' })),
     webInfo: opts.webInfo,
     siteCompare,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
@@ -428,8 +429,9 @@ export async function buildCompetitionModel(opts: {
         { maxTokens: 260, onProgress: (x) => step('Redactando el resumen…', 65 + 34 * x) })
       const clean = String(txt || '').replace(/\s+/g, ' ').trim()
       // control de calidad: el modelo pequeño a veces se sale del tema; solo se usa si habla de la marca y de los datos
-      const bad = /(ensayo|art[ií]culo|blog|como (modelo|ia|asistente)|lo siento|no tengo|t[eé]cnicas clave|aqu[ií] tienes|\b\d\.\s+[A-ZÁÉÍÓÚ])/i
-      const ok = clean.length >= 150 && clean.length <= 900 && normL(clean).includes(normL(brand)) && !bad.test(clean) && (!top.length || top.some((t) => normL(clean).includes(normL(t.name))))
+      const bad = /(t[eé]cnicas clave|\b\d\.\s+[A-ZÁÉÍÓÚ])/i
+      const ok = !!checkAI(clean, { min: 150, max: 900, mustInclude: [brand], source: JSON.stringify(facts) + ' ' + S.join(' ') + ' informe resumen competencia redes sociales comentarios marca recomendación principal', grounded: 0.3 })
+        && !bad.test(clean) && (!top.length || top.some((t) => normL(clean).includes(normL(t.name))))
       if (ok) { model.summary = [clean, ...model.summary.slice(2)]; model.aiUsed = true }
     } catch { /* se queda el resumen fijo */ }
   }

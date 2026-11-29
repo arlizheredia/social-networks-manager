@@ -3,6 +3,7 @@
  * dominio) y aquí se deduce la cobertura por provincia, los métodos de pago, el plazo de entrega, si publica combos
  * con precio y dónde tiene reseñas. La IA de la app resume la propuesta de valor. Lo corregido a mano se respeta.
  */
+import { aiTextProblem } from '@/features/ai/guard'
 import { generate, useAI } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES, PROVINCES, type Province } from './data'
@@ -79,6 +80,7 @@ const OFF = /(\?|(^|\s)[a-d]\)|\bpregunta|\brespuesta|\bopcion|\bentender|\bente
  * da el texto de origen— con palabras que salen en él. Un resumen inventado no llega al informe.
  */
 export function plausibleBrandSummary(summary: string, source?: string): boolean {
+  if (aiTextProblem(summary || '', { min: 20 })) return false
   const n = normL(summary || '')
   if (n.length < 20 || OFF.test(n) || !DOMAIN.test(n)) return false
   if (source) {

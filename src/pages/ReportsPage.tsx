@@ -1,4 +1,5 @@
 import { CompReportsTab } from '@/features/competition/components'
+import { checkAI } from '@/features/ai/guard'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFitHeight } from '@/lib/useFitHeight'
 import { useSearchParams } from 'react-router-dom'
@@ -33,6 +34,8 @@ function WhatsAppDialog({ m, open, onClose }: { m: ReportModel; open: boolean; o
       let t = (await withTask('Redactando el mensaje', (p) => generate(sys, user, { onProgress: p }))).replace(/^```\w*\n?|```$/g, '').trim()
       try { const j = JSON.parse(t); t = j.mensaje || j.message || t } catch { /* texto */ }
       if (!t) throw new Error('La IA no devolvió texto.')
+      const base = whatsappMessage(m, 'cercano')
+      if (!checkAI(t, { min: 60, source: base + ' ' + (sign || '') + ' informe comentarios redes sociales adjunta marca', grounded: 0.3 })) throw new Error('el texto redactado no corresponde al informe; se mantiene el mensaje con los datos.')
       setText(t); toast('Redactado con la IA. Revísalo antes de enviarlo.')
     } catch (e) { toast('IA: ' + (e as Error).message) } finally { setBusy(false) }
   }

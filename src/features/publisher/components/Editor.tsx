@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { checkAI } from '@/features/ai/guard'
 import { Icon, IconButton, MenuItem, Popover, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { uid } from '@/lib/util'
@@ -40,6 +41,10 @@ export function Editor() {
         `Mejora este texto para publicarlo en grupos de Facebook:\n\n${text}`, { onProgress: p, maxTokens: 380 }))
       const clean = out.replace(/^```\w*\n?|```$/g, '').replace(/^["«]|["»]$/g, '').trim()
       if (!clean) throw new Error('La IA no devolvió texto.')
+      // conserva variables, enlaces y datos, y no se va a otro tema
+      const keep = [...text.matchAll(/\{[a-z]+\}|https?:\/\/\S+|\+?\d[\d\s-]{6,}\d/g)].map((x) => x[0])
+      if (keep.some((k) => !clean.includes(k))) throw new Error('el texto mejorado cambió variables, enlaces o datos; se conserva el tuyo.')
+      if (!checkAI(clean, { min: 10, source: text, grounded: 0.35 })) throw new Error('el texto mejorado no corresponde al original; se conserva el tuyo.')
       const old = text
       setText(clean)
       toast('Texto mejorado con la IA. Revísalo; puedes deshacerlo con ↶.', 'auto_awesome')

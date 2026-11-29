@@ -8,6 +8,7 @@
  *     literalmente en el texto (así no inventa).
  * Lo que el usuario corrige en una ficha (`manual`) no se sobrescribe; lo que elimina (`ignored`) no se vuelve a crear.
  */
+import { checkAI, COMMERCE_TOPIC } from '@/features/ai/guard'
 import { detectRivals } from '@/features/comments/analysis'
 import { brandIn, brandKeys } from '@/features/comments/normalize'
 import { normL, sentiment } from '@/features/comments/text'
@@ -121,7 +122,7 @@ async function profileOf(c: Candidate, provinces: readonly Province[], useAi = t
         `Negocio: ${c.name}\nTextos sobre él:\n${texts.slice(0, 10).map((t) => '- ' + t.replace(/\s+/g, ' ').slice(0, 220)).join('\n')}\n\n¿Cuál es su propuesta de valor (qué ofrece y por qué lo eligen)?`,
         { maxTokens: 70 })
       const m = String(txt || '').replace(/\s+/g, ' ').replace(/^["«]|["»]$/g, '').trim()
-      if (m.length > 12 && !/sin datos/i.test(m)) model = m.slice(0, 220)
+      if (!/sin datos/i.test(m)) model = checkAI(m, { min: 12, max: 220, topic: COMMERCE_TOPIC, source: c.name + ' ' + texts.join(' '), grounded: 0.4 })
     } catch { /* sin propuesta */ }
   }
   if (!model && c.official.length) model = `Lo que publica la página: «${c.official[0].text.replace(/\s+/g, ' ').slice(0, 140)}»`
