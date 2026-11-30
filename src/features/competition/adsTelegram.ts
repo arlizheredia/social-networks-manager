@@ -122,7 +122,7 @@ export async function researchMoreSources(opts: {
     const queries = [`site:t.me combos a domicilio ${provs}`, ...top.slice(0, 3).map((c) => `"${c.name}" telegram`)]
     step('Buscando canales de Telegram…', 3)
     try {
-      const r = await publisherCommandRetry('search', { queries, parallel: 2 }, 6 * 60_000)
+      const r = await publisherCommandRetry('search', { queries, parallel: 1, delay: [2500, 5000] }, 6 * 60_000)
       ;((r.results as SearchHit[]) || []).forEach((h) => {
         const ch = tgChannel(h.url)
         if (!ch || channels.has(ch.toLowerCase())) return

@@ -158,7 +158,56 @@ async function renderedText(url, wait = 1200) {
     await sleep(wait);
     // páginas que cargan más al desplazarse (p. ej. la Biblioteca de anuncios): dos desplazamientos antes de leer
     if (wait > 1200) for (let i = 0; i < 2; i++) { await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => window.scrollTo(0, document.body ? document.body.scrollHeight : 0)}).catch(() => {}); await sleep(1500); }
-    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''})), html: document.documentElement.outerHTML.slice(0, 3e6)})});
+    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''})), html: document.documentElement.outerHTML.slice(0, 3e6),
+      // datos del perfil (nombre, descripción e imagen) para las fichas de influencers
+      meta: (() => {
+        const m = (k) => (document.querySelector(`meta[property="${k}"], meta[name="${k}"]`) || {}).content || '';
+        const h1 = [...document.querySelectorAll('h1')].map((h) => h.innerText.trim()).find((t) => t && t.length <= 120) || '';
+        // foto del perfil: la imagen cuadrada más grande cerca de la parte de arriba (la de la cuenta conectada, en la
+        // barra superior, es pequeña y queda fuera)
+        // usuario del perfil que se lee (no el de la cuenta conectada): de la dirección de la página
+        const who = (location.pathname.split('/').filter(Boolean)[0] || '').replace(/^@/, '').toLowerCase();
+        const pics = [...document.querySelectorAll('svg image, img')].filter((el) => !el.closest('nav, aside, [role="navigation"], [role="banner"]')).map((el) => {
+          const box = (el.tagName.toLowerCase() === 'image' ? el.closest('svg') : el) || el;
+          const r = box.getBoundingClientRect();
+          const src = el.getAttribute('xlink:href') || el.getAttribute('href') || el.currentSrc || el.src || '';
+          return {src, w: r.width, h: r.height, top: r.top + scrollY};
+        }).filter((x) => /^https:/.test(x.src) && x.w >= 64 && Math.abs(x.w - x.h) <= 8 && x.top < 700 && !/emoji|static\.xx|rsrc\.php/.test(x.src));
+        pics.sort((a, b) => b.w - a.w);
+        // TikTok e Instagram guardan la foto del perfil en sus datos internos (más fiable que buscarla en la página)
+        // en los datos internos, la foto que va junto al usuario del perfil (la primera puede ser la de la cuenta conectada)
+        const raw = [...document.querySelectorAll('script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE, script[type="application/json"]')].map((x) => x.textContent || '').join(' ');
+        let dataPic = '';
+        if (who) {
+          const at = [...raw.matchAll(new RegExp('"(?:username|uniqueId)"\\s*:\\s*"' + who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"', 'gi'))].map((m) => m.index);
+          // el bloque {…} de datos que contiene ese usuario: su foto está dentro del mismo bloque
+          const block = (i) => {
+            let d = 0, st = -1;
+            for (let k = i; k >= 0 && k > i - 20000; k--) { const c = raw[k]; if (c === '}') d++; else if (c === '{') { if (d === 0) { st = k; break; } d--; } }
+            if (st < 0) return '';
+            d = 0;
+            for (let k = st; k < raw.length && k < st + 40000; k++) { const c = raw[k]; if (c === '{') d++; else if (c === '}') { d--; if (d === 0) return raw.slice(st, k + 1); } }
+            return '';
+          };
+          for (const a of at) {
+            const b = block(a), pm = b.match(/"(?:avatarLarger|avatarMedium|profile_pic_url_hd|profile_pic_url)"\s*:\s*"([^"]+)"/);
+            if (pm) { try { dataPic = JSON.parse('"' + pm[1] + '"'); } catch { dataPic = pm[1].replace(/\\u002F/gi, '/'); } break; }
+          }
+        }
+        const ttPic = (document.querySelector('[data-e2e="user-avatar"] img') || {}).src || '';
+        // Instagram: la foto del encabezado nombra al usuario del perfil en su texto alternativo
+        const igImg = who ? [...document.querySelectorAll('img[alt]')].find((i) => i.getAttribute('alt').toLowerCase().includes(who) && !i.closest('nav, aside, [role="navigation"]') && i.getBoundingClientRect().width >= 64) : null;
+        const igPic = igImg ? (igImg.getAttribute('src') || igImg.currentSrc || '') : '';
+        const fbPic = dataPic || ttPic || igPic || (pics[0] && pics[0].src) || '';
+        // enlaces de contacto del encabezado del perfil (los de Facebook llegan como l.facebook.com/l.php?u=…)
+        const real = (h) => { try { const x = new URL(h); return x.hostname.startsWith('l.') && x.searchParams.get('u') ? decodeURIComponent(x.searchParams.get('u')) : h; } catch { return h; } };
+        const here = location.hostname.replace(/^www\./, '');
+        const contacts = [...new Set([...document.querySelectorAll('a[href]')].map((a) => real(a.href))
+          .filter((h) => /^(mailto:|tel:)|wa\.me|api\.whatsapp|instagram\.com\/|tiktok\.com\/@|youtube\.com\/|t\.me\/|facebook\.com\/|^https?:\/\//.test(h))
+          .filter((h) => { try { if (/^(mailto|tel):/.test(h)) return true; const x = new URL(h); if (x.hostname.replace(/^www\./, '').endsWith(here)) return false;
+            return /wa\.me|whatsapp|t\.me\/|instagram\.com\/[\w.]+\/?$|tiktok\.com\/@[\w.]+\/?$|youtube\.com\/(@|c\/|channel\/)|facebook\.com\/[\w.]+\/?$/.test(h) || !/(facebook|fbcdn|fbsbx|instagram|cdninstagram|tiktok|tiktokcdn|google|gstatic|youtube|meta\.com|apple\.com|microsoft|whatsapp\.com\/(legal|download))/.test(x.hostname); } catch { return false; } }))].slice(0, 12);
+        return {ogTitle: m('og:title'), ogDesc: m('og:description') || m('description'), ogImage: m('og:image'), h1, avatar: fbPic, contacts};
+      })()})});
     return r && r.result;
   } catch { return null; } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
 }
@@ -170,19 +219,24 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     if (seen.has(url)) continue;
     seen.add(url);
     progress(`Leyendo ${label || new URL(url).hostname}${new URL(url).pathname} (${pages.length + 1})…`);
-    let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url;
+    let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url, pmeta = null;
     try {
       if (force) throw 0; // se lee directamente en una pestaña (páginas generadas con JavaScript)
       const t0 = Date.now();
       const r = await fetch(url, {credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(7000)});
       const type = r.headers.get('content-type') || '';
-      if (r.ok && /html/i.test(type)) { html = (await r.text()).slice(0, 3e6); ms = Date.now() - t0; finalUrl = r.url || url; ({title, text} = pageText(html)); links = linksOf(html, finalUrl); }
+      if (r.ok && /html/i.test(type)) { html = (await r.text()).slice(0, 3e6); ms = Date.now() - t0; finalUrl = r.url || url; ({title, text} = pageText(html)); links = linksOf(html, finalUrl); pmeta = {ogTitle: meta(html, 'og:title'), ogDesc: meta(html, 'og:description') || meta(html, 'description'), ogImage: meta(html, 'og:image'), h1: ent(((html.match(/<h1\b[^>]*>([\s\S]{0,200}?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()),
+        // foto del perfil en los datos de la página (TikTok: avatarLarger/avatarMedium; Instagram: profile_pic_url_hd)
+        avatar: (((html.match(/"(?:avatarLarger|avatarMedium|profile_pic_url_hd|profile_pic_url)"\s*:\s*"([^"]+)"/) || [])[1] || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/\\u0026/gi, '&'))}; }
     } catch {}
-    if (render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) { const got = await renderedText(url, wait); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; } }
+    if (render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) { const got = await renderedText(url, wait); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; if (got.meta) pmeta = {...(pmeta || {}), ...Object.fromEntries(Object.entries(got.meta).filter(([, v]) => v))}; } }
     // la portada de cada sitio lleva sus señales de diseño y venta (para la comparativa con la competencia)
     let audit;
     if (html && !pages.length) { try { audit = auditHtml(html, finalUrl, ms); } catch {} }
-    if (text) pages.push(audit ? {url, title: title.slice(0, 200), text, audit} : {url, title: title.slice(0, 200), text});
+    // enlaces a perfiles de redes que hay en la página (directorios de influencers como Modash o Heepsy)
+    const hrefs = html ? [...html.matchAll(/href=["'](https?:\/\/(?:www\.)?(?:instagram\.com|tiktok\.com|youtube\.com|t\.me)\/[^"'?#\s]+)/gi)].map((m) => ({url: m[1]})) : [];
+    const social = [...new Set([...(links || []), ...hrefs].map((l) => l.url).filter((h) => /^https?:\/\/(www\.)?(instagram\.com\/[\w.]{2,30}\/?$|tiktok\.com\/@[\w.]{2,30}\/?$|youtube\.com\/@[\w.-]{2,40}\/?$|t\.me\/[\w]{3,40}\/?$)/i.test(h.split('?')[0])))].slice(0, 150);
+    if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {})});
     links.filter((l) => { try { return allowed.has(new URL(l.url).origin) && SITE_KEYS.test(l.url + ' ' + l.label); } catch { return false; } })
       .map((l) => l.url).filter((u) => !seen.has(u) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(u)).slice(0, 12).forEach((u) => { if (!queue.includes(u)) queue.push(u); });
   }
@@ -201,11 +255,28 @@ async function readSite(job) {
 }
 
 /* Varios sitios a la vez (competidores encontrados): un solo permiso para todos y pocas páginas por sitio. */
+/* Servidores de imágenes de las redes (fotos de perfil): se piden una vez junto con los perfiles. */
+const AVATAR_CDNS = ['https://*.cdninstagram.com/*', 'https://*.tiktokcdn.com/*', 'https://*.tiktokcdn-us.com/*', 'https://*.ggpht.com/*', 'https://*.googleusercontent.com/*', 'https://*.telesco.pe/*', 'https://*.telegram-cdn.org/*'];
+/* Foto de perfil en miniatura (96 px, JPEG) como data: URL. */
+async function avatarData(u) {
+  if (!/^https:\/\//.test(u || '')) return '';
+  try {
+    const r = await fetch(u, {credentials: 'omit', signal: AbortSignal.timeout(8000)});
+    if (!r.ok) return '';
+    const blob = await r.blob();
+    if (!/^image\//.test(blob.type) || blob.size > 5e6) return '';
+    const bmp = await createImageBitmap(blob);
+    const S = 96, k = Math.min(bmp.width, bmp.height), c = new OffscreenCanvas(S, S), g = c.getContext('2d');
+    g.drawImage(bmp, (bmp.width - k) / 2, (bmp.height - k) / 2, k, k, 0, 0, S, S);
+    const out = await c.convertToBlob({type: 'image/jpeg', quality: 0.82});
+    return `data:image/jpeg;base64,${b64(await out.arrayBuffer())}`;
+  } catch { return ''; }
+}
 async function readSites(job) {
   const sites = ((job && job.sites) || []).map((s) => ({key: String(s.key || ''), urls: cleanUrls(s.urls, 6), per: +s.per || 0, render: !!s.render, force: s.render === 'force', wait: Math.max(1200, Math.min(9000, +s.wait || 1200))})).filter((s) => s.key && s.urls.length).slice(0, 24);
   const per = Math.max(1, Math.min(4, +(job && job.perSite) || 2));
   if (!sites.length) return {ok: true, sites: []};
-  const origins = [...new Set(sites.flatMap((s) => s.urls.map((u) => new URL(u).origin + '/*')))];
+  const origins = [...new Set([...sites.flatMap((s) => s.urls.map((u) => new URL(u).origin + '/*')), ...(job && job.avatars ? AVATAR_CDNS : [])])];
   const granted = await askSitePermission(origins);
   if (!granted) return {ok: false, step: 'perm', error: 'No se concedió permiso para leer los sitios encontrados.'};
   const out = [];
@@ -214,7 +285,10 @@ async function readSites(job) {
     while (next < sites.length) {
       const s = sites[next++];
       const allowed = new Set(s.urls.map((u) => new URL(u).origin));
-      out.push({key: s.key, pages: await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait)});
+      const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait);
+      // perfiles de influencers: la foto se descarga en miniatura
+      if (job && job.avatars && pages[0] && pages[0].meta) { const m = pages[0].meta; m.avatarData = await avatarData(m.avatar || m.ogImage); }
+      out.push({key: s.key, pages});
     }
   };
   await Promise.all([worker(), worker(), worker(), worker(), worker()]);
@@ -243,42 +317,88 @@ function readResults() {
   const empty = /no se han encontrado resultados|did not match any documents|no ha obtenido ningún resultado/i.test(txt);
   return {challenge, results: out.slice(0, 20), empty};
 }
+/* Resultados de Bing (alternativa cuando Google pide verificar que no eres un robot). */
+function readBing() {
+  const txt = document.body ? (document.body.innerText || '') : '';
+  const challenge = !!document.querySelector('#b_captcha, iframe[src*="captcha"], #challenge-form') || /verify you are a human|comprueba que eres un humano|unusual traffic|tráfico inusual/i.test(txt);
+  // los enlaces de Bing pasan por bing.com/ck/a?…&u=a1<base64 de la dirección real>
+  const real = (h) => { try { const u = new URL(h, location.href); if (u.hostname.endsWith('bing.com') && u.pathname.startsWith('/ck/')) { const p = u.searchParams.get('u') || ''; if (p.startsWith('a1')) { const b = p.slice(2).replace(/-/g, '+').replace(/_/g, '/'); return atob(b + '==='.slice((b.length + 3) % 4)); } } return u.href; } catch { return h; } };
+  const out = [], seen = new Set();
+  document.querySelectorAll('#b_results > li.b_algo').forEach((li) => {
+    const a = li.querySelector('h2 a'); if (!a) return;
+    const url = real(a.getAttribute('href') || a.href);
+    if (!/^https?:/.test(url) || /(^|\.)bing\.com$/.test(new URL(url).hostname) || seen.has(url)) return;
+    seen.add(url);
+    const sn = li.querySelector('.b_caption p, p.b_lineclamp2, p.b_lineclamp3, p.b_lineclamp4, .b_algoSlug');
+    out.push({title: a.textContent.trim(), url, snippet: sn ? (sn.innerText || sn.textContent || '') : ''});
+  });
+  const empty = !!document.querySelector('.b_no') || /no hay resultados|there are no results/i.test(txt);
+  return {challenge, results: out.slice(0, 20), empty};
+}
+/* Si Google pidió verificación hace poco, se busca directamente en Bing (12 h) para no volver a provocarla. */
+const GOOGLE_PAUSE_MS = 12 * 3600e3;
+async function googlePaused() { try { const {googleBlockedAt = 0} = await chrome.storage.local.get('googleBlockedAt'); return Date.now() - googleBlockedAt < GOOGLE_PAUSE_MS; } catch { return false; } }
+async function bingAllowed() {
+  const o = ['https://www.bing.com/*'];
+  if (await chrome.permissions.contains({origins: o})) return true;
+  return askSitePermission(o);
+}
 async function webSearch(job) {
-  const queries = ((job && job.queries) || []).map((q) => String(q).trim()).filter(Boolean).slice(0, 16);
+  // `pages`: páginas de resultados por consulta (1–3); `max`: consultas como máximo (16 por defecto, hasta 48)
+  // `delay`: pausa entre consultas en ms ([mín, máx]); `parallel`: pestañas a la vez
+  const pages = Math.max(1, Math.min(3, +(job && job.pages) || 1));
+  const base = ((job && job.queries) || []).map((q) => String(q).trim()).filter(Boolean).slice(0, Math.max(1, Math.min(48, +(job && job.max) || 16)));
+  const queries = base.flatMap((q) => Array.from({length: pages}, (_, i) => ({q, start: i * 10})));
   if (!queries.length) return {ok: true, results: []};
   const parallel = Math.max(1, Math.min(3, +(job && job.parallel) || 2));
-  const results = [], tabs = []; let blocked = false, next = 0, done = 0, shownOnce = false;
-  // cada «trabajador» usa su propia pestaña y va tomando consultas; los resultados se leen en cuanto aparecen
+  const [dMin, dMax] = Array.isArray(job && job.delay) ? job.delay.map((x) => Math.max(0, +x || 0)) : [300, 700];
+  // buscador: Google; si pidió verificación hace poco o la pide ahora, Bing (sin molestar al usuario)
+  let engine = (await googlePaused()) ? 'bing' : 'google';
+  if (engine === 'bing' && !(await bingAllowed())) engine = 'google';
+  const results = [], tabs = []; let blocked = false, next = 0, done = 0, shownOnce = false, switched = engine === 'bing';
+  const urlOf = (q, start) => engine === 'bing' ? 'https://www.bing.com/search?setlang=es&q=' + encodeURIComponent(q) + (start ? '&first=' + (start + 1) : '') : 'https://www.google.com/search?hl=es&q=' + encodeURIComponent(q) + (start ? '&start=' + start : '');
   const worker = async () => {
     let tab = null;
+    // abre la consulta en el buscador actual y lee los resultados (null si pide verificación y no se resolvió)
+    const runOne = async (q, start) => {
+      const eng = engine, url = urlOf(q, start);
+      if (!tab) { tab = await chrome.tabs.create({url, active: false}); tabs.push(tab.id); } else await chrome.tabs.update(tab.id, {url});
+      await sleep(400);
+      let got = null, shown = false;
+      for (let k = 0; k < 600; k++) {
+        try { const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: eng === 'bing' ? readBing : readResults}); got = r && r.result; } catch { got = null; }
+        if (got && got.challenge) {
+          // Google pide verificación: se pasa a Bing (sin mostrar la verificación) y se repite la consulta
+          if (eng === 'google' && !switched) {
+            switched = true;
+            chrome.storage.local.set({googleBlockedAt: Date.now()}).catch(() => {});
+            if (await bingAllowed()) { engine = 'bing'; progress('Google pide una verificación: la búsqueda sigue en Bing.'); return runOne(q, start); }
+          }
+          if (eng === 'google' && engine === 'bing') return runOne(q, start); // otro trabajador ya cambió a Bing
+          if (!shown) { shown = true; shownOnce = true; await chrome.tabs.update(tab.id, {active: true}); const w = await chrome.tabs.get(tab.id); chrome.windows.update(w.windowId, {focused: true}).catch(() => {}); }
+          progress('El buscador pide una verificación: resuélvela en la pestaña abierta y la búsqueda seguirá sola.');
+          await sleep(1000); continue;
+        }
+        if (got && (got.results.length >= 5 || got.empty || (got.results.length && k > 10) || k > 40)) break;
+        await sleep(200);
+      }
+      return got && got.challenge ? null : got;
+    };
     try {
       while (next < queries.length && !blocked) {
-        const qi = next++, q = queries[qi];
-        progress(`Buscando en Google (${done + 1} de ${queries.length}): «${q}»…`);
-        const url = 'https://www.google.com/search?hl=es&q=' + encodeURIComponent(q);
-        if (!tab) { tab = await chrome.tabs.create({url, active: false}); tabs.push(tab.id); } else await chrome.tabs.update(tab.id, {url});
-        await sleep(400);
-        let got = null, shown = false;
-        for (let k = 0; k < 600; k++) {
-          try { const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: readResults}); got = r && r.result; } catch { got = null; }
-          if (got && got.challenge) {
-            if (!shown) { shown = true; shownOnce = true; await chrome.tabs.update(tab.id, {active: true}); const w = await chrome.tabs.get(tab.id); chrome.windows.update(w.windowId, {focused: true}).catch(() => {}); }
-            progress('Google pide una verificación (o aceptar cookies): resuélvela en la pestaña abierta y la búsqueda seguirá sola.');
-            await sleep(1000); continue;
-          }
-          if (got && (got.results.length >= 5 || got.empty || (got.results.length && k > 10) || k > 40)) break;
-          await sleep(200);
-        }
-        if (got && got.challenge) { blocked = true; break; }
-        (got && got.results || []).forEach((r, pos) => results.push({query: q, pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300)}));
+        const qi = next++, {q, start} = queries[qi];
+        progress(`Buscando en ${engine === 'bing' ? 'Bing' : 'Google'} (${done + 1} de ${queries.length}): «${q}»${start ? ` (página ${start / 10 + 1})` : ''}…`);
+        const got = await runOne(q, start);
+        if (!got) { blocked = true; break; }
+        (got.results || []).forEach((r, pos) => results.push({query: q, pos: start + pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300)}));
         done++;
-        if (next < queries.length) await sleep(300 + Math.random() * 400);
+        if (next < queries.length) await sleep(dMin + Math.random() * Math.max(0, dMax - dMin));
       }
     } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
   };
   try { await Promise.all(Array.from({length: Math.min(parallel, queries.length)}, worker)); }
   finally { progress(''); if (shownOnce && appTabId != null) chrome.tabs.update(appTabId, {active: true}).catch(() => {}); }
-  return {ok: results.length > 0 || !blocked, blocked, results, error: blocked ? 'Google pidió una verificación que no se completó.' : ''};
+  return {ok: results.length > 0 || !blocked, blocked, results, engine, error: blocked ? 'El buscador pidió una verificación que no se completó.' : ''};
 }
 
 async function preview(url) {
