@@ -7,6 +7,7 @@
  * Ambos anuncian {type:'hello', version} al cargar.
  */
 import { isNetProblem, withNetRetry } from '@/lib/retry'
+import { isLite } from '@/store/settings'
 import { create } from 'zustand'
 
 export interface ExtensionState {
@@ -61,7 +62,9 @@ export function publisherCommand(cmd: string, job?: unknown, timeoutMs = 10 * 60
   return new Promise((resolve) => {
     const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, step: 'ext', error: 'La extensión no respondió a tiempo.' }) }, timeoutMs)
     pending.set(id, (res) => { clearTimeout(t); resolve(res ?? { ok: false, error: 'Sin respuesta de la extensión' }) })
-    window.postMessage({ src: 'fbp-app', cmd, id, job }, location.origin === 'null' ? '*' : location.origin)
+    // en modo ligero, la extensión abre las pestañas y hace las búsquedas de una en una
+    const j = job && typeof job === 'object' && !Array.isArray(job) ? { ...(job as object), lite: isLite() } : job
+    window.postMessage({ src: 'fbp-app', cmd, id, job: j }, location.origin === 'null' ? '*' : location.origin)
   })
 }
 

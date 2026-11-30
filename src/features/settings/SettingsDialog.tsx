@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Button, Chip, Dialog, Icon, NumberField, Select, Toggle, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
-import { useSettings, type ThemeMode } from '@/store/settings'
+import { lowEndDevice, useSettings, type LiteMode, type ThemeMode } from '@/store/settings'
 import { AIPanel } from '@/features/ai/AIDialog'
 import { ExtensionPanel } from '@/features/extension/ExtensionDialog'
 import { SAFE, clamp, setLock, updateSettings, usePublisher } from '@/features/publisher/store'
@@ -33,7 +33,7 @@ const Num = (p: { value: number; min: number; max: number; step?: number; onChan
 
 export function SettingsDialog({ open, onClose, initial = 'general' }: { open: boolean; onClose: () => void; initial?: Tab }) {
   const [tab, setTab] = useState<Tab>(initial)
-  const { theme, setTheme } = useSettings()
+  const { theme, setTheme, lite, setLite } = useSettings()
   const { settings: st, lock } = usePublisher()
   const prefs = usePrefs()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -54,6 +54,9 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
             <>
               <Row title="Tema" sub="Claro, oscuro o según el sistema">
                 {(['light', 'dark', 'system'] as ThemeMode[]).map((t) => <Chip key={t} selected={theme === t} onClick={() => setTheme(t)}>{{ light: 'Claro', dark: 'Oscuro', system: 'Sistema' }[t]}</Chip>)}
+              </Row>
+              <Row title="Modo ligero" sub={`Para equipos de pocas prestaciones: sin animaciones ni efectos, la extensión abre las pestañas de una en una y la IA solo trabaja cuando se la pides. Automático: ${lowEndDevice() ? 'este equipo lo necesita (activo)' : 'este equipo no lo necesita'}.`}>
+                {(['auto', 'on', 'off'] as LiteMode[]).map((m) => <Chip key={m} selected={lite === m} onClick={() => setLite(m)}>{{ auto: 'Automático', on: 'Activado', off: 'Desactivado' }[m]}</Chip>)}
               </Row>
               <Row title="Notificaciones del sistema" sub="Aviso al terminar una publicación automática o un seguimiento con la app en segundo plano">
                 <Toggle label="Notificaciones del sistema" checked={st.sysNotify} onChange={(v) => { updateSettings({ sysNotify: v }); if (v && 'Notification' in window) Notification.requestPermission() }} />

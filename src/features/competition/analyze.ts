@@ -11,7 +11,7 @@ import { getPrefs } from '@/features/comments/prefs'
 import { inHistory, useTR, activeIn, trackTs } from '@/features/comments/tracking'
 import { normL } from '@/features/comments/text'
 import type { Comment } from '@/features/comments/types'
-import { generate, useAI } from '@/features/ai/engine'
+import { aiAuto, generate } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { fullCompetitor, type BrandProfile, type Competitor } from './store'
 import { autoFillCompetitors } from './discover'
@@ -129,7 +129,7 @@ export async function buildCompetitionModel(opts: {
   opts = { ...opts, competitors: opts.competitors.map(fullCompetitor) }
   const prefs = getPrefs().report
   const brand = prefs.client || prefs.terms.split(',')[0]?.trim() || 'la marca'
-  const aiOn = useAI.getState().installed
+  const aiOn = aiAuto()
   const step = opts.onStep || (() => {})
   const provs = opts.provinces.length ? opts.provinces : [...PROVINCES]
 

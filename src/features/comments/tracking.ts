@@ -3,6 +3,7 @@
  * Reglas del original: secuencial, reintentos con espera exponencial, vigilancia de la extensión, guardados parciales,
  * ritmo prudente y fusión con lo ya guardado (nunca se pierden comentarios).
  */
+import { isLite } from '@/store/settings'
 import { create } from 'zustand'
 import { createStore, del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval'
 import { download } from '@/lib/util'
@@ -29,7 +30,17 @@ interface TRState {
   loaded: boolean; sessions: Sessions; tick: number
 }
 export const useTR = create<TRState>(() => ({ posts: [], tracks: [], runs: [], running: null, bgIds: [], win: null, loaded: false, sessions: { facebook: false, instagram: false, tiktok: false, known: false }, tick: 0 }))
-const bump = () => useTR.setState((s) => ({ tick: s.tick + 1, tracks: [...s.tracks] }))
+/**
+ * Repinta el progreso de los seguimientos. La extensión puede avisar varias veces por segundo: se agrupa en un repintado
+ * cada 250 ms (800 ms en modo ligero) para no saturar equipos de pocas prestaciones.
+ */
+let bumpAt = 0, bumpTimer: ReturnType<typeof setTimeout> | null = null
+const doBump = () => { bumpAt = Date.now(); bumpTimer = null; useTR.setState((s) => ({ tick: s.tick + 1, tracks: [...s.tracks] })) }
+const bump = () => {
+  const gap = isLite() ? 800 : 250, wait = gap - (Date.now() - bumpAt)
+  if (wait <= 0) doBump()
+  else if (!bumpTimer) bumpTimer = setTimeout(doBump, wait)
+}
 
 export const countTxt = (n: number, one: string, many: string) => `${n.toLocaleString('es')} ${n === 1 ? one : many}`
 

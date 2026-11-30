@@ -13,7 +13,7 @@ import { detectRivals } from '@/features/comments/analysis'
 import { brandIn, brandKeys } from '@/features/comments/normalize'
 import { normL, sentiment } from '@/features/comments/text'
 import type { Comment } from '@/features/comments/types'
-import { generate, parseJsonLoose, useAI } from '@/features/ai/engine'
+import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { deliveryHoursIn, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { newCompetitor, type Competitor, type PriceRef } from './store'
 import { extractCombos } from './combos'
@@ -74,7 +74,7 @@ export async function findCandidates(all: C[], opts: { ignored?: string[]; known
     if (cs.length) add(f.name, cs)
   })
   // 3. la IA lee los comentarios sobre compras y extrae nombres de negocios
-  if (useAI.getState().installed) {
+  if (aiAuto()) {
     const seen = new Set([...out.values()].flatMap((x) => x.comments.map((c) => c.id)))
     const pool = all.filter((c) => !c.isTeam && c.text && !seen.has(c.id) && COMMERCE.test(normL(c.text)) && /[A-ZÁÉÍÓÚÑ][\p{L}]+/u.test(c.text.slice(1))).slice(0, 30)
     for (let i = 0; i < pool.length; i += 10) {
@@ -115,7 +115,7 @@ async function profileOf(c: Candidate, provinces: readonly Province[], useAi = t
   const worst = c.comments.filter((x) => sentiment(x.text).label === 'negativo').sort((a, b) => (b.reactions || 0) - (a.reactions || 0))[0]
   let reputation = c.comments.length ? `En los comentarios: ${pos} a favor y ${neg} en contra de ${c.comments.length}.${worst ? ` Queja destacada: «${worst.text.replace(/\s+/g, ' ').slice(0, 120)}».` : ''}` : ''
   let model = ''
-  if (useAi && useAI.getState().installed && texts.length) {
+  if (useAi && aiAuto() && texts.length) {
     try {
       const txt = await generate(
         'Eres analista de mercado en Cuba. Resumes en una frase corta, en español, solo con lo que dicen los textos. Si no hay datos, respondes "sin datos".',

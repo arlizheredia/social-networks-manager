@@ -6,7 +6,7 @@
 import { onPublisherProgress, publisherCommand, publisherCommandRetry as retryCmd, useExtension } from '@/features/extension/bridge'
 /** Búsquedas y lecturas con reintentos ante problemas de conexión. */
 const publisherCommandRetry = (cmd: string, job?: unknown, timeoutMs?: number, onWait?: (msg: string) => void) => retryCmd(cmd, job, timeoutMs, onWait, publisherCommand)
-import { generate, parseJsonLoose, useAI } from '@/features/ai/engine'
+import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
@@ -90,7 +90,7 @@ async function classifyAll(list: { c: WebCandidate; pages: SitePage[] }[], brand
     if (v === 'duda') doubt.push({ c, pages })
     out.set(c.domain, { ok: v === 'si', name, why: v === 'si' ? 'Vende o envía combos/alimentos con entrega en Cuba.' : '' })
   })
-  if (doubt.length && useAI.getState().installed) {
+  if (doubt.length && aiAuto()) {
     const lbl = `Revisando ${doubt.length} sitio${doubt.length === 1 ? '' : 's'} dudoso${doubt.length === 1 ? '' : 's'}…`
     step(lbl, 80)
     try {

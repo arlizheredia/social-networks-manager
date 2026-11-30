@@ -4,7 +4,7 @@
  * con precio y dónde tiene reseñas. La IA de la app resume la propuesta de valor. Lo corregido a mano se respeta.
  */
 import { aiTextProblem } from '@/features/ai/guard'
-import { generate, useAI } from '@/features/ai/engine'
+import { aiAuto, generate } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES, PROVINCES, type Province } from './data'
 import type { BrandProfile } from './store'
@@ -95,7 +95,7 @@ export const brandSummary = (s?: string | null) => (s && plausibleBrandSummary(s
 
 /** La IA de la app resume la propuesta de la marca a partir de lo leído. */
 export async function summarizeBrand(pages: SitePage[], brand: string, onStep?: (s: string, pct?: number) => void) {
-  if (!useAI.getState().installed || !pages.length) return ''
+  if (!aiAuto() || !pages.length) return ''
   try {
     onStep?.('Resumiendo la propuesta de tu marca…', 94)
     const txt = await generate('Eres analista de marketing. Resumes en una o dos frases, en español, solo con lo que dice el texto.',

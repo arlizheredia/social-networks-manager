@@ -291,7 +291,8 @@ async function readSites(job) {
       out.push({key: s.key, pages});
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  // pestañas a la vez: 3 (1 en modo ligero, para equipos de pocas prestaciones)
+  await Promise.all(Array.from({length: Math.min(job && job.lite ? 1 : 3, sites.length)}, worker));
   progress('');
   return {ok: true, sites: out};
 }
@@ -350,7 +351,7 @@ async function webSearch(job) {
   const base = ((job && job.queries) || []).map((q) => String(q).trim()).filter(Boolean).slice(0, Math.max(1, Math.min(48, +(job && job.max) || 16)));
   const queries = base.flatMap((q) => Array.from({length: pages}, (_, i) => ({q, start: i * 10})));
   if (!queries.length) return {ok: true, results: []};
-  const parallel = Math.max(1, Math.min(3, +(job && job.parallel) || 2));
+  const parallel = job && job.lite ? 1 : Math.max(1, Math.min(3, +(job && job.parallel) || 2));
   const [dMin, dMax] = Array.isArray(job && job.delay) ? job.delay.map((x) => Math.max(0, +x || 0)) : [300, 700];
   // buscador: Google; si pidió verificación hace poco o la pide ahora, Bing (sin molestar al usuario)
   let engine = (await googlePaused()) ? 'bing' : 'google';

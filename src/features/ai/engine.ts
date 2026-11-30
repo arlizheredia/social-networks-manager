@@ -5,6 +5,7 @@
  * Ambos se instalan juntos con un solo botón y se guardan en la caché del navegador («transformers-cache»),
  * con las mismas direcciones que usaban las apps originales: lo ya descargado se reutiliza.
  */
+import { isLite } from '@/store/settings'
 import { create } from 'zustand'
 import { createStore, getMany, setMany } from 'idb-keyval'
 
@@ -335,6 +336,11 @@ export async function uninstall() {
 
 /* ---------- Uso ---------- */
 export class AINotInstalled extends Error { constructor() { super('Primero instala la IA de la app (Ajustes › IA de la app).') } }
+/**
+ * ¿Puede la IA trabajar sola en los procesos automáticos (resúmenes, clasificar competidores e influencers…)?
+ * En modo ligero (equipos de pocas prestaciones) solo trabaja cuando el usuario la pide.
+ */
+export const aiAuto = () => useAI.getState().installed && !isLite()
 const ensure = () => { if (!useAI.getState().installed) throw new AINotInstalled() }
 
 /** Redacta con el modelo de lenguaje. onProgress recibe 0..1 */

@@ -4,7 +4,7 @@ import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval'
 import { toast } from '@/components/ui'
 import { generate, parseJsonLoose, withTask } from '@/features/ai/engine'
 import { computeTeam, fkey, focusKeywords, focusMatch, focusTextOf, semanticScores, focusIsBrand } from './analysis'
-import { useAI } from '@/features/ai/engine'
+import { aiAuto, useAI } from '@/features/ai/engine'
 import { finalize, prepare, rescoreSentiment, setSentOverride } from './normalize'
 import { getPrefs, setPrefs, usePrefs } from './prefs'
 import { appendToResult } from './tracking'
@@ -73,8 +73,8 @@ export function applyTeam() {
   const kws = focusKeywords(q)
   const implicit = focusIsBrand(q)
   set({ teamOn: computeTeam(list, pa, (c) => (implicit && !!c.aboutBrand) || kws.some((k) => focusTextOf(c).includes(k))), focus: { q, keys: null, ai: false }, version: Date.now() })
-  // 2) por significado con la IA, en segundo plano
-  if (!useAI.getState().installed) return
+  // 2) por significado con la IA, en segundo plano (en modo ligero, no)
+  if (!aiAuto()) return
   const run = ++focusRun
   focusMatch(list, q).then((keys) => {
     if (run !== focusRun || useExplore.getState().comments !== list) return

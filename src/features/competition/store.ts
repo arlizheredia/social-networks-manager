@@ -1,4 +1,5 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
+import { lazyStorage } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -109,7 +110,7 @@ export const useCompetition = create<CompState>()(persist(() => ({
   adLibrary: true as boolean,
   telegram: true as boolean,
 }), {
-  name: 'snm.competition', version: 7,
+  name: 'snm.competition', version: 7, storage: lazyStorage(),
   migrate: (p0, v) => {
     const p = { analyses: [], ignored: [], webSearch: true, adLibrary: true, telegram: true, ...(p0 as object) } as unknown as CompState
     // la periodicidad por defecto pasa a semanal: los análisis creados con el valor anterior (cada 2 semanas) se actualizan
