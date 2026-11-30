@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon, toast } from '@/components/ui'
-import { cn } from '@/lib/cn'
 import { showRun, startRun, useRun, type RunState } from '@/features/publisher/run'
 import { usePublisher } from '@/features/publisher/store'
 import { entryTitle } from '@/features/publisher/logic'
@@ -14,9 +13,13 @@ function Ring({ pct, spin }: { pct: number | null; spin?: boolean }) {
   const C = 2 * Math.PI * 15
   return (
     <span className="relative grid size-10 shrink-0 place-items-center">
-      <svg viewBox="0 0 36 36" className={cn('absolute inset-0 size-10 -rotate-90', spin && pct == null && 'animate-spin')}>
+      <svg viewBox="0 0 36 36" className="absolute inset-0 size-10 -rotate-90">
         <circle cx="18" cy="18" r="15" className="fill-none stroke-primary-container" strokeWidth="3.5" />
-        <circle cx="18" cy="18" r="15" className="fill-none stroke-primary transition-[stroke-dashoffset] duration-500" strokeWidth="3.5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - (pct ?? 25) / 100)} />
+        {/* sin porcentaje, gira dentro del dibujo alrededor de su centro (no se desplaza de su eje) */}
+        <g>
+          <circle cx="18" cy="18" r="15" className="fill-none stroke-primary transition-[stroke-dashoffset] duration-500" strokeWidth="3.5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - (pct ?? 25) / 100)} />
+          {spin && pct == null && <animateTransform attributeName="transform" type="rotate" from="0 18 18" to="360 18 18" dur="1s" repeatCount="indefinite" />}
+        </g>
       </svg>
       {pct != null && <b className="relative text-[10px] tabular-nums">{pct}%</b>}
     </span>

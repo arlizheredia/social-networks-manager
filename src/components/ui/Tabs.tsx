@@ -10,15 +10,22 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
   const ref = useRef<HTMLDivElement>(null)
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null)
   useLayoutEffect(() => {
+    // la línea mide lo mismo que el contenido visible de la pestaña (icono, nombre y contador), sin el relleno
     const place = () => {
       const el = ref.current?.querySelector<HTMLElement>('[aria-selected="true"]')
-      if (el) setBar({ left: el.offsetLeft + 12, width: el.offsetWidth - 24 })
+      if (!el) return
+      // los envoltorios con display: contents no tienen caja: cuentan sus hijos (icono y contador)
+      const kids = ([...el.children] as HTMLElement[]).flatMap((k) => (getComputedStyle(k).display === 'contents' ? [...k.children] as HTMLElement[] : [k])).filter((k) => k.getBoundingClientRect().width > 0)
+      const b = el.getBoundingClientRect()
+      const left = Math.min(...kids.map((k) => k.getBoundingClientRect().left)), right = Math.max(...kids.map((k) => k.getBoundingClientRect().right))
+      if (kids.length && isFinite(left)) setBar({ left: el.offsetLeft + (left - b.left), width: right - left })
+      else setBar({ left: el.offsetLeft + 12, width: el.offsetWidth - 24 })
     }
     place()
     const ro = new ResizeObserver(place)
-    if (ref.current) ro.observe(ref.current)
+    if (ref.current) { ro.observe(ref.current); ref.current.querySelectorAll('[role="tab"], [role="tab"] > *').forEach((t) => ro.observe(t)) }
     return () => ro.disconnect()
-  }, [value, tabs.length])
+  }, [value, tabs.length, tabs.map((t) => `${t.label}|${t.short ?? ''}|${t.badge ?? ''}|${t.icon ?? ''}`).join('·')])
   return (
     <div ref={ref} role="tablist" className="relative mb-5 flex gap-1 overflow-x-auto border-b border-outline-2">
       {tabs.map((t) => (
