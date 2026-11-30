@@ -165,7 +165,7 @@ export interface CompRun {
   /** Paso actual de «Buscar en Internet ahora» (null = parado). */
   research: string | null
   researchPct: number
-  tab: 'new' | 'comps'
+  tab: 'new' | 'comps' | 'infl'
   /** Análisis que se está actualizando. */
   active: string | null
   /** La ventana flotante de la actualización está en segundo plano. */

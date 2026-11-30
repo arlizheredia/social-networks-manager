@@ -12,6 +12,8 @@ import { updateAnalysis } from '@/features/competition/runAnalysis'
 import { PROVINCES, type Province } from '@/features/competition/data'
 import { collapseRows } from '@/lib/motion'
 import { pruneNonBusiness } from '@/features/competition/discover'
+import { InfluencersTab } from '@/features/competition/InfluencersTab'
+import { useInfluencers } from '@/features/competition/influencers'
 import { CompReportView, CompetitorsTab, ProvincePicker, compFileName, evolutionView, reportView, useLiveView, type CompView } from '@/features/competition/components'
 import { useExtension } from '@/features/extension/bridge'
 
@@ -136,7 +138,8 @@ function Analyses({ brand }: { brand: string }) {
 
 export default function CompetitionPage() {
   const brand = usePrefs((p) => p.report.client || p.report.terms.split(',')[0] || 'tu marca')
-  const tab = useCompRun((s) => s.tab), setTab = (t: 'new' | 'comps') => setRun({ tab: t })
+  const infBusy = useInfluencers((s) => !!s.busy), infPct = useInfluencers((s) => s.pct), nInf = useInfluencers((s) => s.list.filter((x) => x.status === 'revisar' && x.score >= 45).length)
+  const tab = useCompRun((s) => s.tab), setTab = (t: 'new' | 'comps' | 'infl') => setRun({ tab: t })
   const nComps = useCompetition((s) => s.competitors.length)
   const running = useCompRun((s) => !!s.step), researching = useCompRun((s) => !!s.research), runPct = useCompRun((s) => s.pct)
   // fichas creadas antes de filtrar personas: se quitan las que no son negocios
@@ -144,8 +147,8 @@ export default function CompetitionPage() {
   return (
     <div>
       <PageHead title="Competencia" sub={<>Informes de la competencia de <b className="font-medium">{brand}</b> en las provincias del oriente, con lo que dicen tus seguimientos de comentarios.</>} />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'new', label: running ? `Análisis · ${runPct} %` : 'Análisis', short: running ? `${runPct} %` : 'Análisis', icon: running ? 'progress_activity' : 'radar' }, { id: 'comps', label: researching ? 'Competidores · buscando…' : 'Competidores', short: researching ? 'Buscando…' : 'Competidores', icon: researching ? 'progress_activity' : 'storefront', badge: nComps || undefined }]} />
-      <div key={tab} className="anim-page">{tab === 'new' ? <Analyses brand={brand} /> : <CompetitorsTab brand={brand} />}</div>
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'new', label: running ? `Análisis · ${runPct} %` : 'Análisis', short: running ? `${runPct} %` : 'Análisis', icon: running ? 'progress_activity' : 'radar' }, { id: 'comps', label: researching ? 'Competidores · buscando…' : 'Competidores', short: researching ? 'Buscando…' : 'Competidores', icon: researching ? 'progress_activity' : 'storefront', badge: nComps || undefined }, { id: 'infl', label: infBusy ? `Influencers · ${infPct} %` : 'Influencers', short: infBusy ? `${infPct} %` : 'Influencers', icon: infBusy ? 'progress_activity' : 'campaign', badge: nInf || undefined }]} />
+      <div key={tab} className="anim-page">{tab === 'new' ? <Analyses brand={brand} /> : tab === 'comps' ? <CompetitorsTab brand={brand} /> : <InfluencersTab />}</div>
       <p className="mt-4 flex items-center gap-1 text-xs text-text-2"><Icon name="history" className="!text-[16px]" />Cada actualización queda también en Historial › Análisis de la competencia.</p>
     </div>
   )

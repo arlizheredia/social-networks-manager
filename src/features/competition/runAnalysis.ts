@@ -8,6 +8,8 @@ import { useExtension } from '@/features/extension/bridge'
 import { useTR } from '@/features/comments/tracking'
 import { SITE_AUDIT_VERSION, versionAtLeast } from './siteAudit'
 import { waitOnline } from '@/lib/retry'
+import { influencersStale, searchInfluencers } from './influencers'
+import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
 import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport } from './store'
@@ -36,6 +38,11 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
         if (!r.reused) webInfo = { found: r.found, refreshed: r.refreshed, blocked: r.blocked, error: r.error }
         if (r.error && !opts.auto) toast(`Búsqueda en Internet: ${r.error} Se usan las fichas guardadas.`)
       } catch (e) { if (!opts.auto) toast(`No se pudo buscar en Internet: ${(e as Error).message}. Se usan las fichas guardadas.`) }
+    }
+    // influencers por provincia: se buscan de nuevo cada 14 días (o si cambian las provincias)
+    if (withWeb && !webInfo?.blocked && influencersStale(a.provinces)) {
+      try { await searchInfluencers({ provinces: a.provinces, brand: getPrefs().report.client || analysisName(a.provinces), rivals: useCompetition.getState().competitors.map((c) => c.name), onStep: (x) => setStep(x || 'Buscando influencers…') }) }
+      catch { /* sin influencers nuevos: se usa la lista guardada */ }
     }
     // comentarios desde el inicio del análisis hasta hoy, de los seguimientos con actividad en ese periodo
     const lo = a.since, hi = ymd(Date.now())

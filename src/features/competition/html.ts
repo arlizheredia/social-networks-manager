@@ -71,6 +71,23 @@ function fieldDigitalHtml(m: CompModel) {
   if (F.opportunities.length) H.push('<h4>Oportunidades y acciones propuestas</h4>', table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], F.opportunities.map((o) => [o.prioridad === 'alta' ? 'Alta' : 'Media', `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])))
   return H.join('\n')
 }
+/** 2.8 Influencers por provincia: posibles colaboradores y colaboraciones en curso. */
+function influencersHtml(m: CompModel) {
+  const I = m.influencers
+  if (!I) return ''
+  const H: string[] = ['<h3>2.8 Influencers por provincia</h3>', `<p>Personas que pueden colaborar con ${esc(m.brand)}: creadores de contenido y clientes que ya la recomiendan (sin negocios ni medios), encontrados en los comentarios de los seguimientos y con búsquedas en Google por provincia y red. Puntuación de 0 a 100 según el tema (comida, familia, diáspora, vida en Cuba), la provincia, la audiencia, la relación con la marca y el riesgo.${I.lastSearch ? ` Última búsqueda: ${new Date(I.lastSearch).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}.` : ''}</p>`]
+  if (!I.byProvince.length) H.push('<p class="muted">Aún no hay candidatos con puntuación suficiente. Búscalos en Competencia › Influencers.</p>')
+  // una ficha por influencer, como en la app: perfil, contacto, colaboración sugerida y estado
+  I.byProvince.forEach((g) => {
+    H.push(`<h4>${esc(g.province)}</h4>`, ...g.items.map((x) => `<p><b>${esc(x.name)}</b> · ${esc(x.network)}${x.handle ? ` · <a href="${esc(x.url)}">@${esc(x.handle)}</a>` : ''} · <b>${x.score} pts</b><br>`
+      + `${esc(x.profile || [x.kind, `${x.followers} seguidores`, x.why].filter(Boolean).join(' · '))}<br>`
+      + `<b>Contacto:</b> ${esc(x.contact || `mensaje por ${x.network}`)}<br>`
+      + `<b>Colaboración sugerida:</b> ${esc(x.collab)}<br><b>Estado:</b> ${esc(x.status)}${x.code ? ` · código <b>${esc(x.code)}</b>` : ''}</p>`))
+  })
+  if (I.collabs.length) H.push('<h4>Colaboraciones en curso</h4>', '<p class="muted">Resultado de las publicaciones de cada colaboración (seguimiento de sus comentarios): opinión y veces que se usa su código.</p>',
+    table(['Colaborador', 'Red', 'Código', 'Publicaciones', 'Comentarios', 'A favor', 'En contra', 'Usos del código'], I.collabs.map((c) => [c.name, c.network, c.code, String(c.posts), String(c.comments), String(c.pos), String(c.neg), String(c.codeUses)])))
+  return H.join('\n')
+}
 /** 5. Contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
 function regionalHtml(m: CompModel) {
   const R = m.regional
@@ -153,6 +170,7 @@ export function compHtml(m: CompModel) {
   }
   H.push(sitesHtml(m))
   H.push(fieldDigitalHtml(m))
+  H.push(influencersHtml(m))
   if (m.detected.length) H.push(`<p class="muted">Detectados en comentarios sin ficha: ${esc(m.detected.map((d) => `${d.name} (${d.n})`).join(', '))}.</p>`)
 
   H.push(`<h2>3. Consolidación por provincia</h2>`)

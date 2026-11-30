@@ -1,0 +1,812 @@
+/**
+ * Influencers por provincia como posibles colaboradores de la marca.
+ *
+ *  Fase 1 · candidatos: quienes ya recomiendan la marca en los comentarios de los seguimientos, las páginas que
+ *           publican en ellos y búsquedas en Google por provincia y red (Instagram, TikTok, Facebook, YouTube,
+ *           Telegram y la diáspora con raíces en la provincia), con los seguidores que muestra Google.
+ *  Fase 2 · se lee el perfil público con la extensión (biografía y seguidores) y la IA de la app los clasifica (tipo,
+ *           tema y riesgo) con una respuesta JSON validada; los filtros de riesgo marcan lo político o polémico.
+ *  Fase 3 · colaboración sugerida, código de seguimiento y medición: las publicaciones de la colaboración entran en
+ *           un seguimiento de comentarios y se cuentan comentarios, opinión y usos del código.
+ *
+ * Todo se puntúa con datos (0–100): tema, provincia, audiencia, relación con la marca y riesgo. Ningún texto libre de
+ * la IA llega a la ficha ni al informe. Solo perfiles públicos: los clientes de los comentarios entran como
+ * «embajadores» porque ya hablan en público de la marca.
+ */
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { normL, sentiment } from '@/features/comments/text'
+import { generate, parseJsonLoose, useAI, embed, dot } from '@/features/ai/engine'
+import { brandIn, brandKeys } from '@/features/comments/normalize'
+import { gather } from '@/features/comments/report'
+import { addPosts, saveTracking, runTracking, useTR } from '@/features/comments/tracking'
+import { publisherCommand, publisherCommandRetry, onPublisherProgress, useExtension } from '@/features/extension/bridge'
+import { MUNICIPALITIES, PROVINCES, type Province } from './data'
+import { download, esc } from '@/lib/util'
+import { downloadWord, printPdf } from '@/lib/docexport'
+import type { SearchHit } from './websearch'
+import { versionAtLeast } from './siteAudit'
+import { getPrefs } from '@/features/comments/prefs'
+import { useCompetition } from './store'
+import { brandSummary } from './brandsite'
+
+export type Net = 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'telegram'
+export type InfStatus = 'revisar' | 'contactado' | 'colaborando' | 'descartado'
+export type InfKind = 'creador' | 'medio' | 'negocio' | 'persona' | 'embajador' | 'cuenta'
+export const NET_TXT: Record<Net, string> = { instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', youtube: 'YouTube', telegram: 'Telegram' }
+export const STATUS_TXT: Record<InfStatus, string> = { revisar: 'Por revisar', contactado: 'Contactado', colaborando: 'Colaborando', descartado: 'Descartado' }
+export const KIND_TXT: Record<InfKind, string> = { creador: 'Creador de contenido', medio: 'Medio o página local', negocio: 'Negocio', persona: 'Persona', embajador: 'Cliente embajador', cuenta: 'Cuenta (no es una persona)' }
+/** Personas (lo que se busca como colaborador) frente a medios y negocios. */
+export const isPerson = (x: Pick<Influencer, 'kind'>) => x.kind === 'creador' || x.kind === 'persona' || x.kind === 'embajador'
+/* ---------- Objetivo: de la configuración (cliente o marca, términos y enfoque de los informes) y de la ficha de la marca ---------- */
+/** Palabras vacías que no describen el objetivo. */
+const STOPW = new Set('para pero como sobre entre desde hasta donde cuando porque tambien todos todas este esta estos estas ellos ellas nuestro nuestra nuestros cliente clientes marca marcas comentario comentarios relacionado relacionados relacionadas informe informes redes social sociales publicacion publicaciones general otros otras cosas tema temas hacia segun mientras siempre nunca mucho muchos mucha muchas cada sitio pagina web oficial online venta ventas vende venden ofrece ofrecen precio precios entrega entregas domicilio pedido pedidos rapido rapida calidad servicio servicios cuba cubano cubana cubanos'.split(' '))
+/** Si no hay nada configurado: el objetivo con el que se creó la app (combos de comida y ayuda a las familias). */
+const DEFAULT_GOAL = ['comida', 'alimentos', 'combos', 'familia', 'cocina', 'remesas']
+export interface Objective { brand: string; terms: string[]; keywords: string[]; text: string; fromSettings: boolean }
+let goalCache: { sig: string; o: Objective } | null = null
+/** Objetivo actual: la marca y sus términos (relación directa) y las palabras del enfoque y de lo que vende la marca. */
+export function objective(): Objective {
+  const r = getPrefs().report, bp = useCompetition.getState().brand
+  const summary = brandSummary(bp.summary)
+  const products = [...new Set((bp.combos || []).flatMap((c) => (c.items || []).map((i) => String((i as { product?: string }).product || i))).filter(Boolean))].slice(0, 8)
+  const sig = [r.client, r.terms, r.focus, summary, products.join()].join('|')
+  if (goalCache?.sig === sig) return goalCache.o
+  const brand = r.client || r.terms.split(',')[0]?.trim() || ''
+  const terms = [...new Set([brand, ...r.terms.split(',')].map((t) => t.trim()).filter((t) => t.length >= 3))]
+  const brandWords = new Set(terms.flatMap((t) => n(t).split(/\s+/)))
+  const words = (t: string) => n(t).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4 && !STOPW.has(w) && !brandWords.has(w) && !/^\d+$/.test(w))
+  const fromFocus = words(r.focus || ''), fromBrand = [...words(summary), ...products.flatMap(words)]
+  const kw = [...new Set([...fromFocus, ...fromBrand])].slice(0, 12)
+  const keywords = kw.length ? kw : DEFAULT_GOAL
+  const o = { brand, terms, keywords, fromSettings: kw.length > 0, text: [brand, r.focus, summary, keywords.join(', '), 'ayuda a las familias cubanas, compra de comida desde el exterior y envío de combos de comida a Cuba'].filter(Boolean).join('. ') }
+  goalCache = { sig, o }
+  return o
+}
+/** Palabras del objetivo que aparecen en un texto (por la raíz: «alimento» encuentra «alimentos»). */
+export const goalMatches = (text: string, o = objective()) => { const t = n(text); return o.keywords.filter((k) => t.includes(k.length > 6 ? k.slice(0, -2) : k)) }
+/** Siempre cuenta (además del objetivo configurado): promover la ayuda a las familias cubanas, comprar comida desde el
+ *  exterior y enviar combos de comida a Cuba. */
+export const BASE_TOPICS = ['ayuda a la familia', 'compra desde el exterior', 'combos y envíos']
+/** ¿Tiene que ver con el objetivo? (o ya habla de la marca o la recomienda, o se parece por significado) */
+export const relevant = (x: Pick<Influencer, 'goal' | 'brandMention' | 'kind' | 'sim' | 'topics'>) => x.brandMention || x.kind === 'embajador' || (x.goal?.length ?? 0) > 0 || x.topics.some((t) => BASE_TOPICS.includes(t)) || (x.sim ?? 0) >= 0.8
+/**
+ * Se queda en la lista: personas relacionadas con el objetivo (combos de comida, ayuda a las familias cubanas) y sin
+ * contenido político ni para adultos; siempre los añadidos a mano y aquellos con los que ya se trabaja.
+ */
+/** Seguidores mínimos para proponer a alguien como influencer. */
+export const MIN_FOLLOWERS = 1000
+/** Audiencia y provincia: con pocos seguidores (o sin el dato) o sin provincia, no se propone. */
+export const enoughReach = (x: Pick<Influencer, 'followers' | 'provinces'>) => (x.followers ?? 0) >= MIN_FOLLOWERS && x.provinces.length > 0
+const keepPerson = (x: Influencer) => !x.gone && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
+
+export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' }
+export interface InfParts { topic: number; province: number; audience: number; relation: number; risk: number }
+export interface Influencer {
+  id: string; name: string; handle: string; network: Net; url: string
+  provinces: Province[]; diaspora: boolean
+  followers: number | null
+  evidence: Evidence[]
+  topics: string[]
+  kind: InfKind
+  risk: string[]
+  /** Competidores que aparecen junto a él (posible colaboración con la competencia). */
+  rivals: string[]
+  brandMention: boolean
+  score: number; parts: InfParts
+  status: InfStatus
+  /** Código de la colaboración (para medir ventas y menciones). */
+  code?: string
+  notes?: string
+  /** Publicaciones de la colaboración y su seguimiento de comentarios. */
+  postUrls?: string[]; trackId?: string
+  foundAt: number; updatedAt: number; profileAt?: number; aiAt?: number
+  /** Tema según la IA (validado). */
+  aiTopic?: string
+  /** Del perfil público: foto o logo, biografía y categoría («Creador digital», «Salón de belleza»…). */
+  avatar?: string; bio?: string; category?: string
+  /** Formas de contacto públicas (WhatsApp, teléfono, correo, otras redes, web). */
+  contacts?: Contact[]
+  /** Añadido a mano por su enlace (cuenta siempre como persona). */
+  manual?: boolean
+  /** Versión de la lectura del perfil (las anteriores se vuelven a leer). */
+  profV?: number
+  /** Directorios de influencers donde aparece (Modash, Heepsy…). */
+  dirs?: string[]
+  /** Palabras del objetivo (configuración) que aparecen en su perfil. */
+  goal?: string[]
+  /** Parecido por significado con el objetivo (IA local, 0–1). */
+  sim?: number
+  /** La página del perfil no está disponible (cuenta borrada, suspendida o inexistente). */
+  gone?: boolean
+}
+export interface Contact { type: 'whatsapp' | 'telefono' | 'correo' | 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'telegram' | 'web'; value: string; url: string }
+export const CONTACT_TXT: Record<Contact['type'], string> = { whatsapp: 'WhatsApp', telefono: 'Teléfono', correo: 'Correo', instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', youtube: 'YouTube', telegram: 'Telegram', web: 'Web' }
+/** Contactos de un texto (biografía) y de los enlaces del perfil. */
+export function contactsFrom(text: string, links: string[] = [], self?: { network: Net; handle: string }): Contact[] {
+  const out: Contact[] = []
+  const add = (c: Contact) => { if (!out.some((x) => x.type === c.type && x.value.toLowerCase() === c.value.toLowerCase())) out.push(c) }
+  links.forEach((h) => {
+    try {
+      if (h.startsWith('mailto:')) return add({ type: 'correo', value: h.slice(7).split('?')[0], url: h })
+      if (h.startsWith('tel:')) { const v = h.slice(4); return add({ type: 'telefono', value: v, url: h }) }
+      const u = new URL(h), host = u.hostname.replace(/^www\./, '')
+      if (host === 'wa.link') return add({ type: 'whatsapp', value: 'wa.link' + u.pathname, url: u.href })
+      if (/wa\.me|whatsapp/.test(host)) { const num = (u.pathname.replace(/\D/g, '') || u.searchParams.get('phone') || '').replace(/\D/g, ''); if (num) return add({ type: 'whatsapp', value: '+' + num, url: `https://wa.me/${num}` }) }
+      // otras redes y webs: solo si la biografía las nombra (los enlaces del pie de página o de anuncios no son contactos)
+      const bio = n(text)
+      const pr = profileOf(h)
+      if (pr) { if (!(self && pr.network === self.network && pr.handle === self.handle.toLowerCase()) && bio.includes(n(pr.handle))) add({ type: pr.network, value: (pr.network === 'facebook' ? '' : '@') + pr.handle, url: pr.url }); return }
+      const dom = host.split('.').slice(-2).join('.')
+      const base = n(dom.split('.')[0])
+      if (!/(facebook|instagram|tiktok|youtube|t\.me|google|meta|apple|bing|microsoft|threads|muse\.ai|a\.co|amzn)/.test(host) && base.length >= 4 && bio.includes(base)) add({ type: 'web', value: host, url: u.origin })
+    } catch { /* enlace no válido */ }
+  })
+  const t = String(text || '')
+  // WhatsApp o teléfonos de Cuba (+53 5xxxxxxx) y de fuera (+1 …)
+  for (const m of t.matchAll(/(whatsapp|wa|tel[eé]fono|tel|cel|m[oó]vil)?[:\s.]*(\+?\s?(?:53|1|34)[\s-]?\(?\d{1,3}\)?[\s-]?\d{3}[\s-]?\d{3,4}|\b5\d{7}\b)/gi)) {
+    const num = m[2].replace(/[^\d+]/g, ''), wa = /wa|whatsapp/i.test(m[1] || '') || /whatsapp/i.test(t)
+    if (num.replace(/\D/g, '').length >= 8) add(wa ? { type: 'whatsapp', value: num.startsWith('+') ? num : '+53' + num, url: `https://wa.me/${(num.startsWith('+') ? num : '53' + num).replace(/\D/g, '')}` } : { type: 'telefono', value: num, url: `tel:${num}` })
+  }
+  for (const m of t.matchAll(/[\w.+-]+@[\w-]+\.[\w.]{2,}/g)) add({ type: 'correo', value: m[0], url: `mailto:${m[0]}` })
+  for (const m of t.matchAll(/\bwa\.(link|me)\/[\w+]+/gi)) add({ type: 'whatsapp', value: m[0], url: 'https://' + m[0] })
+  // @usuario de otra red citado en la biografía («IG: @x», «Instagram @x»)
+  // solo la palabra suelta seguida de «:» o «@» («IG: @x», «Instagram @x»), no «ig» dentro de «digital»
+  for (const m of t.matchAll(/(?<![\p{L}\d])(instagram|ig|tiktok|tik tok|telegram|youtube)(?![\p{L}\d])\s*(?::\s*@?|@)\s*([\w.]{3,30})/giu)) {
+    const net = /^(ig|instagram)$/i.test(m[1]) ? 'instagram' : /tik/i.test(m[1]) ? 'tiktok' : /telegram/i.test(m[1]) ? 'telegram' : 'youtube'
+    const h = m[2].replace(/\.$/, '')
+    if (!(self && self.network === net && self.handle.toLowerCase() === h.toLowerCase())) add({ type: net, value: '@' + h, url: net === 'instagram' ? `https://www.instagram.com/${h}/` : net === 'tiktok' ? `https://www.tiktok.com/@${h}` : net === 'telegram' ? `https://t.me/${h}` : `https://www.youtube.com/@${h}` })
+  }
+  return out.slice(0, 8)
+}
+
+/** Resumen de la última búsqueda: resultados de Google, perfiles reconocidos y los que no lo son (para añadirlos a mano). */
+export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number }
+interface InfState { list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[] }
+export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[] }), {
+  name: 'snm.influencers', version: 1, partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone }),
+}))
+const setInf = useInfluencers.setState
+export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
+export const removeInfluencer = (id: string) => setInf((s) => ({ list: s.list.filter((x) => x.id !== id) }))
+/** Borra toda la lista (y la fecha de la última búsqueda, para que la próxima empiece de cero). */
+export const clearInfluencers = () => setInf({ list: [], lastSearch: null })
+
+/* ---------- Datos de provincia ---------- */
+const DEMONYM: Record<Province, string[]> = {
+  'Las Tunas': ['tunero', 'tunera', 'tuneros'], Granma: ['granmense', 'bayames', 'bayamesa', 'manzanillero'], Holguín: ['holguinero', 'holguinera', 'holguineros'],
+  'Santiago de Cuba': ['santiaguero', 'santiaguera', 'santiagueros'], Guantánamo: ['guantanamero', 'guantanamera', 'guantanameros', 'baracoense'],
+}
+const AMBIG = new Set(['colombia', 'mella', 'yara', 'guisa', 'moa', 'cueto', 'banes', 'antilla', 'guama', 'jobabo', 'amancio', 'pilon', 'songo-la maya'])
+const n = (s: string) => normL(s)
+/** Provincias que nombra un texto (provincia, gentilicio o municipio inequívoco). */
+export function provincesIn(text: string): Province[] {
+  const t = ' ' + n(text) + ' '
+  return PROVINCES.filter((p) => t.includes(' ' + n(p) + ' ') || t.includes(n(p)) || DEMONYM[p].some((d) => t.includes(d))
+    || MUNICIPALITIES[p].some((m) => !AMBIG.has(n(m)) && n(m).length >= 5 && t.includes(' ' + n(m) + ' ')))
+}
+const DIASPORA = /(miami|hialeah|florida|tampa|orlando|houston|texas|las vegas|kentucky|new jersey|nueva york|new york|estados unidos|ee\. ?uu|usa\b|espana|madrid|barcelona|mexico|canada|chile|uruguay|desde fuera|en el exterior|emigrad|exiliad|cubano en|cubana en|cubanos en)/
+/** Lo que interesa a la marca (combos de alimentos para las familias en Cuba). */
+const TOPICS: { k: string; re: RegExp; w: number }[] = [
+  { k: 'comida', re: /(comida|cocina|receta|cocinar|food|foodie|chef|gastronom|alimento|mercado|compras|cooking)/, w: 30 },
+  { k: 'familia', re: /(familia|family|mama|madre|mom|abuela|hijos|hogar|casa|parenting)/, w: 15 },
+  { k: 'diáspora', re: DIASPORA, w: 20 },
+  { k: 'vida en Cuba', re: /(vida en cuba|cuba real|desde cuba|en cuba|cubano|cubana|cubanos|cubanisimo)/, w: 20 },
+  { k: 'combos y envíos', re: /(combo|envio|envios|remesa|paquete|encargo|tienda online)/, w: 25 },
+  { k: 'compra desde el exterior', re: /((compr|pid|encarg)\w*\W+(\w+\W+){0,3}(desde|en)\W+(el\W+)?(exterior|fuera|afuera|miami|usa|estados unidos|espana))|((envi|mand|llev)\w*\W+(\w+\W+){0,2}(comida|combo|combos|alimentos|paquete|paquetes|jaba)\W+(\w+\W+){0,2}cuba)|((comida|combos?|alimentos|paquetes?|jabas?)\W+(a|para|hacia)\W+cuba)|(tienda\W+online\W+(para|en)\W+cuba)/, w: 30 },
+  { k: 'ayuda a la familia', re: /((ayud|apoy|mand|envi|llev)\w*\W+(\w+\W+){0,3}(familia|familiares|mama|abuela|abuelo|hijos|los mios|cuba))|(familias? (en|de) cuba)|remesa/, w: 30 },
+  { k: 'vlog', re: /(vlog|vlogger|youtuber|tiktoker|influencer|creador de contenido|creadora de contenido|content creator|blogger)/, w: 15 },
+  { k: 'humor', re: /(humor|comedia|comico|risa|memes)/, w: 8 },
+]
+const RISK: { k: string; re: RegExp }[] = [
+  { k: 'contenido político', re: /(dictadura|regimen|patria y vida|castro|diaz[- ]canel|revolucion|comunis|gobierno cubano|protesta|presos politicos|libertad para cuba|mincult|partido comunista)/ },
+  { k: 'polémica o denuncias', re: /(estafa|estafador|denuncia|fraude|polemica|escandalo|demanda)/ },
+  { k: 'contenido para adultos', re: /(onlyfans|\+18|xxx|contenido adulto|sexy|hot)/ },
+]
+const MEDIA = /(noticias|periodico|diario|radio|television|\btv\b|canal informativo|revista|news|informativo)/
+const BUSINESS = /(tienda|shop|store|envios a cuba|combos a cuba|mercado online|agencia|remesas|delivery|ventas al por mayor|mipyme)/
+const CREATOR = /(vlog|youtuber|tiktoker|influencer|creador|creadora|creacion de contenido|content creator|blogger|streamer|figura publica|personaje publico)/
+
+/* ---------- Perfil a partir de un enlace ---------- */
+const BAD_FB = /^(groups|events|watch|photo|photos|story\.php|permalink\.php|share|sharer|reel|reels|marketplace|hashtag|login|help|pages|gaming|stories|ads|business|policies)$/i
+export function profileOf(url: string, title = ''): { network: Net; handle: string; url: string; post?: boolean } | null {
+  let u: URL
+  try { u = new URL(url) } catch { return null }
+  const host = u.hostname.replace(/^(www|m|web|mobile)\./, '').toLowerCase()
+  const seg = u.pathname.split('/').filter(Boolean)
+  const fromTitle = (title.match(/\(@([\w.]{2,30})\)/) || title.match(/@([\w.]{2,30})/) || [])[1]
+  if (host === 'instagram.com') {
+    const own = seg[0] && !['p', 'reel', 'reels', 'explore', 'stories', 'tv', 'accounts', 'popular', 'directory', 'about', 'legal', 'developer', 'web', 'topics', 'direct', 'challenge', 'privacy', 'session', 'emails'].includes(seg[0].toLowerCase())
+    const h = own ? seg[0] : fromTitle
+    return h ? { network: 'instagram', handle: h.toLowerCase(), url: `https://www.instagram.com/${h}/`, post: !own || seg.length > 1 } : null
+  }
+  if (host === 'tiktok.com') {
+    const h = (seg.find((x) => x.startsWith('@')) || '').slice(1) || fromTitle
+    return h ? { network: 'tiktok', handle: h.toLowerCase(), url: `https://www.tiktok.com/@${h}`, post: seg.length > 1 } : null
+  }
+  if (host === 'youtube.com') {
+    const h = seg[0]?.startsWith('@') ? seg[0].slice(1) : ['c', 'channel', 'user'].includes(seg[0]) ? seg[1] : ''
+    return h ? { network: 'youtube', handle: h, url: seg[0]?.startsWith('@') ? `https://www.youtube.com/@${h}` : `https://www.youtube.com/${seg[0]}/${h}` } : null
+  }
+  if (host === 't.me' || host === 'telegram.me') {
+    const h = seg[0] === 's' ? seg[1] : seg[0]
+    return h && !['joinchat', 'addstickers', 'share'].includes(h) && !h.startsWith('+') ? { network: 'telegram', handle: h.toLowerCase(), url: `https://t.me/${h}` } : null
+  }
+  if (host === 'facebook.com' || host === 'fb.com') {
+    if (seg[0] === 'profile.php') { const id = u.searchParams.get('id'); return id ? { network: 'facebook', handle: id, url: `https://www.facebook.com/profile.php?id=${id}` } : null }
+    const h = seg[0] === 'p' ? seg[1] : seg[0]
+    return h && !BAD_FB.test(h) && !/^\d+$/.test(h) ? { network: 'facebook', handle: h.toLowerCase(), url: `https://www.facebook.com/${h}`, post: seg.length > (seg[0] === 'p' ? 2 : 1) } : null
+  }
+  return null
+}
+/** Seguidores que muestra un texto («12 K seguidores», «1,2 M followers», «3.400 suscriptores»). */
+export function followersIn(text: string): number | null {
+  const m = String(text || '').match(/([\d]+(?:[.,]\d+)*)\s*(k|mil|m|mill(?:ones|ón)?|mln)?\s*(?:de\s+)?(seguidores|followers|suscriptores|subscribers|miembros|members|me gusta|likes)/i)
+  if (!m) return null
+  let num = m[1], mult = 1
+  const suf = (m[2] || '').toLowerCase()
+  if (suf === 'k' || suf === 'mil') mult = 1e3
+  else if (suf) mult = 1e6
+  // «1.234» con punto de miles; «1,2» o «1.2» decimal con sufijo
+  if (mult > 1) num = num.replace(',', '.')
+  else num = num.replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.')
+  const v = Math.round(parseFloat(num) * mult)
+  return isFinite(v) && v > 0 ? v : null
+}
+/** Nombre legible a partir del usuario («tuamiganaty» → «Tuamiganaty»; «holguinero.miami» → «Holguinero Miami»). */
+const prettyHandle = (h: string) => h.replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim()
+/** ¿Parece un titular o una publicación y no un nombre? (etiquetas, puntos suspensivos, frases largas) */
+const GENERIC = /^(tiktok( - make your day)?|popular on instagram|instagram|facebook|youtube|telegram|iniciar sesi[oó]n|log ?in|inicia sesi[oó]n.*|p[aá]gina no (encontrada|disponible)|page not found|este contenido no est[aá] disponible.*|content (isn't|is not) available.*|sign up|reg[ií]strate)$/i
+const looksLikeHeadline = (t: string) => GENERIC.test(t.trim()) || /#|…|\.\.\.|\?|!|^(entrevista|video|vídeo|así|como|cómo|mira|hoy|nuevo|nueva)\b/i.test(t) || t.split(/\s+/).length > 6
+const cleanName = (title: string, handle: string) => {
+  const t = title.replace(/\s*[•|·-]\s*(instagram|tiktok|facebook|youtube|telegram).*$/i, '').replace(/\s*\(@[\w.]+\)/, '').replace(/^Telegram:\s*(Contact|Contacta con)\s*/i, '').replace(/\s+on (Instagram|TikTok).*$/i, '').replace(/\s+en (Instagram|TikTok).*$/i, '').trim()
+  return (t && t.length <= 60 && !looksLikeHeadline(t) ? t : '') || prettyHandle(handle)
+}
+
+/* ---------- Perfil público: nombre, foto, biografía, categoría y seguidores ---------- */
+export interface PageMeta { ogTitle?: string; ogDesc?: string; ogImage?: string; h1?: string; avatar?: string; avatarData?: string; contacts?: string[] }
+/** Categorías de perfil que muestran Instagram y Facebook. */
+const CATEGORY = /^(organizaci[oó]n de eventos|planificador(a)? de (eventos|bodas)|wedding planner|blog personal|blog|personal blog|comunidad|entretenimiento|educaci[oó]n|arte|dise[nñ]ador(a)?|servicio de belleza|salud y belleza|belleza, cosm[eé]tica y cuidado personal|compras y ventas minoristas|ropa \(marca\)|marca|producto o servicio|negocio local|restaurante|reposter[ií]a|tienda|servicios|medios de comunicaci[oó]n|canal de video|creador de videos|video creator|podcast|tatuador(a)?|estilista|peluquero|barbero|nutricionista|m[eé]dico|abogado|profesor(a)?|maestr[oa]|ingenier[oa]|artista visual|bailarina|cantautor(a)?|dj|productor(a)?|pastor(a)?|iglesia|organizaci[oó]n sin [aá]nimo de lucro|ong|artista|figura p[uú]blica|personaje p[uú]blico|creador(a)? (digital|de contenido)|blogger|bloguero|m[uú]sico\/banda|m[uú]sico|cantante|actor|actriz|deportista|atleta|emprendedor(a)?|periodista|fot[oó]grafo|maquillador(a)?|modelo|chef|cocinero|comediante|bailar[ií]n|youtuber|gamer|influencer|escritor(a)?|educador(a)?|entrenador(a)? personal|salud\/belleza|comida y bebida|producto\/servicio|empresa local|tienda de ropa|sal[oó]n de belleza|public figure|artist|digital creator|personal blog|musician\/band|video creator|gamer|entrepreneur)$/i
+/** Líneas del encabezado del perfil tras la línea de contadores: hasta la primera línea de la interfaz. */
+function header(lines: string[], after: RegExp) {
+  const i = lines.findIndex((l) => after.test(l.trim()) && l.length < 40)
+  if (i < 0) return null
+  const out: string[] = []
+  for (const l of lines.slice(i + 1, i + 12)) {
+    const t = l.trim()
+    if (!t) continue
+    if (STOP.test(t) || /^(seguir|follow|seguir tambi[eé]n|enviar mensaje|message|destacadas|highlights|publicaciones|posts|reels|etiquetadas|tagged|v[ií]deos|favoritos|me gusta|sugerencias|suggested for you|ver traducci[oó]n|see translation)$/i.test(t)) break
+    if (/^(wa\.(me|link)|linktr\.ee|bit\.ly|t\.me)\//i.test(t) || /^[\w.]+\.(com|net|org|link|me|io|co)(\/\S*)?$/i.test(t)) continue // enlaces: van a Contacto
+    out.push(t)
+  }
+  return out
+}
+/** Restos de la interfaz de las redes que no son del perfil. */
+const NOISE = /(n[uú]mero de notificaciones no le[ií]das\s*\d*\+?|(enviar mensaje|editar perfil)(\s+(seguir|siguiendo))?(\s+buscar)?)/gi
+const STOP = /^(enviar mensaje|seguir|siguiendo|buscar|publicaciones|informaci[oó]n|menciones|reels|fotos|v[ií]deos|amigos|destacados|detalles|presentaci[oó]n|intro|m[aá]s|me gusta|todo|comentarios|compartir|escribe algo.*|crear publicaci[oó]n)$/i
+const FOLLOW = /\d[\d.,]*\s*(k|mil|m|mill(?:ones|ón)?)?\s*(seguidores|followers|suscriptores|subscribers|miembros|members|me gusta)/i
+export const tidy = (t: string) => t.replace(NOISE, ' ').replace(/\s+/g, ' ').replace(/^[\s·•|,-]+|[\s·•|,-]+$/g, '').trim()
+/** Mensajes de las redes cuando el perfil no existe o no está disponible. */
+const UNAVAILABLE = /(esta p[aá]gina no est[aá] disponible|sorry, this page isn'?t available|la p[aá]gina no est[aá] disponible|no se puede encontrar esta cuenta|couldn'?t find this account|este contenido no est[aá] disponible|this content isn'?t available|p[aá]gina no encontrada|page not found|el usuario no existe|user not found|this account (is|has been) (banned|suspended|deleted)|cuenta (suspendida|eliminada|baneada)|este canal no existe|this channel (doesn'?t|does not) exist)/i
+export function parseProfile(net: Net, page: { title: string; text: string; meta?: PageMeta }): { name: string; avatar: string; bio: string; category: string; followers: number | null; intro: string; links: string[]; unavailable: boolean } {
+  const m = page.meta || {}
+  const lines = String(page.text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
+  let name = '', bio = '', category = '', intro = ''
+  const followers = followersIn([m.ogDesc, page.title, ...lines.slice(0, 60)].filter(Boolean).join(' \n '))
+  if (net === 'facebook') {
+    const i = lines.findIndex((l) => FOLLOW.test(l) && l.length < 90)
+    name = (m.h1 || (i > 0 ? lines[i - 1] : '') || m.ogTitle || '').replace(/\s*\|\s*Facebook.*$/i, '')
+    if (i >= 0) {
+      const out: string[] = []
+      for (const l of lines.slice(i + 1, i + 12)) { if (STOP.test(l) || FOLLOW.test(l)) break; if (l.length > 1) out.push(l) }
+      // la última línea con «·» suele ser la categoría («Creador digital · Universidad…», «Salón de belleza · €»)
+      const ci = out.findIndex((l) => /·/.test(l) && l.length < 120)
+      if (ci >= 0) { intro = out[ci]; category = out[ci].split('·')[0].trim(); out.splice(ci, 1) }
+      bio = out.join(' ')
+    }
+    if (!bio && m.ogDesc) bio = m.ogDesc
+  } else if (net === 'instagram') {
+    name = (m.ogTitle || page.title).replace(/\s*\(@[\w.]+\).*$/, '').replace(/\s*[•|].*$/, '')
+    const q = (m.ogDesc || '').match(/[«"“](.+)[»"”]\s*$/)
+    bio = q ? q[1] : ''
+    // encabezado del perfil abierto: «… seguidos» → nombre, categoría («Artista», «Figura pública»…) y biografía
+    const h = header(lines, /^[\d.,]+\s*(k|mil|m|mill\.?)?\s*(seguidos|following)$|(seguidos|following)$/i)
+    if (h) {
+      const og = name.trim(), first = (h[0] || '').trim()
+      // la primera línea es el nombre si coincide con el del título o si no hay título y no es una categoría
+      const isName = !!first && !CATEGORY.test(first) && (n(first) === n(og) || (!og && PERSON_NAME.test(first)))
+      if (isName) name = first
+      const rest = isName || (first && n(first) === n(og)) ? h.slice(1) : h
+      if (rest[0] && (CATEGORY.test(rest[0]) || (rest[0].length <= 40 && !/[.!?@#]|\p{Extended_Pictographic}/u.test(rest[0]) && rest.length > 1 && !PERSON_NAME.test(rest[0])))) { category = rest[0]; rest.shift() }
+      if (rest.length) bio = rest.join(' ')
+    }
+  } else if (net === 'tiktok') {
+    name = (m.ogTitle || page.title).replace(/\s*\(@[\w.]+\).*$/, '').replace(/\s*[|].*$/, '')
+    bio = (m.ogDesc || '').replace(/^.*?(seguidores|followers)\.?\s*/i, '').replace(/^.*?(me gusta|likes)\.?\s*/i, '')
+    // perfil abierto: la biografía va después de «… Me gusta»
+    const h = header(lines, /(me gusta|likes)$/i)
+    if (h?.length) bio = h.join(' ')
+  } else if (net === 'youtube') {
+    name = (m.ogTitle || page.title).replace(/\s*-\s*YouTube.*$/i, '')
+    bio = m.ogDesc || ''
+  } else {
+    name = (m.ogTitle || page.title).replace(/^Telegram:\s*(Contact|Contacta con)\s*/i, '')
+    bio = m.ogDesc || ''
+  }
+  // títulos genéricos de la red cuando el perfil no cargó («TikTok - Make Your Day», «Iniciar sesión»…)
+  if (GENERIC.test(name.trim())) name = ''
+  name = tidy(name).slice(0, 80)
+  bio = tidy(bio).slice(0, 400)
+  // enlaces escritos en el encabezado (wa.link/…, linktr.ee/…): van a Contacto
+  const links = lines.slice(0, 60).filter((l) => /^(https?:\/\/)?(wa\.(me|link)|linktr\.ee|bit\.ly|t\.me)\/\S+$/i.test(l.trim())).map((l) => (/^https?:/.test(l) ? l.trim() : 'https://' + l.trim()))
+  // perfil no disponible: el aviso de la red ocupa la página (sin seguidores ni encabezado de perfil)
+  const unavailable = UNAVAILABLE.test([page.title, m.ogTitle, ...lines.slice(0, 25)].filter(Boolean).join(' \n ')) && followers == null
+  return { name: name && !looksLikeHeadline(name) ? name : '', avatar: m.avatarData || m.avatar || m.ogImage || '', bio, category: tidy(category).slice(0, 60), followers, intro: tidy(intro).slice(0, 200), links, unavailable }
+}
+const tier = (f: number | null) => (f == null ? 'sin dato' : f < 1000 ? 'menos de 1 K' : f < 10_000 ? 'nano' : f < 100_000 ? 'micro' : f < 1_000_000 ? 'macro' : 'mega')
+export const tierTxt = (f: number | null) => { const t = tier(f); return f == null ? 'seguidores sin dato' : `${fmtFollowers(f)} seguidores · ${t}` }
+export const fmtFollowers = (f: number | null) => (f == null ? '—' : f >= 1e6 ? `${(f / 1e6).toFixed(1).replace('.0', '')} M` : f >= 1e3 ? `${(f / 1e3).toFixed(f >= 1e4 ? 0 : 1).replace('.0', '')} K` : String(f))
+
+/* ---------- Puntuación ---------- */
+const cap = (x: number) => Math.max(0, Math.min(100, Math.round(x)))
+export function rescore(x: Influencer): Influencer {
+  const text = n(x.evidence.map((e) => e.text).join(' ') + ' ' + x.name + ' ' + (x.bio || '') + ' ' + (x.category || ''))
+  const topics = TOPICS.filter((t) => t.re.test(text))
+  // el tema puntúa por las palabras del objetivo configurado (y, como apoyo, por los temas generales)
+  const goal = goalMatches(text + ' ' + (x.dirs || []).join(' '))
+  const base = topics.filter((t) => BASE_TOPICS.includes(t.k))
+  const topic = cap(goal.length * 30 + base.length * 30 + topics.filter((t) => !BASE_TOPICS.includes(t.k)).reduce((a, t) => a + t.w, 0) * 0.4 + ((x.sim ?? 0) >= 0.8 ? 20 : 0))
+  const province = cap((x.provinces.length ? 70 : 0) + (x.diaspora ? 20 : 0) + (x.provinces.length > 1 ? 10 : 0))
+  const f = x.followers
+  const audience = f == null ? 30 : f < 1000 ? 20 : f < 10_000 ? 70 : f < 100_000 ? 100 : f < 1_000_000 ? 75 : 45
+  const relation = cap((x.brandMention ? 60 : 0) + (x.kind === 'embajador' ? 40 : 0) + (x.rivals.length ? 10 : 30))
+  const risk = Math.min(60, x.risk.length * 30)
+  const kindAdj = x.kind === 'negocio' ? -40 : x.kind === 'medio' ? -20 : x.kind === 'creador' ? 10 : x.kind === 'persona' || x.kind === 'embajador' ? 5 : 0
+  const score = cap(0.35 * topic + 0.25 * province + 0.2 * audience + 0.2 * relation - risk + kindAdj)
+  return { ...x, goal, topics: [...new Set([...base.map((t) => t.k), ...goal, ...topics.map((t) => t.k)])].slice(0, 7), parts: { topic, province, audience, relation, risk }, score }
+}
+/** Nombres o usuarios de negocios (no personas): tiendas, combos, envíos… */
+const BIZ_NAME = /(combo|combos|shop|tienda|store|market|mercado|envio|envios|delivery|express|agencia|import|export|mipyme|ventas|outlet|boutique|oficial|official|restaurante|restaurant|cafe\b|cafeteria|paladar|\bbar\b|hotel|hostal|pizzeria|panaderia|dulceria|reposteria|farmacia|bodega|ferreteria|\bgym\b|spa\b|salon|barberia|peluqueria|taller|clinica|^reel\d*|^popular|\.com\b|com$|s\.a\.?$|srl|llc)/
+/** Medios conocidos de Cuba y su diáspora, y palabras de medios en el nombre. */
+const MEDIA_NAME = /(eltoque|el toque|cibercuba|cubanet|14ymedio|diariodecuba|martinoticias|adncuba|cubadebate|periodicocubano|directoriocubano|cubahora|granma|radio|tv\b|noticias|news|diario|periodico|revista|informativo)/
+/** ¿Parece el nombre de una persona? (2 a 4 palabras con mayúscula inicial, sin palabras de negocio) */
+/** Nombres de pila frecuentes (para reconocer a una persona en usuarios como «yanelisleyva2020» o «tuamiganaty»). */
+const FIRST_NAMES = ['maria', 'mari', 'ana', 'yaneli', 'yanelis', 'yuli', 'yulie', 'yuliet', 'natali', 'nataly', 'naty', 'carlos', 'jose', 'luis', 'juan', 'yoan', 'yohan', 'yudith', 'yamila', 'dayana', 'daniel', 'dani', 'alejandro', 'ale', 'laura', 'claudia', 'lisandra', 'yaima', 'yoel', 'yordanis', 'yusleidy', 'leidy', 'arlety', 'yaniel', 'yasiel', 'yunior', 'yuniel', 'yanet', 'yanelys', 'dayami', 'yamilet', 'lianet', 'liset', 'mayelin', 'yailin', 'jorge', 'pedro', 'miguel', 'raul', 'roberto', 'rafael', 'yasmany', 'osmany', 'adrian', 'alexis', 'yadira', 'marta', 'rosa', 'carmen', 'isabel', 'patricia', 'yoandra', 'yenisel', 'yudel', 'harry', 'landy', 'frank', 'kevin', 'brian', 'chiki', 'cuqui', 'pepe', 'pepito', 'mama', 'abuela', 'tia', 'tio', 'joiker', 'joel', 'noel', 'nelson', 'ernesto', 'ariel', 'yuri', 'leo', 'leonel', 'manuel', 'manolo', 'lazaro', 'yaimara', 'yanisleidy', 'yanara']
+const hasFirstName = (t: string) => { const h = n(t).replace(/[^a-z]/g, ' '); return FIRST_NAMES.some((f) => new RegExp(`(^|\\s|[^a-z])${f}`).test(h) || h.replace(/\s/g, '').startsWith(f) || h.replace(/\s/g, '').includes('amiga' + f) || h.replace(/\s/g, '').includes('amigo' + f)) }
+const PERSON_NAME = /^\p{Lu}[\p{L}'’-]+(\s+(de|del|la|las|los|y|\p{Lu}[\p{L}'’-]+)){1,4}(\s*\(.*\))?$/u
+const CAT_CREATOR = /(creador|creadora|blogger|bloguero|figura publica|personaje publico|artista|influencer|youtuber|gamer|comediante|chef|cocinero)/
+const CAT_MEDIA = /(medio de comunicacion|noticias|periodico|revista|radio|television|sitio web de noticias|periodista)/
+const CAT_BUSINESS = /(salon|tienda|restaurante|cafeteria|peluqueria|barberia|empresa|negocio|comercio|servicio|agencia|clinica|taller|producto|marca|ropa|belleza|estetica|inmobiliaria)/
+function classify(x: Influencer): Influencer {
+  const text = n(x.evidence.map((e) => e.text).join(' ') + ' ' + displayName(x) + ' ' + x.handle + ' ' + (x.bio || ''))
+  const cat = n(x.category || '')
+  // la categoría del perfil manda (Facebook la muestra: «Creador digital», «Salón de belleza»…)
+  const shown = displayName(x)
+  const who = n(shown + ' ' + x.handle)
+  const person = PERSON_NAME.test(shown.trim()) && !BIZ_NAME.test(who) && !MEDIA_NAME.test(who)
+  // primero la categoría del perfil; después el nombre (los negocios y medios se reconocen por su nombre); al final el texto
+  const bioCreator = CREATOR.test(n(x.bio || ''))
+  const kind: InfKind = x.kind === 'embajador' ? 'embajador' : x.manual ? (CREATOR.test(text) || (cat && CAT_CREATOR.test(cat)) ? 'creador' : 'persona')
+    : (cat && CAT_CREATOR.test(cat)) || bioCreator ? 'creador' : cat && CAT_MEDIA.test(cat) ? 'medio' : cat && CAT_BUSINESS.test(cat) ? 'negocio'
+    : MEDIA_NAME.test(who) ? 'medio' : BIZ_NAME.test(who) ? 'negocio'
+    : CREATOR.test(text) ? 'creador' : person ? 'persona' : BUSINESS.test(text) ? 'negocio' : MEDIA.test(text) ? 'medio'
+    // sin señales claras: persona si su nombre o usuario lleva un nombre de pila, o si es TikTok/YouTube con nombre de persona; si no, una cuenta
+    : hasFirstName(shown + ' ' + x.handle) ? (x.network === 'tiktok' || x.network === 'youtube' ? 'creador' : 'persona') : 'cuenta'
+  const risk = [...new Set([...x.risk.filter((r) => r.startsWith('la IA')), ...RISK.filter((r) => r.re.test(text)).map((r) => r.k)])]
+  const provinces = [...new Set([...x.provinces, ...provincesIn(text)])] as Province[]
+  return rescore({ ...x, kind, risk, provinces: PROVINCES.filter((p) => provinces.includes(p)), diaspora: x.diaspora || DIASPORA.test(text) })
+}
+
+/* ---------- Fase 1: candidatos ---------- */
+/* ---------- Directorios de influencers (páginas públicas de Modash y Heepsy) ---------- */
+const slug = (p: string) => p.toLowerCase().replace(/\s+/g, '-')
+/** Páginas públicas de directorios con influencers de Cuba: generales, por tema (comida, familia) y por provincia. */
+/** Listados temáticos de Modash que corresponden a las palabras del objetivo. */
+const DIR_TOPICS: { slug: string; label: string; re: RegExp }[] = [
+  { slug: 'food', label: 'comida', re: /(comida|aliment|cocina|receta|combo|gastronom|restaur|chef|food)/ },
+  { slug: 'family', label: 'familia', re: /(familia|mama|madre|hijos|remesa|hogar|family)/ },
+  { slug: 'beauty', label: 'belleza', re: /(belleza|maquillaje|cosmet|estetica|beauty)/ },
+  { slug: 'skincare', label: 'cuidado de la piel', re: /(piel|skincare|crema)/ },
+  { slug: 'fitness', label: 'fitness', re: /(fitness|gimnasio|entrena|deporte|salud)/ },
+  { slug: 'fashion', label: 'moda', re: /(moda|ropa|fashion|vestir)/ },
+]
+export function directoryPages(provs: readonly Province[], o = objective()) {
+  const M = 'https://www.modash.io/find-influencers/cuba'
+  const kw = o.keywords.join(' ')
+  return [
+    ...DIR_TOPICS.filter((t) => t.re.test(kw)).map((t) => ({ url: `${M}/${t.slug}`, label: `Modash · ${t.label} en Cuba`, topic: t.label })),
+    { url: `${M}/micro`, label: 'Modash · microinfluencers de Cuba' },
+    { url: M, label: 'Modash · influencers de Cuba' },
+    { url: 'https://www.heepsy.com/es/buscar-influencers/tiktok/cuba', label: 'Heepsy · TikTok en Cuba' },
+    { url: 'https://www.heepsy.com/es/buscar-influencers/instagram/cuba', label: 'Heepsy · Instagram en Cuba' },
+    ...provs.map((p) => ({ url: `${M}/${slug(p)}`, label: `Modash · ${p}`, province: p })),
+  ] as { url: string; label: string; topic?: string; province?: Province }[]
+}
+/** Búsquedas para descubrir más páginas de esos directorios sobre Cuba (comida, familia, provincias). */
+/** Búsqueda fija: personas que promueven la ayuda a las familias cubanas o el envío de comida y combos a Cuba. */
+export const baseQueries = () => [
+  { p: undefined, q: '(site:tiktok.com OR site:instagram.com OR site:facebook.com) ("combos a Cuba" OR "comida a Cuba" OR "mandar comida a Cuba" OR "ayuda a mi familia en Cuba" OR "enviar comida a Cuba")' },
+]
+export const directoryQueries = () => [
+  { p: undefined, q: '(site:modash.io/find-influencers OR site:heepsy.com) cuba (food OR family OR comida OR familia OR santiago OR holguín OR granma OR guantánamo OR "las tunas")' },
+]
+const DIR_HOST = /(^|\.)(modash\.io|heepsy\.com)$/
+/** Candidatos de las páginas de directorios: cada perfil enlazado, con la provincia y el tema del listado. */
+export function candidatesFromDirectories(pages: { url: string; title: string; social?: string[] }[], meta: { url: string; label: string; topic?: string; province?: Province }[], opts: { rivals: string[]; brand: string }) {
+  const hits: (SearchHit & { province?: Province })[] = []
+  pages.forEach((pg) => {
+    const m = meta.find((x) => x.url === pg.url) || { url: pg.url, label: pg.title || new URL(pg.url).hostname, province: provincesIn(pg.url + ' ' + pg.title)[0] }
+    const host = (() => { try { return new URL(pg.url).hostname.replace(/^www\./, '') } catch { return '' } })()
+    ;(pg.social || []).forEach((u) => {
+      // las cuentas del propio directorio no son influencers
+      if (/modash|heepsy|favikon|hypeauditor/i.test(u)) return
+      hits.push({ query: 'directorio', pos: 0, url: u, title: '', snippet: `Aparece en ${m.label}${m.topic ? ` (${m.topic})` : ''} · ${host}`, province: m.province })
+    })
+  })
+  return candidatesFromHits(hits, opts).map((x) => ({ ...x, dirs: [...new Set(x.evidence.map((e) => (e.text.match(/Aparece en (Modash|Heepsy)/) || [])[1]).filter(Boolean) as string[])], evidence: x.evidence.map((e) => ({ ...e, source: 'directorio' as const })) }))
+}
+
+/** Búsquedas de personas que hablan de la marca (reseñas, recomendaciones, colaboraciones) en cada red. */
+export function brandQueries(brand: string) {
+  const b = brand.trim()
+  if (!b || b === 'la marca') return []
+  return [
+    { p: undefined, q: `"${b}" (site:tiktok.com OR site:instagram.com)` },
+    { p: undefined, q: `"${b}" (site:facebook.com OR site:youtube.com) (recomiendo OR "gracias a" OR combo OR llegó OR reseña)` },
+  ]
+}
+/** Búsquedas por provincia: creadores por red, gentilicio (de la provincia y de la diáspora) y palabras de creador. */
+export function influencerQueries(provs: readonly Province[], o = objective()) {
+  // pocas consultas y agrupadas: muchas búsquedas seguidas hacen que Google pida verificar que no eres un robot
+  const topic = `(${o.keywords.slice(0, 5).join(' OR ')})`
+  return provs.flatMap((p) => {
+    const [d1, d2] = DEMONYM[p]
+    return [
+      { p, q: `(site:instagram.com OR site:tiktok.com) "${p}" Cuba ${topic}` },
+      { p, q: `(site:facebook.com OR site:youtube.com) "${p}" Cuba ("creador de contenido" OR "creadora de contenido" OR "creador digital" OR vlog)` },
+      { p, q: `("${d1}" OR "${d2}") (influencer OR tiktoker OR youtuber OR "creadora de contenido") ${topic}` },
+    ]
+  })
+}
+/** Candidatos de los resultados de Google (perfiles de Instagram, TikTok, Facebook, YouTube o Telegram). */
+export function candidatesFromHits(hits: (SearchHit & { province?: Province })[], opts: { rivals: string[]; brand: string; now?: number }): Influencer[] {
+  const out = new Map<string, Influencer>()
+  const now = opts.now ?? Date.now()
+  hits.forEach((h) => {
+    const pr = profileOf(h.url, h.title)
+    if (!pr) return
+    const key = pr.network + ':' + pr.handle
+    const text = `${h.title}. ${h.snippet}`
+    const cur = out.get(key) || {
+      id: 'i' + key.replace(/[^a-z0-9]/gi, '').slice(0, 40), name: pr.post ? prettyHandle(pr.handle) : cleanName(h.title, pr.handle), handle: pr.handle, network: pr.network, url: pr.url,
+      provinces: [] as Province[], diaspora: false, followers: null, evidence: [] as Evidence[], topics: [], kind: 'persona' as InfKind, risk: [], rivals: [], brandMention: false,
+      score: 0, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 }, status: 'revisar' as InfStatus, foundAt: now, updatedAt: now,
+    }
+    if (h.province && !cur.provinces.includes(h.province)) cur.provinces.push(h.province)
+    if (!cur.evidence.some((e) => e.text === text)) cur.evidence.push({ text: text.slice(0, 300), url: h.url, source: 'google' })
+    cur.followers = followersIn(text) ?? cur.followers
+    const t = n(text)
+    cur.rivals = [...new Set([...cur.rivals, ...opts.rivals.filter((r) => r.length >= 4 && t.includes(n(r)))])]
+    cur.brandMention ||= !!opts.brand && t.includes(n(opts.brand))
+    out.set(key, cur)
+  })
+  return [...out.values()].map(classify)
+}
+/** Candidatos de los comentarios: clientes que ya recomiendan la marca y páginas que publican en los seguimientos. */
+export async function candidatesFromComments(opts: { rivals: string[]; brand: string; days?: number }): Promise<Influencer[]> {
+  const { tracks } = useTR.getState()
+  if (!tracks.length) return []
+  const from = new Date(Date.now() - (opts.days ?? 90) * 864e5).toISOString().slice(0, 10)
+  const g = await gather(tracks.map((t) => t.id), { from, basis: 'comment' }).catch(() => null)
+  if (!g) return []
+  const bk = brandKeys()
+  type C = { authorName: string; authorUrl?: string; text: string; reactions?: number; _postAuthor?: string; _postUrl?: string; isTeam?: boolean }
+  const cs = g.comments as unknown as C[]
+  const by = new Map<string, { name: string; url: string; n: number; reactions: number; fan: number; quotes: string[]; provs: Set<Province> }>()
+  cs.forEach((c) => {
+    if (!c.authorName || !c.authorUrl || !/facebook|instagram|tiktok/.test(c.authorUrl) || c.isTeam) return
+    const t = n(c.text || ''), s = sentiment(c.text || '')
+    const x = by.get(c.authorUrl) || { name: c.authorName, url: c.authorUrl, n: 0, reactions: 0, fan: 0, quotes: [], provs: new Set<Province>() }
+    x.n++; x.reactions += c.reactions || 0
+    if (s.label === 'positivo' && (brandIn(t, bk) || brandIn(n(c._postAuthor || ''), bk))) { x.fan++; if (x.quotes.length < 2) x.quotes.push((c.text || '').replace(/\s+/g, ' ').slice(0, 160)) }
+    provincesIn(c.text || '').forEach((p) => x.provs.add(p))
+    by.set(c.authorUrl, x)
+  })
+  const now = Date.now(), out: Influencer[] = []
+  by.forEach((x) => {
+    if (x.fan < 2 && !(x.fan >= 1 && x.reactions >= 15)) return
+    const pr = profileOf(x.url, x.name)
+    if (!pr) return
+    out.push(classify({
+      id: 'i' + (pr.network + pr.handle).replace(/[^a-z0-9]/gi, '').slice(0, 40), name: x.name, handle: pr.handle, network: pr.network, url: pr.url,
+      provinces: [...x.provs], diaspora: false, followers: null,
+      evidence: x.quotes.map((q) => ({ text: `Comentó: «${q}»`, url: x.url, source: 'comentarios' as const })),
+      topics: [], kind: 'embajador', risk: [], rivals: [], brandMention: true, score: 0, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 },
+      status: 'revisar', foundAt: now, updatedAt: now, notes: `${x.n} comentarios, ${x.reactions} reacciones; ${x.fan} a favor de la marca.`,
+    }))
+  })
+  return out
+}
+const merge = (a: Influencer, b: Influencer): Influencer => classify({
+  ...a, provinces: [...new Set([...a.provinces, ...b.provinces])] as Province[], followers: b.followers ?? a.followers,
+  evidence: [...a.evidence, ...b.evidence.filter((e) => !a.evidence.some((x) => x.text === e.text))].slice(0, 8),
+  rivals: [...new Set([...a.rivals, ...b.rivals])], brandMention: a.brandMention || b.brandMention, diaspora: a.diaspora || b.diaspora,
+  kind: a.kind === 'embajador' || b.kind === 'embajador' ? 'embajador' : 'persona', updatedAt: Date.now(),
+  dirs: [...new Set([...(a.dirs || []), ...(b.dirs || [])])],
+  name: a.profileAt ? a.name : b.name || a.name, avatar: a.avatar || b.avatar, bio: a.bio || b.bio, category: a.category || b.category, profileAt: a.profileAt, contacts: a.contacts || b.contacts,
+})
+/** Añade candidatos a la lista sin perder el estado, el código ni las notas de los que ya estaban. */
+export function mergeCandidates(list: Influencer[], found: Influencer[]) {
+  const out = [...list]
+  found.forEach((f) => { const i = out.findIndex((x) => x.id === f.id); if (i < 0) out.push(f); else out[i] = { ...merge(out[i], f), status: out[i].status, code: out[i].code, notes: out[i].notes || f.notes, postUrls: out[i].postUrls, trackId: out[i].trackId, aiTopic: out[i].aiTopic } })
+  return out.sort((a, b) => b.score - a.score)
+}
+
+/* ---------- Fase 2: perfil público e IA ---------- */
+/** Lectura del perfil actual: foto del perfil (no la de la cuenta conectada) y contactos solo de la biografía. */
+const PROF_V = 6
+/** Lee los perfiles con la extensión: biografía y seguidores (en Instagram, de la descripción de la página). */
+async function readProfiles(list: Influencer[], step: (s: string, p?: number) => void, send = publisherCommand) {
+  if (!list.length) return list
+  step(`Leyendo ${list.length} perfiles públicos…`, 72)
+  // Facebook e Instagram se abren en una pestaña; TikTok, YouTube y Telegram se leen primero directamente (sus datos traen la foto)
+  const sites = list.map((x) => ({ key: x.id, urls: [x.url], per: 1, render: x.network === 'facebook' || x.network === 'instagram' ? 'force' : true, wait: x.network === 'instagram' ? 5000 : 3000 }))
+  const rs = await publisherCommandRetry('sites', { sites, perSite: 1, avatars: true }, 8 * 60_000, (m) => step(m), send)
+  if (!rs.ok) return list
+  const pages = new Map(((rs.sites as { key: string; pages: { url: string; title: string; text: string; meta?: PageMeta }[] }[]) || []).map((s) => [s.key, s.pages[0]]))
+  return list.map((x) => {
+    const p = pages.get(x.id)
+    if (!p?.text && !p?.meta) return x
+    const pr = parseProfile(x.network, p)
+    if (pr.unavailable) return { ...x, gone: true, profileAt: Date.now(), profV: PROF_V }
+    const about = [pr.category, pr.bio].filter(Boolean).join(' · ')
+    const contacts = contactsFrom([pr.bio, pr.intro || pr.category].filter(Boolean).join(' · '), [...(p.meta?.contacts || []), ...pr.links], x)
+    return classify({
+      ...x, profV: PROF_V, contacts, name: pr.name || x.name, avatar: pr.avatar || (x.profV === PROF_V ? x.avatar : undefined), bio: pr.bio || x.bio, category: pr.category || x.category, followers: pr.followers ?? x.followers,
+      evidence: [...(about ? [{ text: about.slice(0, 300), url: x.url, source: 'perfil' as const }] : []), ...x.evidence.filter((e) => e.source !== 'perfil')].slice(0, 8), profileAt: Date.now(),
+    })
+  })
+}
+const AI_TIPO = ['creador', 'medio', 'negocio', 'persona'] as const
+const AI_TEMA = ['comida', 'familia', 'vida en cuba', 'diaspora', 'humor', 'noticias', 'politica', 'negocio', 'otro'] as const
+/** La IA de la app clasifica cada perfil (tipo, tema y si es sensible). Solo se aceptan respuestas con valores válidos. */
+async function aiClassify(list: Influencer[], step: (s: string, p?: number) => void) {
+  if (!useAI.getState().installed || !list.length) return list
+  const out = [...list]
+  for (let i = 0; i < out.length; i += 6) {
+    const batch = out.slice(i, i + 6)
+    step(`La IA clasifica los perfiles (${Math.min(i + 6, out.length)} de ${out.length})…`, 85 + (10 * i) / out.length)
+    try {
+      const txt = await generate('Clasificas perfiles públicos de redes sociales. Respondes solo JSON.',
+        `Perfiles:\n${batch.map((x, j) => `${j + 1}. ${x.name} (${NET_TXT[x.network]}): ${x.evidence.map((e) => e.text).join(' ').replace(/\s+/g, ' ').slice(0, 260)}`).join('\n')}\n\nPara cada uno: tipo (${AI_TIPO.join('|')}), tema principal (${AI_TEMA.join('|')}) y si su contenido es político o polémico (true|false). Responde {"p":[{"n":1,"tipo":"…","tema":"…","sensible":false}]}`, { maxTokens: 220 })
+      const j = parseJsonLoose<{ p?: { n?: number; tipo?: string; tema?: string; sensible?: boolean }[] }>(txt)
+      ;(j?.p || []).forEach((r) => {
+        const x = batch[(r.n || 0) - 1]
+        if (!x) return
+        const tipo = AI_TIPO.find((t) => t === n(String(r.tipo || ''))), tema = AI_TEMA.find((t) => t === n(String(r.tema || '')))
+        if (!tipo || !tema) return
+        const k = out.findIndex((y) => y.id === x.id)
+        const risk = r.sensible === true || tema === 'politica' ? [...new Set([...x.risk, 'la IA lo marca como sensible'])] : x.risk
+        out[k] = rescore({ ...x, kind: x.kind === 'embajador' ? 'embajador' : tipo, aiTopic: tema, risk, aiAt: Date.now() })
+      })
+    } catch { /* sin IA o respuesta inválida: se queda la clasificación por reglas */ }
+  }
+  return out
+}
+
+/* ---------- Búsqueda completa (fases 1 y 2) ---------- */
+/**
+ * Borra la caché de la búsqueda antes de buscar: los perfiles ya leídos y la clasificación de la IA se vuelven a hacer.
+ * La lista se conserva entera (también los candidatos sin revisar de búsquedas anteriores, con su estado, código y notas).
+ */
+export function clearSearchCache() {
+  setInf((st) => ({ lastSearch: null, list: st.list.map((x) => ({ ...x, profileAt: undefined, aiAt: undefined, aiTopic: undefined })) }))
+}
+export async function searchInfluencers(opts: { provinces: Province[]; brand: string; rivals: string[]; onStep?: (s: string, p?: number) => void; send?: typeof publisherCommand; fresh?: boolean }) {
+  if (opts.fresh) clearSearchCache()
+  const step = opts.onStep || ((s: string, p?: number) => setInf((st) => ({ busy: s, pct: p == null ? st.pct : Math.max(st.pct, Math.round(p)) })))
+  const send = opts.send || publisherCommand
+  step('Buscando a quienes ya recomiendan la marca en los comentarios…', 3)
+  let found = await candidatesFromComments({ rivals: opts.rivals, brand: opts.brand })
+  let blocked = false, error = ''
+  let summary: SearchSummary = { results: 0, profiles: 0, added: 0, blocked: false, others: [] }
+  const before = new Set(useInfluencers.getState().list.map((x) => x.id))
+  if (useExtension.getState().publisher || opts.send) {
+    // primero las de la marca (personas que ya hablan de ella) y después las de cada provincia
+    const qs: { p?: Province; q: string }[] = [...brandQueries(opts.brand), ...baseQueries(), ...directoryQueries(), ...influencerQueries(opts.provinces)]
+    step(`Buscando influencers en Google (${qs.length} búsquedas)…`, 8)
+    const off = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 8 + (55 * (+m[1] - 1)) / +m[2] : undefined) })
+    let r: Awaited<ReturnType<typeof publisherCommand>>
+    // una página por consulta, de una en una y con pausas de 4–8 s (si Google pide verificación, la extensión sigue en Bing)
+    try { r = await publisherCommandRetry('search', { queries: qs.map((x) => x.q), parallel: 1, pages: 1, max: 24, delay: [4000, 8000] }, 30 * 60_000, (m) => step(m), send) } finally { off() }
+    blocked = !!r.blocked; error = r.ok ? '' : String(r.error || '')
+    const hits = ((r.results as SearchHit[]) || []).map((h) => ({ ...h, province: qs.find((x) => x.q === h.query)?.p }))
+    // las cuentas de la propia marca no son influencers
+    const bk = brandKeys(), own = (x: Influencer) => bk.some((k) => k.length >= 4 && n(x.handle + ' ' + x.name).replace(/[^a-z0-9]/g, '').includes(k.replace(/[^a-z0-9]/g, '')))
+    const fromGoogle = candidatesFromHits(hits, { rivals: opts.rivals, brand: opts.brand }).filter((x) => !own(x))
+    found = [...found, ...fromGoogle]
+    const seen = new Set<string>()
+    summary = { results: hits.length, profiles: fromGoogle.length, added: 0, blocked, others: hits.filter((h) => !profileOf(h.url, h.title) && !DIR_HOST.test((() => { try { return new URL(h.url).hostname.replace(/^www\./, '') } catch { return '' } })())).filter((h) => { const k = h.url.split('#')[0]; if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 40).map((h) => ({ url: h.url, title: h.title, query: h.query })) }
+    // directorios de influencers: las páginas fijas y las que Google encontró sobre Cuba
+    const dirMeta = directoryPages(opts.provinces)
+    const discovered = hits.map((h) => h.url.split('#')[0]).filter((u) => { try { const x = new URL(u); return DIR_HOST.test(x.hostname.replace(/^www\./, '')) && /cuba/i.test(x.pathname) } catch { return false } })
+    const dirUrls = [...new Set([...dirMeta.map((d) => d.url), ...discovered])].slice(0, 14)
+    step(`Leyendo ${dirUrls.length} listados de influencers (Modash, Heepsy)…`, 62)
+    const dr = await publisherCommandRetry('sites', { sites: dirUrls.map((u, i) => ({ key: 'd' + i, urls: [u], per: 1 })), perSite: 1 }, 6 * 60_000, (m) => step(m), send)
+    if (dr.ok) {
+      const pages = ((dr.sites as { key: string; pages: { url: string; title: string; social?: string[] }[] }[]) || []).flatMap((x) => x.pages || [])
+      const fromDirs = candidatesFromDirectories(pages, dirMeta, { rivals: opts.rivals, brand: opts.brand }).filter((x) => !own(x))
+      found = [...found, ...fromDirs]
+      summary.profiles += fromDirs.length
+    }
+  } else error = 'La búsqueda en Google necesita la extensión de Chrome; solo se usaron los comentarios.'
+  // sin duplicados, de mayor a menor puntuación; los negocios (posible competencia) quedan al final
+  let list = mergeCandidates(useInfluencers.getState().list, found)
+  // fase 2: perfiles y clasificación de los mejores candidatos nuevos o sin leer
+  const top = list.filter((x) => x.status !== 'descartado' && (isPerson(x) || x.kind === 'cuenta') && (!x.profileAt || x.profV !== PROF_V || Date.now() - x.profileAt > 30 * 864e5)).slice(0, 40)
+  if (top.length && !blocked && (useExtension.getState().publisher || opts.send)) {
+    const read = await readProfiles(top, step, send)
+    list = list.map((x) => read.find((y) => y.id === x.id) || x)
+  }
+  const toAi = list.filter((x) => x.status !== 'descartado' && !x.aiAt).slice(0, 24)
+  const ai = await aiClassify(toAi, step)
+  list = list.map((x) => ai.find((y) => y.id === x.id) || x)
+  step('Ordenando por relevancia…', 97)
+  const boosted = await semanticBoost(list.filter((x) => x.status !== 'descartado').slice(0, 60), objective().text)
+  list = list.map((x) => boosted.find((y) => y.id === x.id) || x).sort((a, b) => b.score - a.score)
+  // perfiles no disponibles: se quitan y se recuerdan para no volver a añadirlos
+  const goneNow = list.filter((x) => x.gone).map((x) => x.id)
+  if (goneNow.length) setInf((st) => ({ gone: [...new Set([...st.gone, ...goneNow])].slice(-500) }))
+  summary.gone = goneNow.length
+  // solo personas: los negocios y medios no entran (salvo los añadidos a mano o con los que ya se trabaja)
+  list = list.filter(keepPerson)
+  summary.added = list.filter((x) => !before.has(x.id)).length
+  setInf({ list, lastSearch: { at: Date.now(), key: opts.provinces.join('|'), summary }, busy: null, pct: 0 })
+  // la foto, el nombre real y los contactos del perfil necesitan la extensión 2.3.8 o superior
+  const ver = useExtension.getState().publisher
+  if (!opts.send && ver && !versionAtLeast(ver, '2.4.2')) error = [error, `Para ver la foto, el nombre y los contactos de cada perfil y buscar sin que Google pida verificación, actualiza la extensión de Chrome a la versión 2.4.2 o superior (tienes la ${ver}; Ajustes › Extensión).`].filter(Boolean).join(' ')
+  return { found: found.length, total: list.length, blocked, error, summary }
+}
+/** ¿Toca buscar de nuevo? (cada 14 días o si cambian las provincias). */
+export const influencersStale = (provs: Province[]) => { const l = useInfluencers.getState().lastSearch; return !l || l.key !== provs.join('|') || Date.now() - l.at > 14 * 864e5 }
+
+/* ---------- Fase 3: colaboración, código y medición ---------- */
+/** Colaboración sugerida según la red, el tipo de perfil y si es de la diáspora. */
+export function suggestCollab(x: Influencer, brand: string) {
+  const p = x.provinces[0] || 'la provincia'
+  if (x.kind === 'embajador') return `Testimonio con foto de su entrega en ${p} y un código para que sus amigos pidan con descuento.`
+  if (x.kind === 'medio') return `Sorteo de un combo entre los seguidores de ${p} con la página, o publicación patrocinada con la cobertura y el plazo.`
+  if (x.network === 'telegram') return `Mensaje patrocinado en el canal con la oferta de la semana y el código de ${brand}.`
+  if (x.network === 'youtube') return `Vlog de la compra completa: pedido desde fuera, preparación y entrega en ${p}.`
+  if (x.diaspora) return `Vídeo «Le envié un combo a mi familia en ${p}»: compra real con su código y la reacción al recibirlo.`
+  return `Recibir y abrir un combo en ${p} (${x.network === 'tiktok' ? 'TikTok' : 'Reel'}): contenido, peso, plazo y precio, con su código.`
+}
+/** Código de la colaboración: prefijo de la marca + nombre del perfil («KAN24-YULI»). */
+export function collabCode(brand: string, x: Pick<Influencer, 'handle' | 'name'>) {
+  const b = brand.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+  const pre = (b.replace(/\d/g, '').slice(0, 3) + (b.match(/\d+/)?.[0] || '')).slice(0, 5) || 'MARCA'
+  const h = (x.handle || x.name).normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'COLAB'
+  return `${pre}-${h}`
+}
+/** Añade las publicaciones de la colaboración a un seguimiento propio y lo pone en marcha. */
+export async function measureCollab(x: Influencer, urls: string[]) {
+  const clean = [...new Set(urls.map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u)))]
+  if (!clean.length) return null
+  await addPosts(clean, `Colaboración · ${x.name}`)
+  const posts = useTR.getState().posts.filter((p) => clean.some((u) => p.url === u || p.url.startsWith(u.split('?')[0])))
+  const prev = x.trackId ? useTR.getState().tracks.find((t) => t.id === x.trackId) : undefined
+  const t = await saveTracking({ id: prev?.id, name: `Colaboración · ${x.name}`, postIds: [...new Set([...(prev?.postIds || []), ...posts.map((p) => p.id)])], fbLimit: 1500 })
+  updateInfluencer(x.id, { postUrls: [...new Set([...(x.postUrls || []), ...clean])], trackId: t.id, status: x.status === 'revisar' || x.status === 'contactado' ? 'colaborando' : x.status })
+  void runTracking(t.id)
+  return t.id
+}
+export interface CollabResult { comments: number; pos: number; neg: number; codeUses: number; brandMentions: number }
+/** Resultado de una colaboración: comentarios de sus publicaciones, opinión, usos del código y menciones de la marca. */
+export async function collabResult(x: Influencer, brand: string): Promise<CollabResult | null> {
+  if (!x.trackId) return null
+  const g = await gather([x.trackId]).catch(() => null)
+  if (!g) return null
+  const code = n(x.code || '')
+  let pos = 0, neg = 0, codeUses = 0, brandMentions = 0
+  ;(g.comments as unknown as { text?: string }[]).forEach((c) => {
+    const t = c.text || '', s = sentiment(t).label
+    if (s === 'positivo') pos++; else if (s === 'negativo') neg++
+    if (code && n(t).includes(code)) codeUses++
+    if (brand && n(t).includes(n(brand))) brandMentions++
+  })
+  return { comments: g.comments.length, pos, neg, codeUses, brandMentions }
+}
+
+/* ---------- Relevancia por significado (IA local, opcional) ---------- */
+/** Sube la puntuación de tema a los perfiles cuyo texto se parece, por significado, al objetivo de la marca. */
+export async function semanticBoost(list: Influencer[], objective: string) {
+  if (!useAI.getState().installed || !list.length) return list
+  try {
+    const [q] = await embed([objective], 'query')
+    const vs = await embed(list.map((x) => [x.category, x.bio, ...x.evidence.map((e) => e.text)].filter(Boolean).join(' ').slice(0, 500) || x.name), 'passage')
+    // por encima de 0,78 de parecido, se suma a la puntuación (hasta 15 puntos)
+    return list.map((x, i) => { const sim = dot(q, vs[i]); const y = rescore({ ...x, sim }); return sim > 0.78 ? { ...y, score: Math.min(100, y.score + Math.min(15, Math.round((sim - 0.78) * 100))) } : y })
+  } catch { return list }
+}
+
+/* ---------- Nombre para mostrar y exportación ---------- */
+/** Nombre legible: el del perfil o, si lo que hay es un titular de Google, el usuario. */
+export const displayName = (x: Pick<Influencer, 'name' | 'handle'>) => (x.name && !looksLikeHeadline(x.name) && !CATEGORY.test(x.name.trim()) ? x.name : prettyHandle(x.handle))
+
+const csvCell = (v: unknown) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
+/** Contactos del perfil (o, si aún no se leyó, los que aparecen en lo encontrado). */
+export const contactsOf = (x: Influencer) => (x.contacts?.length ? x.contacts : contactsFrom([x.bio || '', ...x.evidence.map((e) => e.text)].join(' '), [], x))
+export const contactTxt = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT_TXT[c.type]} ${c.value}`).join(' · ')
+/** Tipo con su categoría y perfil en una línea, como en la ficha de la app. */
+/** Tipo para mostrar: «Persona» no se pone (todos lo son); sí «Creador de contenido» o «Cliente embajador». */
+const kindLabel = (x: Influencer) => (x.kind === 'persona' ? '' : KIND_TXT[x.kind])
+export const profileLine = (x: Influencer) => [kindLabel(x), tierTxt(x.followers), x.provinces.join(', ') || 'provincia sin confirmar', x.diaspora ? 'diáspora' : '', x.topics.length ? `temas: ${x.topics.join(', ')}` : ''].filter(Boolean).join(' · ')
+/** Descripción del perfil: categoría y biografía («Artista · Mamá•Esposa•Actriz…»). */
+export const descriptionOf = (x: Influencer) => [x.category, x.bio].filter(Boolean).join(' · ')
+/** Filas de la lista para Excel: lo mismo que muestra la ficha. */
+export function influencerRows(list: Influencer[], brand: string) {
+  const head = ['Nombre', 'Red', 'Usuario', 'Enlace', 'Puntos', 'Perfil', 'Descripción', 'Contacto', 'Colaboración sugerida', 'Estado', 'Código']
+  const rows = list.map((x) => [displayName(x), NET_TXT[x.network], '@' + x.handle, x.url, x.score, profileLine(x), descriptionOf(x), contactTxt(x) || `Mensaje por ${NET_TXT[x.network]}`, suggestCollab(x, brand), STATUS_TXT[x.status], x.code || ''])
+  return { head, rows }
+}
+/** Ficha de un influencer en HTML (Word, PDF e informe de competencia): la misma información que en la app. */
+export function influencerCardHtml(x: Influencer, brand: string) {
+  const c = contactsOf(x)
+  return `<p><b>${esc(displayName(x))}</b> · ${esc(NET_TXT[x.network])} · <a href="${esc(x.url)}">@${esc(x.handle)}</a> · <b>${x.score} pts</b><br>`
+    + `${esc(profileLine(x))}<br>`
+    + (descriptionOf(x) ? `<i>${esc(descriptionOf(x))}</i><br>` : '')
+    + `<b>Contacto:</b> ${c.length ? c.map((k) => `${esc(CONTACT_TXT[k.type])} <a href="${esc(k.url)}">${esc(k.value)}</a>`).join(' · ') : `mensaje por ${esc(NET_TXT[x.network])}`}<br>`
+    + `<b>Colaboración sugerida:</b> ${esc(suggestCollab(x, brand))}<br>`
+    + `<b>Estado:</b> ${esc(STATUS_TXT[x.status])}${x.code ? ` · código <b>${esc(x.code)}</b>` : ''}</p>`
+}
+/** Exporta la lista (la que se ve con los filtros): Excel (CSV), Word, PDF o JSON. */
+export function exportInfluencers(kind: 'csv' | 'word' | 'pdf' | 'json', list: Influencer[], brand: string, label = '') {
+  const day = new Date().toISOString().slice(0, 10)
+  const file = `influencers-${brand.replace(/[^\w]+/g, '-').toLowerCase()}${label ? '-' + label.replace(/[^\wáéíóúñ]+/gi, '-').toLowerCase() : ''}-${day}`
+  const { head, rows } = influencerRows(list, brand)
+  if (kind === 'csv') return download(file + '.csv', '﻿' + [head, ...rows].map((r) => r.map(csvCell).join(';')).join('\r\n'), 'text/csv')
+  if (kind === 'json') return download(file + '.json', JSON.stringify({ app: 'social-networks-manager', type: 'influencers', brand, exportedAt: new Date().toISOString(), count: list.length, influencers: list }, null, 2), 'application/json')
+  // Word y PDF: una ficha por influencer, agrupadas por provincia (como en la app)
+  const title = `Influencers por provincia - ${brand}${label ? ' - ' + label : ''}`
+  const byProv = new Map<string, Influencer[]>()
+  list.forEach((x) => (x.provinces.length ? x.provinces : ['Sin provincia']).forEach((p) => byProv.set(p, [...(byProv.get(p) || []), x])))
+  const body = [`<h1>${esc(title)}</h1>`, `<p>${list.length} perfiles · ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}. Puntuación de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo.</p>`,
+    ...[...byProv].map(([p, xs]) => `<h2>${esc(p)}</h2>` + xs.map((x) => influencerCardHtml(x, brand)).join(''))].join('\n')
+  if (kind === 'word') downloadWord(file, title, body)
+  else printPdf(title, body)
+}
+
+/** Vuelve a clasificar la lista guardada con las reglas actuales (personas, medios y negocios). */
+export function reclassifyAll() {
+  const list = useInfluencers.getState().list
+  // un nombre que en realidad es la categoría («Organización de eventos») pasa a la categoría
+  const fixName = (x: Influencer) => (x.name && CATEGORY.test(x.name.trim()) ? { name: prettyHandle(x.handle), category: x.category || x.name.trim() } : {})
+  const next = list.map((x) => classify({ ...x, ...fixName(x), kind: x.kind === 'embajador' ? 'embajador' : 'persona', ...(x.profV !== PROF_V && x.network !== 'facebook' ? { avatar: undefined } : {}) })).filter(keepPerson).sort((a, b) => b.score - a.score)
+  if (next.length !== list.length || next.some((x, i) => x.kind !== list[i]?.kind || x.score !== list[i]?.score)) setInf({ list: next })
+}
+
+/**
+ * Añade un perfil a mano por su enlace (Instagram, TikTok, Facebook, YouTube o Telegram): se lee su perfil público con
+ * la extensión (nombre, foto, seguidores y contactos) y se puntúa como los encontrados en la búsqueda.
+ */
+export async function addInfluencerByUrl(url: string, opts: { provinces: Province[]; brand: string; rivals: string[]; send?: typeof publisherCommand }) {
+  const pr = profileOf(url.trim())
+  if (!pr) throw new Error('El enlace no es de un perfil de Instagram, TikTok, Facebook, YouTube o Telegram.')
+  const id = 'i' + (pr.network + ':' + pr.handle).replace(/[^a-z0-9]/gi, '').slice(0, 40)
+  const now = Date.now()
+  let x: Influencer = useInfluencers.getState().list.find((y) => y.id === id) || classify({
+    id, name: prettyHandle(pr.handle), handle: pr.handle, network: pr.network, url: pr.url, provinces: opts.provinces.length === 1 ? [...opts.provinces] : [], diaspora: false, followers: null,
+    evidence: [], topics: [], kind: 'persona', risk: [], rivals: [], brandMention: false, score: 0, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 },
+    status: 'revisar', foundAt: now, updatedAt: now, notes: 'Añadido a mano.', manual: true,
+  })
+  x = { ...x, manual: true }
+  if (useExtension.getState().publisher || opts.send) {
+    const [read] = await readProfiles([x], () => {}, opts.send || publisherCommand)
+    if (read.gone) throw new Error('La página de ese perfil no está disponible (cuenta inexistente, borrada o suspendida).')
+    x = read
+  }
+  // añadido a mano: si estaba entre los no disponibles, deja de estarlo
+  setInf((st) => ({ gone: st.gone.filter((g) => g !== id) }))
+  setInf((st) => ({ list: [x, ...st.list.filter((y) => y.id !== id)].sort((a, b) => b.score - a.score) }))
+  return x
+}
