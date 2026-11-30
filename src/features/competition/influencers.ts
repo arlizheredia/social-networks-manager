@@ -13,10 +13,11 @@
  * la IA llega a la ficha ni al informe. Solo perfiles públicos: los clientes de los comentarios entran como
  * «embajadores» porque ya hablan en público de la marca.
  */
+import { lazyStorage } from '@/lib/lazyStorage'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { normL, sentiment } from '@/features/comments/text'
-import { generate, parseJsonLoose, useAI, embed, dot } from '@/features/ai/engine'
+import { aiAuto, dot, embed, generate, parseJsonLoose } from '@/features/ai/engine'
 import { brandIn, brandKeys } from '@/features/comments/normalize'
 import { gather } from '@/features/comments/report'
 import { addPosts, saveTracking, runTracking, useTR } from '@/features/comments/tracking'
@@ -164,7 +165,7 @@ export function contactsFrom(text: string, links: string[] = [], self?: { networ
 export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number }
 interface InfState { list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[] }
 export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[] }), {
-  name: 'snm.influencers', version: 1, partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone }),
+  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone }),
 }))
 const setInf = useInfluencers.setState
 export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
@@ -571,7 +572,7 @@ const AI_TIPO = ['creador', 'medio', 'negocio', 'persona'] as const
 const AI_TEMA = ['comida', 'familia', 'vida en cuba', 'diaspora', 'humor', 'noticias', 'politica', 'negocio', 'otro'] as const
 /** La IA de la app clasifica cada perfil (tipo, tema y si es sensible). Solo se aceptan respuestas con valores válidos. */
 async function aiClassify(list: Influencer[], step: (s: string, p?: number) => void) {
-  if (!useAI.getState().installed || !list.length) return list
+  if (!aiAuto() || !list.length) return list
   const out = [...list]
   for (let i = 0; i < out.length; i += 6) {
     const batch = out.slice(i, i + 6)
@@ -720,7 +721,7 @@ export async function collabResult(x: Influencer, brand: string): Promise<Collab
 /* ---------- Relevancia por significado (IA local, opcional) ---------- */
 /** Sube la puntuación de tema a los perfiles cuyo texto se parece, por significado, al objetivo de la marca. */
 export async function semanticBoost(list: Influencer[], objective: string) {
-  if (!useAI.getState().installed || !list.length) return list
+  if (!aiAuto() || !list.length) return list
   try {
     const [q] = await embed([objective], 'query')
     const vs = await embed(list.map((x) => [x.category, x.bio, ...x.evidence.map((e) => e.text)].filter(Boolean).join(' ').slice(0, 500) || x.name), 'passage')
@@ -809,4 +810,109 @@ export async function addInfluencerByUrl(url: string, opts: { provinces: Provinc
   setInf((st) => ({ gone: st.gone.filter((g) => g !== id) }))
   setInf((st) => ({ list: [x, ...st.list.filter((y) => y.id !== id)].sort((a, b) => b.score - a.score) }))
   return x
+}
+
+/* ---------- Importar la lista (JSON exportado, Excel/CSV o lista de enlaces) ---------- */
+/** Celdas de una línea CSV (separador «;» o «,», con comillas). */
+function csvCells(line: string, sep: string) {
+  const out: string[] = []; let cur = '', q = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (q) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++ } else if (c === '"') q = false; else cur += c }
+    else if (c === '"') q = true
+    else if (c === sep) { out.push(cur); cur = '' }
+    else cur += c
+  }
+  out.push(cur)
+  return out.map((x) => x.trim())
+}
+const statusFrom = (t: string): InfStatus | undefined => (Object.entries(STATUS_TXT).find(([, v]) => n(t).startsWith(n(v)))?.[0] as InfStatus | undefined)
+/** Ficha mínima a partir de un enlace (y lo que se sepa: nombre, estado, código, notas…). */
+function fromLink(url: string, extra: Partial<Influencer> = {}): Influencer | null {
+  const pr = profileOf(url.trim())
+  if (!pr) return null
+  const now = Date.now()
+  return classify({
+    id: 'i' + (pr.network + ':' + pr.handle).replace(/[^a-z0-9]/gi, '').slice(0, 40), name: prettyHandle(pr.handle), handle: pr.handle, network: pr.network, url: pr.url,
+    provinces: [], diaspora: false, followers: null, evidence: [], topics: [], kind: 'persona', risk: [], rivals: [], brandMention: false, score: 0,
+    parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 }, status: 'revisar', foundAt: now, updatedAt: now, ...extra, manual: true,
+  })
+}
+/** Lee un texto o archivo de influencers: JSON de la app, Excel/CSV (con columna de enlace) o una lista de enlaces. */
+export function parseInfluencersImport(text: string): { list: Influencer[]; invalid: number; format: 'json' | 'csv' | 'lista' | '' } {
+  const t = String(text || '').replace(/^﻿/, '').trim()
+  if (!t) return { list: [], invalid: 0, format: '' }
+  // JSON: el exportado por la app ({ type: 'influencers', influencers: […] }) o una lista
+  if (/^[[{]/.test(t)) {
+    try {
+      const j = JSON.parse(t) as { influencers?: unknown[] } | unknown[]
+      const arr = (Array.isArray(j) ? j : j.influencers || []) as Partial<Influencer>[]
+      let invalid = 0
+      const list = arr.map((x) => {
+        if (!x || typeof x !== 'object' || !x.url) { invalid++; return null }
+        const base = fromLink(String(x.url))
+        if (!base) { invalid++; return null }
+        // se conservan los datos exportados (estado, código, notas, contactos, foto…)
+        return classify({ ...base, ...x, id: base.id, handle: base.handle, network: base.network, url: base.url, manual: true, provinces: (x.provinces || []).filter((p) => PROVINCES.includes(p as Province)) as Province[], evidence: x.evidence || [], risk: x.risk || [], rivals: x.rivals || [], topics: x.topics || [] })
+      }).filter((x): x is Influencer => !!x)
+      return { list, invalid, format: 'json' }
+    } catch { return { list: [], invalid: 1, format: 'json' } }
+  }
+  const lines = t.split(/\r?\n/).filter((l) => l.trim())
+  const sep = (lines[0].match(/;/g) || []).length >= (lines[0].match(/,/g) || []).length ? ';' : ','
+  const head = csvCells(lines[0], sep).map((h) => n(h))
+  const col = (...names: string[]) => head.findIndex((h) => names.some((x) => h === x || h.startsWith(x)))
+  const iUrl = col('enlace', 'url', 'link', 'perfil url')
+  // CSV con cabecera (el que exporta la app u otro con columna de enlace)
+  if (iUrl >= 0 && lines.length > 1) {
+    const iName = col('nombre', 'name'), iStatus = col('estado', 'status'), iCode = col('codigo', 'code'), iNotes = col('notas', 'notes'), iProf = col('perfil'), iDesc = col('descripcion', 'biografia', 'bio'), iContact = col('contacto'), iProv = col('provincia', 'provincias')
+    let invalid = 0
+    const list = lines.slice(1).map((l) => {
+      const c = csvCells(l, sep)
+      const extra: Partial<Influencer> = {}
+      if (iName >= 0 && c[iName]) extra.name = c[iName]
+      if (iStatus >= 0 && statusFrom(c[iStatus] || '')) extra.status = statusFrom(c[iStatus])
+      if (iCode >= 0 && c[iCode]) extra.code = c[iCode]
+      if (iNotes >= 0 && c[iNotes]) extra.notes = c[iNotes]
+      if (iDesc >= 0 && c[iDesc]) extra.bio = c[iDesc]
+      const provText = [iProv >= 0 ? c[iProv] : '', iProf >= 0 ? c[iProf] : ''].join(' ')
+      extra.provinces = provincesIn(provText)
+      const f = followersIn((iProf >= 0 ? c[iProf] : '').replace(/(\d)\s*([KM])\b/i, '$1$2') + ' ')
+      if (f) extra.followers = f
+      const x = fromLink(c[iUrl] || '', extra)
+      if (!x) { invalid++; return null }
+      if (iContact >= 0 && c[iContact]) x.contacts = contactsFrom(c[iContact], [], x)
+      return x
+    }).filter((x): x is Influencer => !!x)
+    return { list, invalid, format: 'csv' }
+  }
+  // lista: «Nombre | enlace» o solo el enlace, uno por línea
+  let invalid = 0
+  const list = lines.map((l) => {
+    const [a, b] = l.split('|').map((x) => x.trim())
+    const url = b || a, name = b ? a : ''
+    const x = fromLink((url.match(/https?:\/\/\S+/) || [url])[0], name ? { name } : {})
+    if (!x) invalid++
+    return x
+  }).filter((x): x is Influencer => !!x)
+  return { list, invalid, format: 'lista' }
+}
+/** Importa: añade los nuevos y actualiza los existentes con lo importado (sin duplicar). */
+export function applyInfluencersImport(text: string) {
+  const { list } = parseInfluencersImport(text)
+  const cur = useInfluencers.getState().list
+  let added = 0, updated = 0
+  const next = [...cur]
+  list.forEach((x) => {
+    const i = next.findIndex((y) => y.id === x.id)
+    if (i < 0) { next.push(x); added++ }
+    else {
+      const y = next[i]
+      next[i] = classify({ ...y, ...Object.fromEntries(Object.entries(x).filter(([k, v]) => v !== undefined && v !== '' && !(Array.isArray(v) && !v.length) && !['id', 'foundAt', 'score', 'parts', 'kind'].includes(k))), provinces: [...new Set([...y.provinces, ...x.provinces])] as Province[], manual: true, updatedAt: Date.now() })
+      updated++
+    }
+  })
+  const ids = new Set(list.map((x) => x.id))
+  setInf((st) => ({ list: next.sort((a, b) => b.score - a.score), gone: st.gone.filter((g) => !ids.has(g)) }))
+  return { added, updated }
 }

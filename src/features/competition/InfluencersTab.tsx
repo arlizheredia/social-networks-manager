@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BrandIcon, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Textarea, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { collapseRows } from '@/lib/motion'
@@ -8,7 +8,7 @@ import { countTxt } from '@/features/comments/tracking'
 import { PROVINCES, type Province } from './data'
 import { useCompetition } from './store'
 import {
-  addInfluencerByUrl, clearInfluencers, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
+  addInfluencerByUrl, applyInfluencersImport, clearInfluencers, parseInfluencersImport, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
   type CollabResult, type Influencer, type InfStatus, type Net,
 } from './influencers'
 
@@ -27,6 +27,7 @@ export function InfluencersTab() {
   const [net, setNet] = useState<Net | 'todas'>('todas')
   const [aboutBrand, setAboutBrand] = useState(false)
   const [measure, setMeasure] = useState<Influencer | null>(null)
+  const [imp, setImp] = useState(false)
   const [addUrl, setAddUrl] = useState(''), [adding, setAdding] = useState(false)
   const addOne = async (u = addUrl) => {
     if (!u.trim()) return
@@ -101,16 +102,18 @@ export function InfluencersTab() {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Chip selected={status === 'activos'} onClick={() => setStatus('activos')}>Activos ({list.length - counts.descartado})</Chip>
           {STATUSES.map((s) => <Chip key={s} selected={status === s} onClick={() => setStatus(s)}>{STATUS_TXT[s]} ({counts[s]})</Chip>)}
-          <Popover align="right" wrapClassName="ml-auto" trigger={(o) => <Button size="sm" variant="outlined" icon="download" disabled={!shown.length} onClick={o}>Exportar ({shown.length})</Button>}>
+          <Popover align="right" wrapClassName="ml-auto" trigger={(o) => <Button size="sm" variant="outlined" icon="import_export" onClick={o}>Importar / exportar</Button>}>
             {(close) => {
               const label = [prov === 'todas' ? '' : prov, net === 'todas' ? '' : NET_TXT[net], status === 'activos' ? '' : STATUS_TXT[status]].filter(Boolean).join(' ')
               const go = (k: 'csv' | 'word' | 'pdf' | 'json') => { close(); exportInfluencers(k, shown, brandName(), label); toast(`Lista exportada: ${countTxt(shown.length, 'perfil', 'perfiles')}`, 'download') }
               return <>
-                <div className="px-3 pt-1 pb-0.5 text-xs text-text-2">Se exportan los {shown.length} de la lista (con los filtros actuales)</div>
-                <MenuItem icon="table_view" onClick={() => go('csv')}>Excel (CSV)</MenuItem>
-                <MenuItem icon="description" onClick={() => go('word')}>Word (.doc), por provincia</MenuItem>
-                <MenuItem icon="picture_as_pdf" onClick={() => go('pdf')}>PDF, por provincia</MenuItem>
-                <MenuItem icon="data_object" onClick={() => go('json')}>JSON (datos completos)</MenuItem>
+                <MenuItem icon="upload_file" onClick={() => { close(); setImp(true) }}>Importar influencers (JSON, Excel/CSV o lista)</MenuItem>
+                <div className="my-1 h-px bg-outline-2" />
+                <div className="px-3 pt-1 pb-0.5 text-xs text-text-2">Exportar los {shown.length} de la lista (con los filtros actuales)</div>
+                <MenuItem icon="table_view" disabled={!shown.length} onClick={() => go('csv')}>Excel (CSV)</MenuItem>
+                <MenuItem icon="description" disabled={!shown.length} onClick={() => go('word')}>Word (.doc), por provincia</MenuItem>
+                <MenuItem icon="picture_as_pdf" disabled={!shown.length} onClick={() => go('pdf')}>PDF, por provincia</MenuItem>
+                <MenuItem icon="data_object" disabled={!shown.length} onClick={() => go('json')}>JSON (datos completos, para importar en otra copia)</MenuItem>
               </>
             }}
           </Popover>
@@ -122,6 +125,7 @@ export function InfluencersTab() {
         )}
       </Card>
       <MeasureDialog x={measure} onClose={() => setMeasure(null)} />
+      <ImportDialog open={imp} onClose={() => setImp(false)} />
     </div>
   )
 }
@@ -176,6 +180,32 @@ function Row({ x, onMeasure }: { x: Influencer; onMeasure: () => void }) {
         <IconButton size="sm" icon="delete" label="Quitar de la lista" onClick={async () => { if (await confirmBox(`¿Quitar a «${x.name}»?`, 'Se borra de la lista; si vuelve a aparecer en una búsqueda, se añadirá de nuevo (para que no vuelva, márcalo como descartado).', 'Quitar', true)) { await collapseRows([x.id]); removeInfluencer(x.id) } }} />
       </div>
     </div>
+  )
+}
+
+/** Importar influencers: JSON exportado por la app, Excel/CSV con columna de enlace o una lista de enlaces. */
+function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [text, setText] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const list = useInfluencers((s) => s.list)
+  useEffect(() => { if (open) setText('') }, [open])
+  const a = useMemo(() => parseInfluencersImport(text), [text])
+  const existing = a.list.filter((x) => list.some((y) => y.id === x.id)).length, nw = a.list.length - existing
+  return (
+    <Dialog open={open} onClose={onClose} title="Importar influencers" icon={<Icon name="upload_file" className="text-primary" />}
+      actions={<><Button variant="text" onClick={onClose}>Cancelar</Button><Button disabled={!a.list.length} onClick={() => { const r = applyInfluencersImport(text); toast(`${countTxt(r.added, 'influencer importado', 'influencers importados')}${r.updated ? ` · ${countTxt(r.updated, 'actualizado', 'actualizados')}` : ''}`, 'upload_file'); onClose() }}>{a.list.length ? `Importar ${a.list.length}` : 'Importar'}</Button></>}>
+      <p className="mb-3 text-text-2">Abre o pega un archivo <b className="font-medium">JSON</b> exportado por la app (con todos los datos: estado, código, notas, contactos…), un <b className="font-medium">Excel/CSV</b> con una columna de enlace (el que exporta la app sirve) o una <b className="font-medium">lista</b> con un perfil por línea (<code>Nombre | enlace</code> o solo el enlace). Los que ya están se actualizan; lo importado se conserva aunque no pase los filtros automáticos.</p>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <Button variant="tonal" size="sm" icon="content_paste" onClick={async () => { try { setText(await navigator.clipboard.readText()) } catch { toast('Pulsa Ctrl+V dentro del cuadro de texto') } }}>Pegar del portapapeles</Button>
+        <Button variant="outlined" size="sm" icon="upload_file" onClick={() => fileRef.current?.click()}>Abrir archivo</Button>
+        <input ref={fileRef} type="file" accept=".json,.csv,.txt,application/json,text/csv" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) setText(await f.text()); e.target.value = '' }} />
+      </div>
+      <Textarea className="font-mono text-xs" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Yuli Pérez | https://www.instagram.com/yuli/\nhttps://www.tiktok.com/@alguien'} />
+      <div className={cn('mt-2 text-xs', text.trim() && !a.list.length ? 'text-error' : 'text-success')}>
+        {!text.trim() ? ' ' : !a.list.length ? 'No se ha detectado ningún perfil de Instagram, TikTok, Facebook, YouTube o Telegram.'
+          : `${countTxt(a.list.length, 'perfil detectado', 'perfiles detectados')} (${a.format === 'json' ? 'JSON' : a.format === 'csv' ? 'Excel/CSV' : 'lista'}) · ${countTxt(nw, 'nuevo', 'nuevos')} · ${countTxt(existing, 'ya está', 'ya están')} (se actualizarán)${a.invalid ? ` · ${countTxt(a.invalid, 'fila sin enlace válido', 'filas sin enlace válido')}` : ''}`}
+      </div>
+    </Dialog>
   )
 }
 

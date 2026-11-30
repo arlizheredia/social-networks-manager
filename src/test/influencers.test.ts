@@ -377,3 +377,32 @@ describe('Influencers · nombre frente a categoría en Instagram', () => {
     expect(contactsFrom('Mira mi trabajo', ['https://a.co/xyz'])).toEqual([])
   })
 })
+
+describe('Influencers · importar y exportar', () => {
+  it('lo exportado (JSON y Excel/CSV) se vuelve a importar sin perder datos ni duplicar', async () => {
+    const { candidatesFromHits, influencerRows, parseInfluencersImport, applyInfluencersImport, useInfluencers } = await import('@/features/competition/influencers')
+    const [x] = candidatesFromHits([{ query: 'q', pos: 0, url: 'https://www.instagram.com/yuli/', title: 'Yuli Pérez (@yuli)', snippet: 'Mando combos a Cuba a mi familia en Holguín · 12K seguidores' }], { rivals: [], brand: 'K' })
+    const mine = { ...x, status: 'contactado' as const, code: 'KAN24-YULI', notes: 'hablado el lunes' }
+    // JSON (como el que exporta la app)
+    const json = JSON.stringify({ app: 'social-networks-manager', type: 'influencers', influencers: [mine] })
+    const pj = parseInfluencersImport(json)
+    expect(pj.format).toBe('json')
+    expect(pj.list[0]).toMatchObject({ handle: 'yuli', status: 'contactado', code: 'KAN24-YULI', notes: 'hablado el lunes', followers: 12000, provinces: ['Holguín'] })
+    // Excel/CSV (las mismas columnas que exporta la app)
+    const { head, rows } = influencerRows([mine], 'K')
+    const csv = '﻿' + [head, ...rows].map((r) => r.map((c) => (/[;"]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(';')).join('\r\n')
+    const pc = parseInfluencersImport(csv)
+    expect(pc.format).toBe('csv')
+    expect(pc.list[0]).toMatchObject({ handle: 'yuli', status: 'contactado', code: 'KAN24-YULI', followers: 12000, provinces: ['Holguín'] })
+    // lista de enlaces
+    const pl = parseInfluencersImport('Ana Gómez | https://www.tiktok.com/@anagomez\nhttps://www.facebook.com/natalyperez\nesto no es un enlace')
+    expect(pl).toMatchObject({ format: 'lista', invalid: 1 })
+    expect(pl.list.map((y) => y.handle)).toEqual(['anagomez', 'natalyperez'])
+    // aplicar: añade los nuevos y actualiza los que ya están
+    useInfluencers.setState({ list: [x], gone: [] })
+    const r = applyInfluencersImport(json)
+    expect(r).toEqual({ added: 0, updated: 1 })
+    expect(useInfluencers.getState().list).toHaveLength(1)
+    expect(useInfluencers.getState().list[0]).toMatchObject({ status: 'contactado', code: 'KAN24-YULI', manual: true })
+  })
+})
