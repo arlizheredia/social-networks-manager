@@ -41,7 +41,7 @@ export const isPerson = (x: Pick<Influencer, 'kind'>) => x.kind === 'creador' ||
 /* ---------- Objetivo: de la configuración (cliente o marca, términos y enfoque de los informes) y de la ficha de la marca ---------- */
 /** Palabras vacías que no describen el objetivo. */
 const STOPW = new Set('para pero como sobre entre desde hasta donde cuando porque tambien todos todas este esta estos estas ellos ellas nuestro nuestra nuestros cliente clientes marca marcas comentario comentarios relacionado relacionados relacionadas informe informes redes social sociales publicacion publicaciones general otros otras cosas tema temas hacia segun mientras siempre nunca mucho muchos mucha muchas cada sitio pagina web oficial online venta ventas vende venden ofrece ofrecen precio precios entrega entregas domicilio pedido pedidos rapido rapida calidad servicio servicios cuba cubano cubana cubanos'.split(' '))
-/** Si no hay nada configurado: el objetivo con el que se creó la app (combos de comida y ayuda a las familias). */
+/** Temas para encontrar candidatos en las búsquedas cuando no hay enfoque configurado (no es un criterio de selección). */
 const DEFAULT_GOAL = ['comida', 'alimentos', 'combos', 'familia', 'cocina', 'remesas']
 export interface Objective { brand: string; terms: string[]; keywords: string[]; text: string; fromSettings: boolean }
 let goalCache: { sig: string; o: Objective } | null = null
@@ -49,16 +49,16 @@ let goalCache: { sig: string; o: Objective } | null = null
 export function objective(): Objective {
   const r = getPrefs().report, bp = useCompetition.getState().brand
   const summary = brandSummary(bp.summary)
-  const products = [...new Set((bp.combos || []).flatMap((c) => (c.items || []).map((i) => String((i as { product?: string }).product || i))).filter(Boolean))].slice(0, 8)
-  const sig = [r.client, r.terms, r.focus, summary, products.join()].join('|')
+  const sig = [r.client, r.terms, r.focus, summary].join('|')
   if (goalCache?.sig === sig) return goalCache.o
   const brand = r.client || r.terms.split(',')[0]?.trim() || ''
   const terms = [...new Set([brand, ...r.terms.split(',')].map((t) => t.trim()).filter((t) => t.length >= 3))]
   const brandWords = new Set(terms.flatMap((t) => n(t).split(/\s+/)))
   const words = (t: string) => n(t).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4 && !STOPW.has(w) && !brandWords.has(w) && !/^\d+$/.test(w))
-  const fromFocus = words(r.focus || ''), fromBrand = [...words(summary), ...products.flatMap(words)]
-  const kw = [...new Set([...fromFocus, ...fromBrand])].slice(0, 12)
-  const keywords = kw.length ? kw : DEFAULT_GOAL
+  // palabras del enfoque de los informes y del resumen del sitio de la marca (no los productos de sus combos)
+  const kw = [...new Set([...words(r.focus || ''), ...words(summary)])].slice(0, 12)
+  // sin enfoque configurado no hay criterio de palabras: cuentan la marca y el criterio fijo (ayuda a las familias…)
+  const keywords = kw
   const o = { brand, terms, keywords, fromSettings: kw.length > 0, text: [brand, r.focus, summary, keywords.join(', '), 'ayuda a las familias cubanas, compra de comida desde el exterior y envío de combos de comida a Cuba'].filter(Boolean).join('. ') }
   goalCache = { sig, o }
   return o
@@ -412,7 +412,7 @@ const DIR_TOPICS: { slug: string; label: string; re: RegExp }[] = [
 ]
 export function directoryPages(provs: readonly Province[], o = objective()) {
   const M = 'https://www.modash.io/find-influencers/cuba'
-  const kw = o.keywords.join(' ')
+  const kw = (o.keywords.length ? o.keywords : DEFAULT_GOAL).join(' ')
   return [
     ...DIR_TOPICS.filter((t) => t.re.test(kw)).map((t) => ({ url: `${M}/${t.slug}`, label: `Modash · ${t.label} en Cuba`, topic: t.label })),
     { url: `${M}/micro`, label: 'Modash · microinfluencers de Cuba' },
@@ -458,7 +458,7 @@ export function brandQueries(brand: string) {
 /** Búsquedas por provincia: creadores por red, gentilicio (de la provincia y de la diáspora) y palabras de creador. */
 export function influencerQueries(provs: readonly Province[], o = objective()) {
   // pocas consultas y agrupadas: muchas búsquedas seguidas hacen que Google pida verificar que no eres un robot
-  const topic = `(${o.keywords.slice(0, 5).join(' OR ')})`
+  const topic = `(${(o.keywords.length ? o.keywords : DEFAULT_GOAL).slice(0, 5).join(' OR ')})`
   return provs.flatMap((p) => {
     const [d1, d2] = DEMONYM[p]
     return [

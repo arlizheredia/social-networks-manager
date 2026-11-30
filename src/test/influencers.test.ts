@@ -52,7 +52,7 @@ describe('Influencers · fase 1: candidatos', () => {
 describe('Influencers · fases 2 y 3', () => {
   it('busca en Google, lee los perfiles y guarda los candidatos ordenados', async () => {
     const send = vi.fn(async (cmd: string, job: { queries?: string[]; sites?: { key: string; urls: string[] }[] }) => {
-      if (cmd === 'search') return { ok: true, results: (job.queries || []).slice(0, 2).map((q, i) => ({ query: q, pos: i, url: i ? 'https://www.tiktok.com/@cocinaentunas' : 'https://www.instagram.com/yulicocina/', title: i ? 'Cocina en Las Tunas (@cocinaentunas)' : 'Yuli (@yulicocina)', snippet: 'Recetas cubanas en familia desde Las Tunas' })) }
+      if (cmd === 'search') return { ok: true, results: (job.queries || []).slice(0, 2).map((q, i) => ({ query: q, pos: i, url: i ? 'https://www.tiktok.com/@cocinaentunas' : 'https://www.instagram.com/yulicocina/', title: i ? 'Cocina en Las Tunas (@cocinaentunas)' : 'Yuli (@yulicocina)', snippet: 'Les mando combos de comida a Cuba a mi familia en Las Tunas' })) }
       if (cmd === 'sites') return { ok: true, sites: (job.sites || []).map((s) => ({ key: s.key, pages: [{ url: s.urls[0], title: 'Perfil', text: '15K Followers. Comida cubana y familia desde Las Tunas.' }] })) }
       return { ok: false }
     })
