@@ -92,7 +92,7 @@ function Analyses({ brand }: { brand: string }) {
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-text-2">
                       <Icon name="event_repeat" className="!text-[16px]" />
-                      <select aria-label="Actualización automática" className="snm-select cursor-pointer rounded-md border border-outline-2 bg-surface py-0.5 pr-6 pl-1.5 text-xs text-text [background-position:right_4px_center] [background-size:14px_14px]" value={a.every || 'week'} onChange={(e) => setAnalysisEvery(a.id, e.target.value as Every)}>
+                      <select aria-label="Actualización automática" className="snm-select cursor-pointer rounded-md border border-outline-2 bg-surface py-0.5 pr-5 pl-1.5 text-xs text-text [background-position:right_3px_center] [background-size:14px_14px] [field-sizing:content]" value={a.every || 'week'} onChange={(e) => setAnalysisEvery(a.id, e.target.value as Every)}>
                         {(Object.keys(EVERY_TXT) as Every[]).map((k) => <option key={k} value={k}>{EVERY_TXT[k]}</option>)}
                       </select>
                       <span>Próxima: {(() => { const t = nextRunAt(a, hist.list); return t <= Date.now() ? 'en cuanto sea posible' : new Date(t).toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' }) })()}</span>
