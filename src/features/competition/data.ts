@@ -87,7 +87,8 @@ export function deliveryHoursIn(text: string): number[] {
 /** Precios con el producto que los acompaña: «Combo Básico (18 lb + aceite) $74.25» → { product: 'Combo Básico (18 lb + aceite)', price: 74.25 }. */
 export function pricedItems(text: string): { product: string; price: number; currency: string }[] {
   const out: { product: string; price: number; currency: string }[] = []
-  String(text || '').split(/\n+|(?<=[.!?])\s+/).forEach((line) => {
+  const lines = String(text || '').split(/\n+|(?<=[.!?])\s+/)
+  lines.forEach((line, li) => {
     pricesIn(line).forEach((p) => {
       const i = line.indexOf(p.raw)
       // empezar siempre en una palabra completa (antes se cortaba: «roductos el precio…»)
@@ -95,12 +96,20 @@ export function pricedItems(text: string): { product: string; price: number; cur
       let before = line.slice(from, i)
       if (from > 0 && /[\p{L}\d]/u.test(line[from - 1] || '')) before = before.replace(/^[\p{L}\d]+/u, '')
       before = before.replace(/.*[|•·:;]/s, '').trim()
+      // precio solo en su línea (tiendas: «Combo Pollo 10 lb» / «$24.99»): el nombre es la línea anterior
+      const prevLine = (lines[li - 1] || '').trim()
+      if ((!before || before.length < 3) && !line.replace(p.raw, '').replace(/[\s$€]|usd|eur|mlc/gi, '') && prevLine.length >= 3 && prevLine.length <= 90 && !pricesIn(prevLine).length) before = prevLine
       if (!before || before.length < 3) before = line.slice(i + p.raw.length, i + p.raw.length + 50).replace(/^[\s\-–—:,)]+/, '').replace(/[.;|].*$/, '').replace(/\s+\S*$/, (m) => (line.length > i + p.raw.length + 50 ? '' : m)).trim()
       // quitar palabras de enlace al final («sale a», «cuesta») y artículos al principio («El combo…» → «Combo…»)
       let prev = ''
       while (prev !== before) { prev = before; before = before.replace(/\s*\b(precio|desde|solo|a|en|por|de|sale|salen|cuesta|cuestan|vale|valen|el|la|los|las|un|una|y|es|son|con)\s*$/i, '').replace(/[\s\-–—,(:]+$/, '').trim() }
+      // si tras la última coma ya está el producto («…el mejor servicio, el Combo de Pollo»), se toma solo eso
+      const tail = before.split(/,\s*/).pop() || ''
+      if (tail !== before && isProductName(tail) && (tail.match(/\(/g) || []).length === (tail.match(/\)/g) || []).length) before = tail.trim() // no dentro de un paréntesis («(carne 5 lb, pollo 5 lb)»)
       before = before.replace(/^(el|la|los|las|un|una|nuestro|nuestra)\s+/i, '')
-      const product = (before.charAt(0).toUpperCase() + before.slice(1)).slice(-60).trim()
+      // como mucho las últimas palabras (unos 60 caracteres), sin cortar ninguna por la mitad
+      if (before.length > 60) { const cut = before.length - 60, mid = /[\p{L}\d]/u.test(before[cut - 1]) && /[\p{L}\d]/u.test(before[cut]); before = before.slice(cut); if (mid) before = before.replace(/^[\p{L}\d]+/u, ''); before = before.trim() }
+      const product = (before.charAt(0).toUpperCase() + before.slice(1)).trim()
       if (product && isProductName(product) && !out.some((x) => Math.abs(x.price - p.value) < 0.01 && x.product === product)) out.push({ product, price: p.value, currency: p.currency })
     })
   })

@@ -124,7 +124,8 @@ export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Comp
     provinces: man.has('provinces') ? c.provinces : PROVINCES.filter((x) => c.provinces.includes(x) || prof.coverage[x]),
     payments: man.has('payments') ? c.payments : [...new Set([...c.payments, ...prof.payments])],
     deliveryHours: man.has('deliveryHours') || c.deliveryHours ? c.deliveryHours : prof.deliveryHours,
-    prices: man.has('prices') ? c.prices : [...c.prices, ...items.filter((x) => !c.prices.some((y) => Math.abs(y.price - x.price) < 0.01)).map((x) => ({ product: x.product, price: x.price, currency: x.currency, note: 'Publicado en su sitio' }))].slice(0, 8),
+    // lo leído de nuevo en su sitio sustituye a lo leído antes (así se corrigen nombres de producto mal cortados)
+    prices: man.has('prices') ? c.prices : ((keep) => [...keep, ...items.filter((x) => !keep.some((y) => Math.abs(y.price - x.price) < 0.01)).map((x) => ({ product: x.product, price: x.price, currency: x.currency, note: 'Publicado en su sitio' }))].slice(0, 8))(items.length ? c.prices.filter((y) => y.note !== 'Publicado en su sitio') : c.prices),
     rating: man.has('rating') || c.rating != null ? c.rating : rating,
     reputation: man.has('reputation') ? c.reputation : [...new Set([c.reputation, revHit ? `Reseñas: ${host(revHit.url)}${rating != null ? ` (${rating}/5)` : ''}` : ''].filter(Boolean))].join(' · ').slice(0, 300),
     url: c.url || (hs[0] ? (() => { try { return new URL(hs[0].url).origin } catch { return '' } })() : ''),
