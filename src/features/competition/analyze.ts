@@ -305,7 +305,7 @@ export async function buildCompetitionModel(opts: {
   const old = Date.now() - 7 * 864e5
   comps.filter((c) => !c.verifiedAt || c.verifiedAt < old).forEach((c) => pending.push(`Verificar los datos de ${c.name} (${c.verifiedAt ? 'última verificación hace más de una semana' : 'sin verificar'}).`))
   if (!Object.values(bp.coverage).some(Boolean)) pending.push(`Registrar la cobertura de ${brand} por provincia (Competencia › Competidores › Tu marca).`)
-  if (pendingWeb.length) pending.push(`Confirmar o descartar ${pendingWeb.length} competidor${pendingWeb.length === 1 ? '' : 'es'} encontrado${pendingWeb.length === 1 ? '' : 's'} en Internet (Competencia › Competidores): ${list(pendingWeb.slice(0, 4).map((c) => c.name))}.`)
+  if (pendingWeb.length) pending.push(`Confirmar o descartar ${pendingWeb.length} competidor${pendingWeb.length === 1 ? '' : 'es'} por confirmar (Competencia › Competidores): ${list(pendingWeb.slice(0, 4).map((c) => c.name))}.`)
   if (opts.webInfo?.blocked) pending.push('La búsqueda en Internet se interrumpió por una verificación de DuckDuckGo: repítela.')
   if (!comps.length) pending.push('No se detectó competencia en los comentarios del periodo: añade a un seguimiento publicaciones de la competencia para que la IA cree sus fichas.')
 
@@ -417,7 +417,7 @@ export async function buildCompetitionModel(opts: {
     detected, fichas: { created: auto.created, updated: auto.updated },
     comparison,
     combos: combosInfo,
-    webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC }) || 'Señalado por la búsqueda en Internet.' })),
+    webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC }) || (c.origin === 'comentarios' ? `Mencionado en los comentarios${c.evidence ? `: «${c.evidence.slice(0, 120)}»` : ''}.` : 'Señalado por la búsqueda en Internet.') })),
     webInfo: opts.webInfo,
     siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },

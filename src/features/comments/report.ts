@@ -140,7 +140,7 @@ function periodOf(days: string[], range: Range) {
  * y los compara con el periodo anterior de la misma duración; la evolución se muestra día a día.
  * Con enfoque, la IA selecciona los comentarios del tema.
  */
-export async function buildReport(opts: { tids?: string[]; range?: Range; comments?: Comment[]; title?: string; focus: string; terms: string[]; author: string; client: string; onProgress?: (a: number, b: number) => void }): Promise<ReportModel> {
+export async function buildReport(opts: { tids?: string[]; range?: Range; comments?: Comment[]; title?: string; focus: string; terms: string[]; author: string; client: string; onProgress?: (a: number, b: number) => void; /** recibe todos los comentarios analizados (p. ej. para detectar competidores) */ onComments?: (all: Comment[]) => void }): Promise<ReportModel> {
   let all: Comment[], tracks: Tracking[] = [], title = opts.title || 'Informe de comentarios'
   const range = opts.range || {}
   let prevAllList: Comment[] = [], prevR: Range | null = null
@@ -160,6 +160,7 @@ export async function buildReport(opts: { tids?: string[]; range?: Range; commen
     if (!all.length) throw new Error('No hay comentarios para el informe.')
   }
   const teamOn = computeTeam(all, '')
+  opts.onComments?.(all)
   const fq = opts.focus.trim()
   let list = all, focus: ReportModel['focus'] = null, keys: Set<string> | null = null
   if (fq) {

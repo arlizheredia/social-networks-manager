@@ -447,6 +447,16 @@ async function collectPost(t: Tracking, p: Post, it: TrackItem, onProg: (u: Reco
   return { parsed: fromExtractor(r.data), partial: !!r.stopped, stopped: !!r.stopped && C.stopReq }
 }
 
+/** Al terminar un seguimiento: los posibles competidores que nombran sus comentarios pasan a Competencia (por confirmar). */
+async function rivalsOfTracking(tid: string, name: string) {
+  try {
+    const [{ gather }, { finalize }, { competitorsFromComments }] = await Promise.all([import('./report'), import('./normalize'), import('@/features/competition/fromComments')])
+    const g = await gather([tid])
+    if (!g.comments.length) return
+    await competitorsFromComments(finalize(g.comments.map((c, i) => ({ ...c, id: c.id || 't' + i })), { platform: g.platform }), { where: `el seguimiento «${name}»` })
+  } catch { /* sin competidores nuevos */ }
+}
+
 function notifyDesk(title: string, body: string, link?: string) {
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted' || document.visibilityState === 'visible') return
@@ -609,6 +619,7 @@ export async function runTracking(tid: string) {
     const nuevos = t.postIds.reduce((a, id) => a + (t.items[id]?.newCount || 0), 0)
     toast(pr.comments ? `✓ Seguimiento «${t.name}» actualizado: ${countTxt(nuevos, 'comentario nuevo', 'comentarios nuevos')} · ${countTxt(pr.comments, 'comentario', 'comentarios')} en total.` : '⚠ El seguimiento terminó sin comentarios: reintenta las publicaciones.', undefined, { label: 'Ver en el historial', href: historyLink(t.id) })
   }
+  if (t.status === 'done') void rivalsOfTracking(t.id, t.name)
   if (t.status === 'done') notifyDesk('Seguimiento completado', `${t.name}: ${countTxt(pr.comments, 'comentario', 'comentarios')}. Pulsa para verlo en el historial.`, historyLink(t.id))
   else if (RUN.halt) notifyDesk('Extracción detenida', `${t.name}: ${RUN.halt.error}`)
   setRuns((ids) => ids.filter((x) => x !== tid))

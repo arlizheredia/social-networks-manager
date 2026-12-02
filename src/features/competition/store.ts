@@ -37,6 +37,10 @@ export interface Competitor {
   manual?: string[]
   detectedAt?: number | null
   lastSeen?: number | null
+  /** De dónde salió la ficha nueva: el análisis de comentarios la crea como posible competidor por confirmar. */
+  origin?: 'comentarios'
+  /** Comentario de ejemplo en que se le menciona. */
+  evidence?: string
   /** Comentarios en que aparece (acumulado de los informes). */
   mentions?: number
   /** Se detectó como autor de una publicación seguida (página de la competencia). */

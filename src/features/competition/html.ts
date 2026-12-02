@@ -137,8 +137,8 @@ export function compHtml(m: CompModel) {
     H.push(ul(m.payEco.byCompetitor.map((x) => `${x.name}: ${x.payments.join(', ')}`)))
   }
   if (ref.length) H.push('<h3>Referencias de modelo</h3>', ul(ref.map((t) => `${t.name}: ${t.bullets.join(' ')}`)))
-  if (m.webPending?.length) H.push('<h3>Encontrados en Internet (por confirmar)</h3>', '<p class="muted">Sitios que la búsqueda en Internet señala como posibles competidores. No entran en el ranking hasta que se confirmen.</p>',
-    ul(m.webPending.map((w) => `${w.name} (${w.url.replace(/^https?:\/\//, '')})${w.provinces.length ? ` · ${join(w.provinces)}` : ''}${w.payments.length ? ` · ${w.payments.join(', ')}` : ''}${w.why ? ` · ${w.why}` : ''}`)))
+  if (m.webPending?.length) H.push('<h3>Posibles competidores (por confirmar)</h3>', '<p class="muted">Sitios y tiendas que la búsqueda en Internet o el análisis de comentarios señalan como posibles competidores. No entran en el ranking hasta que se confirmen.</p>',
+    ul(m.webPending.map((w) => `${w.name}${w.url ? ` (${w.url.replace(/^https?:\/\//, '')})` : ''}${w.provinces.length ? ` · ${join(w.provinces)}` : ''}${w.payments.length ? ` · ${w.payments.join(', ')}` : ''}${w.why ? ` · ${w.why}` : ''}`)))
   if (m.webInfo?.found.length || m.webInfo?.refreshed.length) H.push(`<p class="muted">Búsqueda en Internet: ${m.webInfo.found.length} sitio${m.webInfo.found.length === 1 ? '' : 's'} nuevo${m.webInfo.found.length === 1 ? '' : 's'}${m.webInfo.refreshed.length ? `; fichas actualizadas desde su sitio: ${esc(join(m.webInfo.refreshed))}` : ''}.</p>`)
   if (m.prices.length) H.push('<h3>2.2 Precios detectados</h3>', table(['Competidor', 'Producto / combo', 'Precio', 'Observación'], m.prices.map((p) => [p.competitor, p.product, p.price, p.note])))
   H.push(comparisonHtml(m))

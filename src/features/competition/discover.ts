@@ -42,7 +42,7 @@ const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort
 const COMMERCE = /(combo|combos|tienda|bodega|market|mercado|envio|envian|entrega|compro|compra|pido|pedido|precio|zelle|paypal|delivery|mipyme|negocio|pagina|agencia)/
 
 /** Competidores que aparecen en los comentarios, con sus comentarios de evidencia. */
-export async function findCandidates(all: C[], opts: { ignored?: string[]; known?: Competitor[]; onStep?: (s: string, frac?: number) => void } = {}): Promise<Candidate[]> {
+export async function findCandidates(all: C[], opts: { ignored?: string[]; known?: Competitor[]; onStep?: (s: string, frac?: number) => void; /** false = sin la IA (rápido, en segundo plano) */ ai?: boolean } = {}): Promise<Candidate[]> {
   const bk = brandKeys(), ignored = new Set((opts.ignored || []).map(keyOf))
   const isBrand = (n: string) => !!n && brandIn(normL(n), bk)
   const authors = new Set(all.map((c) => keyOf(c.authorName)).filter(Boolean))
@@ -74,7 +74,7 @@ export async function findCandidates(all: C[], opts: { ignored?: string[]; known
     if (cs.length) add(f.name, cs)
   })
   // 3. la IA lee los comentarios sobre compras y extrae nombres de negocios
-  if (aiAuto()) {
+  if (opts.ai !== false && aiAuto()) {
     const seen = new Set([...out.values()].flatMap((x) => x.comments.map((c) => c.id)))
     const pool = all.filter((c) => !c.isTeam && c.text && !seen.has(c.id) && COMMERCE.test(normL(c.text)) && /[A-ZÁÉÍÓÚÑ][\p{L}]+/u.test(c.text.slice(1))).slice(0, 30)
     for (let i = 0; i < pool.length; i += 10) {
@@ -132,20 +132,23 @@ async function profileOf(c: Candidate, provinces: readonly Province[], useAi = t
 }
 
 /** Crea o actualiza las fichas con lo detectado. Respeta los campos corregidos a mano. */
-export async function autoFillCompetitors(all: C[], known: Competitor[], opts: { ignored?: string[]; provinces: readonly Province[]; onStep?: (s: string, frac?: number) => void }) {
-  const cands = await findCandidates(all, { ignored: opts.ignored, known, onStep: opts.onStep })
+export async function autoFillCompetitors(all: C[], known: Competitor[], opts: { ignored?: string[]; provinces: readonly Province[]; onStep?: (s: string, frac?: number) => void; /** false = sin la IA */ ai?: boolean; /** estado de las fichas nuevas (p. ej. «pendiente» de confirmar) */ status?: Competitor['status']; /** de dónde salen las fichas nuevas */ origin?: Competitor['origin'] }) {
+  const cands = await findCandidates(all, { ignored: opts.ignored, known, onStep: opts.onStep, ai: opts.ai })
   const next = pruneNonBusiness(known), created: string[] = [], updated: string[] = []
   // la propuesta redactada por la IA solo para los 3 más mencionados (cada consulta a la IA tarda segundos)
   const top = new Set([...cands].sort((a, b) => (b.comments.length + b.official.length) - (a.comments.length + a.official.length)).slice(0, 3).map((c) => c.name))
   for (const [ci, c] of cands.entries()) {
     opts.onStep?.(`Rellenando la ficha de ${c.name}…`, 0.6 + (0.4 * ci) / Math.max(1, cands.length))
     const known0 = next.find((f) => keyOf(f.name) === keyOf(c.name))
-    const p = await profileOf(c, opts.provinces, top.has(c.name) && !known0?.model)
+    const p = await profileOf(c, opts.provinces, opts.ai !== false && top.has(c.name) && !known0?.model)
     const ck = keyOf(c.name), aliases = [...c.aliases].filter((a) => keyOf(a) !== ck)
     const i = next.findIndex((f) => [f.name, ...f.aliases].some((n) => keyOf(n) === ck || [...c.aliases].some((a) => keyOf(a) === keyOf(n))))
     const mentions = c.comments.length + c.official.length
     if (i < 0) {
-      next.push(newCompetitor(c.name, { aliases, ...p, source: 'detectado', detectedAt: Date.now(), lastSeen: Date.now(), mentions, page: c.viaPost }))
+      const sample = [...c.comments].filter((x) => x.text).sort((a, b) => (b.reactions || 0) - (a.reactions || 0))[0]
+      next.push(newCompetitor(c.name, { aliases, ...p, source: 'detectado', detectedAt: Date.now(), lastSeen: Date.now(), mentions, page: c.viaPost,
+        ...(opts.status ? { status: opts.status } : {}), ...(opts.origin ? { origin: opts.origin } : {}),
+        ...(sample ? { evidence: `${sample.authorName ? sample.authorName + ': ' : ''}${sample.text.replace(/\s+/g, ' ').slice(0, 160)}` } : {}) }))
       created.push(c.name)
       continue
     }

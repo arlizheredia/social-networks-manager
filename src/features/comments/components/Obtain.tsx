@@ -45,7 +45,7 @@ export function Obtain() {
         </details>
       </Card>
       <div className="text-center text-text-2 lg:col-span-2">
-        ¿Solo quieres probar? <button className="text-primary underline" onClick={() => loadParsed(demoParsed())}>Cargar datos de ejemplo</button> · Los comentarios se procesan solo en este navegador.
+        ¿Solo quieres probar? <button className="text-primary underline" onClick={() => loadParsed(demoParsed(), { detect: false })}>Cargar datos de ejemplo</button> · Los comentarios se procesan solo en este navegador.
       </div>
     </div>
   )

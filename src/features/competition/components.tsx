@@ -278,13 +278,15 @@ export function CompetitorsTab({ brand }: { brand: string }) {
       )}
       {pending.length > 0 && (
         <Card filled>
-          <CardHead title={`Encontrados en Internet · por confirmar (${pending.length})`} sub="La búsqueda en Google los señala como posibles competidores. Confírmalos para incluirlos en el ranking (el informe de cada análisis se actualiza solo) o descártalos (no volverán a aparecer)." />
+          <CardHead title={`Posibles competidores · por confirmar (${pending.length})`} sub="Los señalan la búsqueda en Internet o el análisis de comentarios (tiendas y páginas de venta que nombran tus clientes). Confírmalos para incluirlos en el ranking (el informe de cada análisis se actualiza solo) o descártalos (no volverán a aparecer)." />
           <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2 bg-surface">
             {pending.map((c) => (
               <div key={c.id} data-row-id={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 min-[400px]:px-4">
-                <span className="hidden size-9 shrink-0 place-items-center rounded-full bg-secondary-container text-on-secondary-container min-[360px]:grid"><Icon name="public" className="!text-[20px]" /></span>
+                <span className="hidden size-9 shrink-0 place-items-center rounded-full bg-secondary-container text-on-secondary-container min-[360px]:grid"><Icon name={c.origin === 'comentarios' ? 'forum' : 'public'} className="!text-[20px]" /></span>
                 <div className="min-w-[min(100%,12rem)] flex-1">
-                  <div className="font-medium break-words">{c.name} <a href={c.url} target="_blank" rel="noopener" className="ml-1 text-xs font-normal break-all">{c.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div>
+                  <div className="font-medium break-words">{c.name} {c.url && <a href={c.url} target="_blank" rel="noopener" className="ml-1 text-xs font-normal break-all">{c.url.replace(/^https?:\/\/(www\.)?/, '')}</a>}</div>
+                  {c.origin === 'comentarios' && <div className="text-xs text-text-2">Detectado en los comentarios{c.detectedAt ? ' el ' + new Date(c.detectedAt).toLocaleDateString('es') : ''}{c.mentions ? ` · ${c.mentions} ${c.mentions === 1 ? 'mención' : 'menciones'}` : ''}</div>}
+                  {c.evidence && <div className="line-clamp-2 text-xs text-text-3">«{c.evidence}»</div>}
                   <div className="text-xs text-text-2">{[c.provinces.join(', '), c.payments.join(', '), c.model].filter(Boolean).join(' · ') || 'Sin datos de cobertura ni pago'}</div>
                   {c.web?.snippet && <div className="truncate text-xs text-text-3">«{c.web.snippet}» · búsqueda: {c.web.query}</div>}
                 </div>

@@ -85,6 +85,7 @@ function CommentsReport() {
         tids: source === 'tracks' ? [...sel] : undefined, range: source === 'tracks' ? { from: rng.from || undefined, to: rng.to || undefined, basis: rng.basis } : undefined, comments: source === 'open' ? explore.comments : undefined, title: source === 'open' ? explore.meta?.title : undefined,
         focus: opts.focus, terms: opts.terms.split(',').map((s) => s.trim()).filter(Boolean), author: opts.author, client: opts.client,
         onProgress: (a, b) => { p(a / b); setProg(`Buscando los comentarios sobre ${focusName(opts.focus)}… ${Math.round((a / b) * 100)} %`) },
+        onComments: (all) => { void import('@/features/competition/fromComments').then((x) => x.competitorsFromComments(all, { where: 'el análisis de comentarios' })).catch(() => {}) },
       }))
       setModel(m)
     } catch (e) { setErr((e as Error).message) } finally { setProg(null) }

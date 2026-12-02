@@ -36,18 +36,22 @@ export const useExplore = create<ExploreState>(() => ({ meta: null, comments: []
 const set = useExplore.setState
 const KEY = 'snm.explore'
 
-export function loadParsed(parsed: Parsed, { silent = false } = {}) {
+/** Busca posibles competidores en los comentarios abiertos (sin bloquear la carga). */
+const findRivals = (comments: Comment[]) => { void import('@/features/competition/fromComments').then((m) => m.competitorsFromComments(comments, { where: 'los comentarios abiertos' })).catch(() => {}) }
+export function loadParsed(parsed: Parsed, { silent = false, detect }: { silent?: boolean; detect?: boolean } = {}) {
   const { meta, comments } = prepare(parsed)
   set({ meta, comments, version: Date.now(), loadId: Date.now(), f: emptyF(), q: '', sem: null, focus: null })
   applyTeam()
   idbSet(KEY, { meta, comments }).catch(() => {})
   if (!silent) toast(`${comments.length.toLocaleString('es')} comentarios cargados`)
+  if (detect ?? !silent) findRivals(comments)
 }
 export function loadComments(meta: Meta, comments: Comment[]) {
   const list = finalize(comments.map((c) => ({ ...c })), meta)
   set({ meta, comments: list, version: Date.now(), loadId: Date.now(), f: emptyF(), q: '', sem: null, focus: null })
   applyTeam()
   idbSet(KEY, { meta, comments: list }).catch(() => {})
+  findRivals(list)
 }
 export async function restoreExplore() {
   if (useExplore.getState().comments.length) return
