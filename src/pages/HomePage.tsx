@@ -11,6 +11,8 @@ import { ymd } from '@/features/publisher/report'
 import { useTR, trackProgress, inHistory, runTracking, newSince, trackTs } from '@/features/comments/tracking'
 import { getPrefs } from '@/features/comments/prefs'
 import { analysisName, loadCompHistory, setRun, useCompetition, useCompHistory } from '@/features/competition/store'
+import { fmtFollowers, totalFollowers, useInfluencers } from '@/features/competition/influencers'
+import { PROVINCES } from '@/features/competition/data'
 import { useAI } from '@/features/ai/engine'
 import { useExtension } from '@/features/extension/bridge'
 import { useSettings } from '@/store/settings'
@@ -192,6 +194,14 @@ export default function HomePage() {
   const topRivals = [...rivals].sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || a.name.localeCompare(b.name)).slice(0, 3)
   const lastComp = compHist.list[0]
 
+  // Influencers
+  const inf = useInfluencers()
+  const infAct = inf.list.filter((x) => x.status !== 'descartado')
+  const infBy = (s: string) => infAct.filter((x) => x.status === s).length
+  const infReach = infAct.reduce((a, x) => a + (totalFollowers(x) || 0), 0)
+  const infProv = PROVINCES.map((p) => [p, infAct.filter((x) => x.provinces.includes(p)).length] as const).filter(([, k]) => k > 0).sort((a, b) => b[1] - a[1])
+  const infMulti = infAct.filter((x) => x.alts?.length).length
+
   // Actividad reciente: publicaciones, seguimientos e informes de competencia
   const ERR = 'bg-error-container text-error', WARN = 'bg-warn-container text-warn', INFO = 'bg-primary-container text-on-primary-container', OK = 'bg-success-container text-success'
   const acts: Act[] = [
@@ -238,13 +248,15 @@ export default function HomePage() {
   ].filter((a) => a.at).sort((a, b) => b.at - a.at)
 
   const stats = (
-    <div className="grid grid-cols-1 gap-2 min-[260px]:grid-cols-2 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 min-[260px]:grid-cols-2 sm:grid-cols-4">
       <Tile icon="group" label="Grupos activos" value={<CountUp value={activeGroups(pub).length} />} />
       <Tile icon="send" tone="text-success" label="Publicados hoy" value={<CountUp value={day} />} sub={`/ ${fmtNum(pub.settings.dayCap)}`} />
       <Tile icon="pending" tone="text-warn" label="En aprobación" value={<CountUp value={aw} />} />
       <Tile icon="track_changes" label="Publicaciones seguidas" value={<CountUp value={posts.length} />} />
       <Tile icon="forum" label="Comentarios nuevos" value={<CountUp value={comments30} />} sub="en 30 días" />
       <Tile icon="storefront" label="Competidores" value={<CountUp value={rivals.length} />} />
+      <Tile icon="campaign" label="Influencers" value={<CountUp value={infAct.length} />} sub={infBy('revisar') ? `${fmtNum(infBy('revisar'))} por revisar` : undefined} />
+      <Tile icon="handshake" tone="text-success" label="Colaborando" value={<CountUp value={infBy('colaborando')} />} sub={infBy('contactado') ? `${fmtNum(infBy('contactado'))} contactados` : undefined} />
     </div>
   )
   const C = '!p-4 sm:!p-5' // tarjetas compactas (cn no fusiona clases: se fuerza el relleno)
@@ -340,6 +352,22 @@ export default function HomePage() {
               <Button size="sm" icon="radar" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Análisis</Button>
               {pendingRivals > 0 && <Button size="sm" variant="tonal" icon="fact_check" onClick={() => { setRun({ tab: 'comps' }); nav('/competencia') }}>Revisar {pendingRivals}</Button>}
               {lastComp && <Button size="sm" variant="text" icon="history" onClick={() => nav('/historial?tab=comp')}>Informes</Button>}
+            </div>
+          </Card>
+          <Card className={C}>
+            <CardHead title="Influencers" sub={inf.lastSearch ? `Última búsqueda ${ago(inf.lastSearch.at)}` : 'Aún no se han buscado influencers'} />
+            <div className="mb-2 grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
+              <Mini label="En la lista" value={<CountUp value={infAct.length} />} />
+              <Mini label="Por revisar" value={<CountUp value={infBy('revisar')} />} />
+              <Mini label="Contactados" value={<CountUp value={infBy('contactado')} />} />
+              <Mini label="Colaborando" value={<CountUp value={infBy('colaborando')} />} />
+            </div>
+            {infAct.length > 0 && <div className="mb-2 space-y-0.5 text-xs text-text-2">
+              <div>Alcance: <b className="font-medium text-text">{fmtFollowers(infReach)}</b> seguidores en total{infMulti ? ` · ${fmtNum(infMulti)} en varias redes` : ''}</div>
+              {!!infProv.length && <div>Por provincia: {infProv.map(([p, k], i) => <span key={p}>{i ? ' · ' : ''}{p} <b className="font-medium text-text tabular-nums">{k}</b></span>)}</div>}
+            </div>}
+            <div className="flex flex-wrap gap-1">
+              <Button size="sm" icon="campaign" onClick={() => { setRun({ tab: 'infl' }); nav('/competencia') }}>{infAct.length ? 'Ver influencers' : 'Buscar influencers'}</Button>
             </div>
           </Card>
         </div>
