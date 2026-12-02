@@ -17,7 +17,6 @@ import { fullCompetitor, type BrandProfile, type Competitor } from './store'
 import { autoFillCompetitors } from './discover'
 import { brandSummary } from './brandsite'
 import { compareSites, type SiteCompare } from './siteAudit'
-import { collabResult, contactTxt, descriptionOf, displayName, isPerson, fmtFollowers, profileLine, KIND_TXT, NET_TXT, STATUS_TXT, suggestCollab, useInfluencers } from './influencers'
 import { buildFieldDigital, buildRegionalContent, type FieldDigital, type RegionalContent } from './strategy'
 import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
 
@@ -79,12 +78,6 @@ export interface CompModel {
   siteCompare?: SiteCompare | null
   /** Comparativo en terreno y digital (ofertas, servicio, contenido) con oportunidades y acciones. */
   fieldDigital?: FieldDigital | null
-  /** Influencers por provincia como posibles colaboradores, y colaboraciones en curso con su resultado. */
-  influencers?: {
-    lastSearch: number | null; total: number
-    byProvince: { province: Province; items: { name: string; network: string; url: string; followers: string; kind: string; score: number; why: string; collab: string; status: string; risk: string[]; handle?: string; profile?: string; contact?: string; code?: string }[] }[]
-    collabs: { name: string; network: string; code: string; posts: number; comments: number; pos: number; neg: number; codeUses: number }[]
-  } | null
   /** Propuesta de contenidos para el posicionamiento regional por red social. */
   regional?: RegionalContent | null
   /** Lo que falta para completar la comparativa de sitios. */
@@ -403,21 +396,6 @@ export async function buildCompetitionModel(opts: {
   const stratIn = { brand, provs, bp, comps, threats, comparison, combos: combosInfo, provinceRows, siteCompare, coverageQs, social: { total: s.total, posPct: pct(s.pos), negPct: pct(s.neg), improve } }
   const fieldDigital = buildFieldDigital(stratIn)
   const regional = buildRegionalContent({ ...stratIn, fieldDigital })
-  // influencers por provincia (de la pestaña Influencers) y resultado de las colaboraciones en curso
-  const infState = useInfluencers.getState()
-  const infList = infState.list.filter((x) => x.status !== 'descartado' && isPerson(x) && x.score >= 35)
-  const collabsIn = infState.list.filter((x) => x.status === 'colaborando')
-  const collabs = await Promise.all(collabsIn.map(async (x) => { const r = await collabResult(x, brand); return { name: displayName(x), network: NET_TXT[x.network], code: x.code || '—', posts: x.postUrls?.length || 0, comments: r?.comments || 0, pos: r?.pos || 0, neg: r?.neg || 0, codeUses: r?.codeUses || 0 } }))
-  const influencers: CompModel['influencers'] = infState.list.length ? {
-    lastSearch: infState.lastSearch?.at || null, total: infList.length,
-    byProvince: provs.map((p) => ({ province: p, items: infList.filter((x) => x.provinces.includes(p)).slice(0, 4).map((x) => ({
-      name: displayName(x), network: NET_TXT[x.network], url: x.url, followers: fmtFollowers(x.followers), kind: x.kind === 'persona' ? x.category || '' : x.category ? `${KIND_TXT[x.kind]} (${x.category})` : KIND_TXT[x.kind], score: x.score,
-      why: [x.topics.slice(0, 3).join(', '), x.diaspora ? 'diáspora' : '', x.brandMention ? 'ya menciona la marca' : '', x.rivals.length ? `aparece con ${x.rivals.slice(0, 2).join(', ')}` : ''].filter(Boolean).join(' · ') || '—',
-      collab: suggestCollab(x, brand), status: STATUS_TXT[x.status], risk: x.risk, handle: x.handle, profile: profileLine(x) + (descriptionOf(x) ? ` · ${descriptionOf(x)}` : ''), contact: contactTxt(x), code: x.code })) })).filter((g) => g.items.length),
-    collabs,
-  } : null
-  const bestInf = infList.filter((x) => !x.risk.length && x.status === 'revisar').slice(0, 2)
-  if (bestInf.length && !collabsIn.length) R.push(`Contactar a ${list(bestInf.map((x) => `${displayName(x)} (${NET_TXT[x.network]}${x.provinces[0] ? `, ${x.provinces[0]}` : ''})`))} para una primera colaboración con código propio y medir el resultado.`)
   const model: CompModel = {
     brand, author: prefs.author, from: opts.from, to: opts.to, period: periodTxt(opts.from, opts.to),
     provinces: provs, generatedAt: new Date().toISOString(), network: 'Facebook',
@@ -441,7 +419,7 @@ export async function buildCompetitionModel(opts: {
     combos: combosInfo,
     webPending: pendingWeb.map((c) => ({ name: c.name, url: c.url, provinces: c.provinces, payments: c.payments, why: checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC }) || 'Señalado por la búsqueda en Internet.' })),
     webInfo: opts.webInfo,
-    siteCompare, fieldDigital, regional, influencers,
+    siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
     aiUsed: false,

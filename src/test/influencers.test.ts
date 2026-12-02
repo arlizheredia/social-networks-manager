@@ -70,15 +70,13 @@ describe('Influencers · fases 2 y 3', () => {
     expect(suggestCollab(x, 'Kanasta24')).toMatch(/familia en Holguín/)
     expect(collabCode('Kanasta24', x)).toBe('KAN24-HOLGUINE')
   })
-  it('el informe incluye «2.8 Influencers por provincia» con candidatos y colaboraciones', () => {
+  it('el informe de competencia no incluye el apartado de influencers', () => {
     const m = { brand: 'Kanasta24', provinces: ['Holguín'], summary: [], threats: [], prices: [], provinceRows: [], payEco: { zelle: [], byCompetitor: [], brandHasZelle: false }, social: { total: 0, pos: 0, neg: 0, neu: 0, posPct: 0, negPct: 0, authors: [], themes: [], strong: [], improve: [], reading: [] }, coverageQs: [], evidence: [], proposals: [], recommendations: [], pending: [], conclusions: [], annexes: [], detected: [], network: 'Facebook', period: 'x', mainRec: '', from: '', to: '', author: '', generatedAt: '', sources: { tracks: [], comments: 0 },
       comparison: [],
-      influencers: { lastSearch: Date.now(), total: 1, byProvince: [{ province: 'Holguín', items: [{ name: 'Yuli Cocina', network: 'Instagram', url: 'u', followers: '25 K', kind: 'Creador de contenido', score: 78, why: 'comida', collab: 'Abrir un combo', status: 'Por revisar', risk: [] }] }], collabs: [{ name: 'Yuli Cocina', network: 'Instagram', code: 'KAN24-YULI', posts: 2, comments: 40, pos: 30, neg: 2, codeUses: 5 }] } }
+      influencers: { lastSearch: Date.now(), total: 1, byProvince: [{ province: 'Holguín', items: [{ name: 'Yuli Cocina' }] }], collabs: [] } }
     const html = compHtml(m as never)
-    expect(html).toContain('2.8 Influencers por provincia')
-    expect(html).toContain('Yuli Cocina')
-    expect(html).toContain('Colaboraciones en curso')
-    expect(html).toContain('KAN24-YULI')
+    expect(html).not.toContain('Influencers por provincia')
+    expect(html).not.toContain('Yuli Cocina')
   })
 })
 
