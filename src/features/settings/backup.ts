@@ -67,6 +67,6 @@ export async function importBackup(file: File) {
 
 export async function wipeAll() {
   Object.keys(localStorage).filter((k) => k.startsWith('snm.')).forEach((k) => localStorage.removeItem(k))
-  for (const name of ['snm-media', 'snm-comp']) await new Promise<void>((r) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => r() })
+  for (const name of ['snm-media', 'snm-comp', 'snm-state']) await new Promise<void>((r) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => r() })
   location.reload()
 }

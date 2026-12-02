@@ -7,6 +7,9 @@ describe('Equipos de pocas prestaciones', () => {
     vi.useFakeTimers()
     const set = vi.spyOn(Storage.prototype, 'setItem')
     const st = lazyStorage<{ n: number }>(1000)
+    // antes de leer lo guardado no se escribe nada (un estado aún vacío no puede pisar los datos)
+    st.setItem('snm.test', { state: { n: -1 }, version: 1 })
+    expect(st.getItem('snm.test')).toBeNull()
     for (let i = 0; i < 50; i++) st.setItem('snm.test', { state: { n: i }, version: 1 })
     expect(set.mock.calls.filter((c) => c[0] === 'snm.test')).toHaveLength(0)
     expect(st.getItem('snm.test')).toEqual({ state: { n: 49 }, version: 1 })   // lo pendiente se lee sin esperar
