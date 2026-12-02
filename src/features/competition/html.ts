@@ -96,9 +96,12 @@ function combosHtml(m: CompModel) {
       'Confirma los competidores encontrados en Internet: la búsqueda en profundidad (combos, precios, contenido) se hace sobre los principales.',
       'Algunos sitios muestran los combos en imágenes o solo al pagar: en ese caso no se pueden leer.',
     ])}`)
-  if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido'], C.cheapest.map((x) => [
+  const bEntry = C.cheapest.find((x) => x.kind === 'marca')
+  if (bEntry) H.push(`<p><b>Combo de entrada de ${esc(m.brand)}:</b> «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
+  if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido', 'Fuente'], C.cheapest.map((x) => [
     x.who + (x.kind === 'por confirmar' ? ' (por confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name, `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
     x.combo.perLb != null ? `${x.combo.perLb} USD/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
+    comboSource(x.combo.url),
   ])))
   if (C.reading.length) H.push('<p><b>Lectura</b></p>', ul(C.reading))
   if (C.top.length) H.push('<p><b>Productos más frecuentes en los combos</b></p>', table(['Producto', 'Combos que lo incluyen'], C.top.map((t) => [t.product, `${t.count} de ${C.total}`])))
@@ -110,7 +113,10 @@ function combosHtml(m: CompModel) {
 }
 
 const ul = (a: string[]) => (a.length ? '<ul>' + a.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : '')
-const table = (head: string[], rows: string[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+type Cell = string | { html: string }
+const table = (head: string[], rows: Cell[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'string' ? esc(c) : c.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+/** De dónde salió un combo: la página del sitio (enlace) o un precio guardado en la ficha. */
+const comboSource = (url: string) => (/^https?:\/\//.test(url || '') ? { html: `<a href="${esc(url)}">${esc(url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` } : 'Precio guardado en la ficha')
 const threat = (t: Threat, i: number) => `<p><b>${i + 1}. ${esc(t.name)}</b> — ${esc(t.headline)}</p>${ul(t.bullets)}`
 
 export function compHtml(m: CompModel) {

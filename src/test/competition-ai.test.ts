@@ -49,5 +49,10 @@ describe('Sección 2.4 de combos', () => {
     expect(old.combos?.cheapest.map((x) => x.who)).toEqual(['Envío Nacional', 'Fagales Market'])
     expect(old.combos?.scope?.excluded).toEqual(['Habana Market'])
     expect(compHtml(old)).toMatch(/competencia que entrega en el oriente/)
+    // la fuente de cada combo: la página del sitio o un precio guardado en la ficha
+    expect(compHtml(old)).toMatch(/<th>Fuente<\/th>/)
+    expect(compHtml(old)).toMatch(/Precio guardado en la ficha/)
+    const withSite = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [], brandProfile: { ...bp, combos: [{ name: 'Combo Alimenticio Rápido', price: 45.99, currency: 'USD', weightLb: 0, items: [], perLb: null, bestSeller: false, url: 'https://www.kanasta24.com/shop/category/combos-25' }] } })
+    expect(compHtml(withSite)).toMatch(/Combo de entrada de .*«Combo Alimenticio Rápido», 45.99 USD · fuente: <a href="https:\/\/www.kanasta24.com\/shop\/category\/combos-25">kanasta24.com\/shop\/category\/combos-25<\/a>/)
   })
 })

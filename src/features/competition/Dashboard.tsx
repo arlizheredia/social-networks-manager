@@ -60,12 +60,13 @@ function Panel({ title, sub, table, children, className, tableFirst }: { title: 
 }
 
 /* ---------- Indicadores ---------- */
-function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad' }) {
+function Kpi({ label, value, sub, tone, extra }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad'; extra?: ReactNode }) {
   return (
     <div className="rounded-2xl bg-surface-2 px-4 py-3">
       <div className="text-xs text-text-2">{label}</div>
       <div className="mt-0.5 text-2xl leading-8 font-medium text-text tabular-nums">{value}</div>
       {sub && <div className={cn('text-xs', tone === 'good' ? 'text-success' : tone === 'bad' ? 'text-error' : 'text-text-2')}>{tone && <Icon name={tone === 'good' ? 'arrow_downward' : 'arrow_upward'} className="!text-[14px] align-[-2px]" />}{sub}</div>}
+      {extra}
     </div>
   )
 }
@@ -264,7 +265,8 @@ export function CompDashboard({ m }: { m: CompModel }) {
         <Kpi label="Combo más barato en el oriente" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
         <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
         <Kpi label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
-        <Kpi label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? usd(bEntry.price) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined} />
+        <Kpi label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? usd(bEntry.price) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined}
+          extra={bEntry && <div className="mt-1 text-xs text-text-2" title="Combo y página de la que se tomó el precio">«{short(bEntry.name, 30)}» · {/^https?:\/\//.test(bEntry.url || '') ? <a href={bEntry.url} target="_blank" rel="noopener" className="break-all">{bEntry.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a> : 'precio guardado en la ficha'}</div>} />
         <Kpi label="Opinión positiva" value={m.social.total ? `${m.social.posPct} %` : '—'} sub={m.social.total ? `${m.social.negPct} % en contra · ${m.social.total} coment.` : 'sin seguimientos'} />
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
