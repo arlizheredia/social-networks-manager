@@ -98,10 +98,11 @@ export function compareSites(brand: SiteIn, rivals: SiteIn[]): SiteCompare | nul
     const a = b.audit, n = rs.length
     const has = (f: (x: SiteAudit) => boolean) => rs.filter((r) => f(r.audit))
     const who = (list: SiteRow[]) => (n ? ` (lo ${list.length === 1 ? 'tiene' : 'tienen'} ${list.length} de ${n} competidores${list.length ? `: ${list.slice(0, 3).map((r) => r.name).join(', ')}` : ''})` : '')
-    const gap = (cond: boolean, f: (x: SiteAudit) => boolean, txt: string) => { if (cond) improve.push(txt + who(has(f))) }
+    const gap = (cond: boolean, f: (x: SiteAudit) => boolean, txt: string, after = '') => { if (cond) improve.push(txt + who(has(f)) + after) }
     // de lo que más pesa en la compra a lo que menos
     gap(!a.mobile, (x) => x.mobile, 'Adaptar el sitio al teléfono: la mayoría de quienes envían combos compra desde el móvil y un sitio que no se adapta se abandona')
-    gap(a.cta < 2, (x) => x.cta >= 2, 'Poner botones de compra claros en la portada («Comprar», «Añadir al carrito», «Pedir por WhatsApp»), en un color que destaque')
+    // se cuentan los botones de compra de la portada (su texto), no su color: el color es un consejo, no algo medido
+    gap(a.cta < 2, (x) => x.cta >= 2, 'Poner botones de compra claros en la portada («Comprar», «Añadir al carrito», «Pedir por WhatsApp»)', '. Consejo: que su color destaque del resto de la página (se mide si hay botones de compra, no su color)')
     gap(!a.cart, (x) => x.cart, 'Carrito y pago en línea para comprar sin escribir a nadie (el internauta que tiene que preguntar a menudo no vuelve)')
     gap(a.prices < 3, (x) => x.prices >= 3, 'Mostrar los precios de los combos en la portada: el que compara precios se va al competidor que los enseña')
     gap(!a.whatsapp, (x) => x.whatsapp, 'Botón de WhatsApp siempre visible para resolver dudas antes de pagar')

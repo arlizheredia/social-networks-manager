@@ -115,7 +115,7 @@ function auditHtml(html, url, ms) {
   for (const m of low.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/g)) { let c = m[1]; if (c.length === 3) c = c.split('').map((x) => x + x).join(''); if (!/^(f{6}|0{6}|e{6}|d{6}|c{6}|3{6}|6{6}|9{6})$/.test(c)) colors[c] = (colors[c] || 0) + 1; }
   const platform = /cdn\.shopify|shopify\.com/.test(low) ? 'Shopify' : /woocommerce/.test(low) ? 'WooCommerce' : /wix\.com|wixstatic/.test(low) ? 'Wix' : /prestashop/.test(low) ? 'PrestaShop' : /magento/.test(low) ? 'Magento' : /vtex/.test(low) ? 'VTEX' : /wp-content|wordpress/.test(low) ? 'WordPress' : /_next\/|__next/.test(low) ? 'Next.js' : '';
   const h1 = ent((html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').match(/<h1\b[^>]*>([\s\S]{0,300}?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  const cta = anchors.filter((a) => /(comprar|compra ya|añadir|anadir|agregar al carrito|al carrito|pedir|haz tu pedido|ordenar|encargar|enviar a cuba|ver combos|ver productos|ver ofertas|comprar ahora|shop now|buy|add to cart)/.test(a)).length;
+  const cta = anchors.filter((a) => /(comprar|compra ya|añadir|anadir|agregar al carrito|al carrito|pedir|haz tu pedido|ordenar|encargar|enviar a cuba|ver combos|ver productos|ver ofertas|comprar ahora|shop now|buy|add to cart)/.test(a) || /^(add|agregar|añadir|anadir)$/.test(a)).length;
   return {
     url, ms: Math.round(ms || 0), kb: Math.round(html.length / 1024), https: /^https:/.test(url),
     mobile: /<meta[^>]+name=["']viewport["']/.test(low), lang: ((low.match(/<html[^>]*\blang=["']([a-z-]+)/) || [])[1] || ''),
