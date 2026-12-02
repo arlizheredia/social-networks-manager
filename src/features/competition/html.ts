@@ -72,17 +72,17 @@ function fieldDigitalHtml(m: CompModel) {
   return H.join('\n')
 }
 /** 5. Contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
-function regionalHtml(m: CompModel) {
+function regionalHtml(m: CompModel, n = 5) {
   const R = m.regional
-  if (!R) return m.proposals.length ? ['<h2>5. Propuestas de contenido para Facebook</h2>', ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`)].join('\n') : ''
-  const H: string[] = ['<h2>5. Propuesta de contenidos para el posicionamiento regional</h2>', `<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ideas concretas para cada provincia a partir de la cobertura, las consultas y lo que piden los clientes.</p>`,
-    '<h3>5.1 Mensaje central</h3>', `<p><b>${esc(R.message)}</b></p>`, '<h3>5.2 Por red social</h3>']
+  if (!R) return m.proposals.length ? [`<h2>${n}. Propuestas de contenido para Facebook</h2>`, ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`)].join('\n') : ''
+  const H: string[] = [`<h2>${n}. Propuesta de contenidos para el posicionamiento regional</h2>`, `<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ideas concretas para cada provincia a partir de la cobertura, las consultas y lo que piden los clientes.</p>`,
+    `<h3>${n}.1 Mensaje central</h3>`, `<p><b>${esc(R.message)}</b></p>`, `<h3>${n}.2 Por red social</h3>`]
   R.networks.forEach((n) => {
     H.push(`<h4>${esc(n.network)}</h4>`, `<p><b>Objetivo:</b> ${esc(n.goal)}</p>`, `<p><b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
       table(['Provincia', 'Contenido propuesto'], n.ideas.map((x) => [x.province, x.text])))
   })
-  H.push('<h3>5.3 Calendario de la semana</h3>', table(['Día', 'Red', 'Contenido'], R.calendar.map((c) => [c.day, c.network, c.content])))
-  if (m.proposals.length) H.push('<h3>5.4 Publicaciones listas para Facebook</h3>', ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
+  H.push(`<h3>${n}.3 Calendario de la semana</h3>`, table(['Día', 'Red', 'Contenido'], R.calendar.map((c) => [c.day, c.network, c.content])))
+  if (m.proposals.length) H.push(`<h3>${n}.4 Publicaciones listas para Facebook</h3>`, ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
   return H.join('\n')
 }
 /** Combos de comida: precios, pesos, contenido, marcas, más vendidos y lo que piden los clientes. */
@@ -171,18 +171,24 @@ export function compHtml(m: CompModel) {
     ['Oportunidad concreta', ...m.provinceRows.map((r) => r.opportunity)],
   ]))
 
-  H.push(`<h2>4. Análisis de redes sociales: ${esc(m.network)}</h2>`)
+  // sin comentarios analizados no hay apartado de redes sociales: los siguientes se renumeran
+  const hasSocial = m.social.total > 0 || m.evidence.length > 0 || m.coverageQs.length > 0
+  let sec = 4
+  if (hasSocial) {
+  H.push(`<h2>${sec++}. Análisis de redes sociales: ${esc(m.network)}</h2>`)
   H.push(`<p>Base del análisis: ${m.sources.tracks.length ? esc(m.sources.tracks.map((t) => `«${t.name}»`).join(', ')) + ` (${m.social.total} comentarios en publicaciones de ${esc(m.brand)})` : 'sin seguimientos en el periodo'}.</p>`)
   H.push(...m.social.reading.map((r) => `<p>${esc(r)}</p>`))
   if (m.social.authors.length) H.push('<h3>4.1 Usuarios más activos</h3>', '<ul>' + m.social.authors.map((a) => `<li><b>${esc(a.name)}</b>: ${esc(a.role)}.${a.quotes.length ? ' ' + a.quotes.map((x) => `«${esc(x)}»`).join(' ') : ''}</li>`).join('') + '</ul>')
   if (m.social.themes.length) H.push('<h3>4.2 Temas recurrentes</h3>', ul(m.social.themes))
   if (m.evidence.length) H.push('<h3>Lo que dicen sobre pagos, cobertura y precios</h3>', ...m.evidence.map((e) => `<p><b>${esc(e.topic)}</b></p>` + e.items.map((x) => `<blockquote>«${esc(x.text)}» — <b>${esc(x.author)}</b></blockquote>`).join('')))
   if (m.coverageQs.length) H.push('<h3>Consultas de cobertura</h3>', table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])))
+  }
 
-  H.push(regionalHtml(m))
-  H.push('<h2>6. Recomendaciones y próximos pasos</h2>', '<ol>' + m.recommendations.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>')
-  H.push('<h2>7. Conclusiones</h2>', ...m.conclusions.map((c) => `<p>${esc(c)}</p>`))
-  if (m.annexes.length) H.push('<h2>8. Anexos</h2>', ul(m.annexes))
+  const reg = regionalHtml(m, sec)
+  if (reg) { H.push(reg); sec++ }
+  H.push(`<h2>${sec++}. Recomendaciones y próximos pasos</h2>`, '<ol>' + m.recommendations.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>')
+  H.push(`<h2>${sec++}. Conclusiones</h2>`, ...m.conclusions.map((c) => `<p>${esc(c)}</p>`))
+  if (m.annexes.length) H.push(`<h2>${sec++}. Anexos</h2>`, ul(m.annexes))
   if (m.author) H.push(`<p><b>Firma:</b><br>${esc(m.author)}</p>`)
   return H.join('\n')
 }

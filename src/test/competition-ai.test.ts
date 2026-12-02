@@ -56,3 +56,15 @@ describe('Sección 2.4 de combos', () => {
     expect(compHtml(withSite)).toMatch(/Combo de entrada de .*«Combo Alimenticio Rápido», 45.99 USD · fuente: <a href="https:\/\/www.kanasta24.com\/shop\/category\/combos-25">kanasta24.com\/shop\/category\/combos-25<\/a>/)
   })
 })
+
+describe('Informe sin comentarios analizados', () => {
+  it('no incluye el apartado de redes sociales y renumera los siguientes', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [], brandProfile: bp })
+    const html = compHtml(m)
+    expect(html).not.toMatch(/Análisis de redes sociales/)
+    expect(html).toMatch(/<h2>4\. (Propuesta|Recomendaciones)/)
+    expect(html).not.toMatch(/<h2>8\./)
+  })
+})
