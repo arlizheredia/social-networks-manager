@@ -28,7 +28,7 @@ bun run build        # compila en dist/ con la base /social-networks-manager/
 bun run preview      # sirve dist/ en http://localhost:4173/social-networks-manager/
 ```
 
-Tecnologías: React 18, TypeScript, Vite 6, Tailwind CSS 4, React Router (rutas con `#`), Zustand e idb-keyval.
+Tecnologías: React 19 (con React Compiler), TypeScript, Vite 6, Tailwind CSS 4, React Router 7 (rutas con `#`), Zustand e idb-keyval.
 
 ## Publicar en GitHub Pages
 

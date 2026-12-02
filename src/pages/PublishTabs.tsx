@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router'
 import { Tabs } from '@/components/ui'
 import { usePublisher } from '@/features/publisher/store'
 import { activeGroups } from '@/features/publisher/logic'

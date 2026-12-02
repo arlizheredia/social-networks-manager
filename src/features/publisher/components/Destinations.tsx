@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { Button, Chip, Empty, Icon, confirmBox, toast } from '@/components/ui'
 import { fmtRelative } from '@/lib/util'
 import { usePublisher, SAFE } from '../store'

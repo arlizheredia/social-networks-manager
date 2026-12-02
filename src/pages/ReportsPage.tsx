@@ -1,8 +1,8 @@
 import { CompReportsTab } from '@/features/competition/components'
 import { checkAI } from '@/features/ai/guard'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from 'react'
 import { useFitHeight } from '@/lib/useFitHeight'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router'
 import { Banner, Button, Card, Chip, Dialog, Empty, Field, FullEditor, Icon, IconButton, Input, MenuItem, PageHead, Popover, Select, Tabs, Textarea, toast, confirmBox } from '@/components/ui'
 import { copyRich, copyText } from '@/lib/util'
 import { downloadHtml, downloadWord, printPdf, reportTextToHtml } from '@/lib/docexport'
@@ -22,11 +22,10 @@ function WhatsAppDialog({ m, open, onClose }: { m: ReportModel; open: boolean; o
   const prefs = usePrefs()
   const aiReady = useAI((s) => s.installed)
   const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, startAi] = useTransition()
   const sign = prefs.waSign || m.author
   useEffect(() => { if (open) setText(whatsappMessage(m, prefs.waTone) + (sign ? '\n\n— ' + sign : '')) }, [open, prefs.waTone, sign, m])
-  const ai = async () => {
-    setBusy(true)
+  const ai = () => startAi(async () => {
     try {
       const tone = { cercano: 'cercano y profesional, en forma impersonal (por ejemplo, «se revisaron»)', formal: 'formal, en forma impersonal (por ejemplo, «se revisaron»)', breve: 'muy breve (2 o 3 frases), en forma impersonal' }[prefs.waTone]
       const sys = 'Eres un especialista en comunicación y redes sociales. Escribes mensajes para WhatsApp en español, claros y humanos, para personas sin conocimientos técnicos. Usa lenguaje sencillo. Nunca uses términos técnicos como "índice neto", "puntos", "KPI" o porcentajes complicados: habla de cantidades de comentarios. No menciones la inteligencia artificial. No inventes datos. Usa *negrita* de WhatsApp con moderación y como mucho 3 emojis. Responde solo con el mensaje.'
@@ -37,8 +36,8 @@ function WhatsAppDialog({ m, open, onClose }: { m: ReportModel; open: boolean; o
       const base = whatsappMessage(m, 'cercano')
       if (!checkAI(t, { min: 60, source: base + ' ' + (sign || '') + ' informe comentarios redes sociales adjunta marca', grounded: 0.3 })) throw new Error('el texto redactado no corresponde al informe; se mantiene el mensaje con los datos.')
       setText(t); toast('Redactado con la IA. Revísalo antes de enviarlo.')
-    } catch (e) { toast('IA: ' + (e as Error).message) } finally { setBusy(false) }
-  }
+    } catch (e) { toast('IA: ' + (e as Error).message) }
+  })
   return (
     <Dialog open={open} onClose={onClose} title="Mensaje para WhatsApp" className="!w-[min(720px,calc(100vw-32px))]" icon={<Icon name="chat" className="text-success" />}
       actions={<><Button variant="text" icon="auto_awesome" disabled={!aiReady || busy} onClick={ai}>{busy ? 'Redactando…' : 'Redactar con IA'}</Button><Button variant="outlined" icon="open_in_new" onClick={() => window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')}>Abrir en WhatsApp</Button><Button icon="content_copy" onClick={async () => toast((await copyText(text)) ? 'Mensaje copiado: pégalo en WhatsApp junto al informe' : 'No se pudo copiar')}>Copiar mensaje</Button></>}>
@@ -66,11 +65,12 @@ function CommentsReport() {
   const [prog, setProg] = useState<string | null>(null)
   const [err, setErr] = useState('')
   const [wa, setWa] = useState(false)
-  useEffect(() => {
+  const pickFromUrl = useEffectEvent(() => {
     const t = params.get('t')
     const valid = (prefs.repSel || []).filter((id) => done.some((x) => x.id === id))
     setSel(new Set(t ? t.split(',').filter((id) => done.some((x) => x.id === id)) : valid))
-  }, [params, tracks.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  })
+  useEffect(() => { pickFromUrl() }, [params, tracks.length])
   // periodo de los COMENTARIOS (no de los seguimientos): por fecha del comentario o de su extracción
   const [rng, setRng] = useState<{ from: string; to: string; basis: 'comment' | 'extraction' }>({ from: '', to: '', basis: 'comment' })
   const dayAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -184,7 +184,9 @@ function DiffusionReport() {
   const [dirty, setDirty] = useState(false)
   useEffect(() => { setIds(new Set(entriesIn(lo, hi).map((h) => h.id))) }, [lo, hi, state.history.length])
   const regen = () => { setText(buildDiffusionRangeReport(lo, hi, [...ids], meta)); setDirty(false) }
-  useEffect(() => { if (!dirty) regen() }, [ids, rep.author, rep.client, lo, hi]) // eslint-disable-line react-hooks/exhaustive-deps
+  // el texto se rehace al cambiar la selección o el periodo, salvo que el usuario lo haya editado
+  const autoRegen = useEffectEvent(() => { if (!dirty) regen() })
+  useEffect(() => { autoRegen() }, [ids, rep.author, rep.client, lo, hi])
   const file = diffusionRangeFileName(lo, hi)
   // el texto ocupa el alto disponible: los botones quedan a 40 px del final de la ventana
   const areaRef = useRef<HTMLTextAreaElement>(null), actionsRef = useRef<HTMLDivElement>(null)

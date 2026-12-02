@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { collapseRows } from '@/lib/motion'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import { SkeletonList, Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, Select, Textarea, confirmBox, toast, FloatingWindow } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { copyText } from '@/lib/util'
@@ -27,14 +27,15 @@ function TrackDialog({ open, onClose, postIds, edit }: { open: boolean; onClose:
   const [add, setAdd] = useState('')
   const [limit, setLimit] = useState(prefs.fbLimit || 1500)
   const [noLimit, setNoLimit] = useState(!prefs.fbLimit)
-  useEffect(() => {
-    if (!open) return
+  // al abrir: el formulario empieza con el seguimiento que se edita o con las publicaciones elegidas
+  const reset = useEffectEvent(() => {
     setIds(edit ? edit.postIds : postIds)
     setName(edit ? edit.name : 'Seguimiento de comentarios')
     setAdd('')
     if (edit) { setNoLimit(!edit.fbLimit); setLimit(edit.fbLimit || 1500) }
     refreshSessions()
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  })
+  useEffect(() => { if (open) reset() }, [open])
   const sel = ids.map((id) => posts.find((p) => p.id === id)).filter((p): p is Post => !!p)
   const miss = ext ? missingAuth(sel) : []
   const save = async (start: boolean) => {

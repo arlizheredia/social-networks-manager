@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { HashRouter, Route, Routes, Navigate } from 'react-router-dom'
+import { HashRouter, Route, Routes, Navigate } from 'react-router'
 import { Layout } from './Layout'
 import { ConfirmHost, Loader } from '@/components/ui'
 import { startExtensionBridge } from '@/features/extension/bridge'

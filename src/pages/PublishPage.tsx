@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { PublishTabs } from './PublishTabs'
 import { Banner, Button, Card, CardHead, IconButton, Input, PageHead, Select, toast, confirmBox } from '@/components/ui'
 import { useExtension } from '@/features/extension/bridge'

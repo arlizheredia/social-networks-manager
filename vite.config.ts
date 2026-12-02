@@ -7,7 +7,9 @@ import { fileURLToPath, URL } from 'node:url'
 // En desarrollo (bun dev) se usa la raíz.
 export default defineConfig(({ command, isPreview }) => ({
   base: command === 'build' || isPreview ? '/social-networks-manager/' : '/',
-  plugins: [react(), tailwindcss()],
+  // React Compiler (React 19): memoriza componentes y valores automáticamente, sin useMemo/useCallback a mano;
+  // los componentes que no cumplan las reglas de React se dejan tal cual
+  plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   worker: { format: 'es' },
   build: { target: 'es2022', sourcemap: false },

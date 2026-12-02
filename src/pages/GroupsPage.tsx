@@ -6,7 +6,7 @@ import { cn } from '@/lib/cn'
 import { copyText, download, fmtRelative } from '@/lib/util'
 import { downloadWord, printPdf, reportTextToHtml } from '@/lib/docexport'
 import { initials, normGroupUrl } from '@/features/publisher/fb'
-import { setPub, usePublisher } from '@/features/publisher/store'
+import { setPub, usePublisher, getPub } from '@/features/publisher/store'
 import { allTags, computeSel, saveSel } from '@/features/publisher/logic'
 import { analyzeImport, applyImport, deleteGroups, groupsByTag, NO_TAG, normTag, setGroupTag, upsertGroup } from '@/features/publisher/groups'
 import { buildGroupsReport, type GroupScope } from '@/features/publisher/report'
@@ -185,7 +185,7 @@ export default function GroupsPage() {
   const ids = [...checked].filter((id) => groups.some((g) => g.id === id))
   const setActive = (idsOn: string[], on: boolean) => {
     setPub((s) => ({ groups: s.groups.map((g) => (idsOn.includes(g.id) ? { ...g, active: on } : g)) }))
-    if (on) { const sel = computeSel(usePublisherState()); idsOn.forEach((i) => sel.add(i)); saveSel(sel) }
+    if (on) { const sel = computeSel(getPub()); idsOn.forEach((i) => sel.add(i)); saveSel(sel) }
   }
   const del = async (dids: string[]) => {
     await collapseRows(dids)
@@ -306,4 +306,3 @@ export default function GroupsPage() {
   )
 }
 
-const usePublisherState = usePublisher.getState

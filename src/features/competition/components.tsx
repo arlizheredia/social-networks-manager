@@ -1,6 +1,6 @@
 /** Componentes de la sección Competencia: vista del informe, fichas de competidores, perfil de la marca e historial. */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router'
 import { collapseRows } from '@/lib/motion'
 import { Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, Switch, Textarea, confirmBox, toast, SkeletonList } from '@/components/ui'
 import { copyRich } from '@/lib/util'
@@ -366,11 +366,13 @@ export const evolutionView = (aid: string, provinces: Province[], rs: SavedCompR
 export function useLiveView(view: CompView | null, setView: (v: CompView | null) => void) {
   const list = useCompHistory((s) => s.list)
   const analyses = useCompetition((s) => s.analyses)
-  useEffect(() => {
+  // solo cuando cambia el historial; la vista y los análisis se leen en su valor actual
+  const follow = useEffectEvent(() => {
     if (!view) return
     if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model !== view.model) setView(reportView(r)) }
     else if (view.aid) { const a = analyses.find((x) => x.id === view.aid); if (a) { const v = evolutionView(a.id, a.provinces, runsOf(list, a)); if (v.html !== view.html) setView(v) } }
-  }, [list]) // eslint-disable-line react-hooks/exhaustive-deps
+  })
+  useEffect(() => { follow() }, [list])
 }
 
 /* ---------- Historial ---------- */

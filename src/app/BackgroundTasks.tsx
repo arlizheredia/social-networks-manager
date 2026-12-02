@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router'
 import { Icon, toast } from '@/components/ui'
 import { showRun, startRun, useRun, type RunState } from '@/features/publisher/run'
 import { usePublisher } from '@/features/publisher/store'

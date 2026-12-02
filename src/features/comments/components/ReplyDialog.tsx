@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { Banner, Button, Dialog, Field, Icon, IconButton, Input, Switch, Textarea, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { copyText } from '@/lib/util'
@@ -55,7 +55,9 @@ export function ReplyDialog({ queue, start, onClose }: { queue: Comment[]; start
   const c = queue[i]
   const opts = c ? [...prefs.replies].filter((r) => !q || normName(r.title + ' ' + r.text).includes(normName(q))).sort((a, b) => suggestScore(b, c) - suggestScore(a, c)) : []
   const quick = c ? quickReplies(c) : []
-  useEffect(() => { if (c) { setSel(null); setText(quickReplies(c)[0] || '') } }, [c?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // al pasar a otro comentario: la primera respuesta sugerida (con los datos de ese comentario)
+  const startReply = useEffectEvent(() => { if (c) { setSel(null); setText(quickReplies(c)[0] || '') } })
+  useEffect(() => { startReply() }, [c?.id])
   if (!c) return null
   const final = () => { let t = text.trim(); if (c.platform !== 'facebook' && mention) { const u = '@' + c.authorName.replace(/^@/, ''); if (!t.startsWith(u)) t = u + ' ' + t } return t }
   /** Pasa al siguiente; en el último se queda abierto: solo el usuario cierra el diálogo. */

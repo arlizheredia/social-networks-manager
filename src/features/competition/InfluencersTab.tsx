@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { BrandIcon, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Select, Textarea, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { collapseRows } from '@/lib/motion'
@@ -29,16 +29,18 @@ export function InfluencersTab() {
   const [measure, setMeasure] = useState<Influencer | null>(null)
   const [editing, setEditing] = useState<Influencer | null>(null)
   const [imp, setImp] = useState(false)
-  const [addUrl, setAddUrl] = useState(''), [adding, setAdding] = useState(false)
-  const addOne = async (u = addUrl) => {
+  const [addUrl, setAddUrl] = useState(''), [adding, startAdd] = useTransition()
+  const addOne = (u = addUrl) => {
     if (!u.trim()) return
-    setAdding(true)
-    try { const x = await addInfluencerByUrl(u, { provinces, brand: brandName(), rivals: competitors.map((c) => c.name) }); setAddUrl(''); setStatus('activos'); toast(`«${displayName(x)}» añadido (${x.score} pts)`, 'person_add') }
-    catch (e) { toast((e as Error).message) } finally { setAdding(false) }
+    startAdd(async () => {
+      try { const x = await addInfluencerByUrl(u, { provinces, brand: brandName(), rivals: competitors.map((c) => c.name) }); setAddUrl(''); setStatus('activos'); toast(`«${displayName(x)}» añadido (${x.score} pts)`, 'person_add') }
+      catch (e) { toast((e as Error).message) }
+    })
   }
   const sum = lastSearch?.summary
-  const prefs = usePrefs(), brandProfile = useCompetition((s) => s.brand)
-  const goal = useMemo(() => objective(), [prefs.report, brandProfile]) // eslint-disable-line react-hooks/exhaustive-deps
+  // se vuelve a pintar al cambiar los ajustes de informes o la ficha de la marca; objective() ya guarda su resultado
+  usePrefs((p) => p.report); useCompetition((s) => s.brand)
+  const goal = objective()
   // solo personas: al abrir, los negocios y medios guardados se quitan de la lista
   useEffect(() => { reclassifyAll() }, [])
   // provincias de los análisis (o todo el oriente)
@@ -299,7 +301,7 @@ const contactLines = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT_TXT[
 function EditDialog({ x, onClose }: { x: Influencer | null; onClose: () => void }) {
   const ext = useExtension((s) => s.publisher)
   const [f, setF] = useState({ name: '', followers: '', provinces: [] as Province[], diaspora: false, category: '', bio: '', contacts: '', notes: '' })
-  const [busy, setBusy] = useState(false)
+  const [busy, startRead] = useTransition()
   const init = useRef(f)
   const load = (y: Influencer) => { const v = { name: displayName(y), followers: y.followers == null ? '' : String(y.followers), provinces: [...y.provinces], diaspora: y.diaspora, category: y.category || '', bio: y.bio || '', contacts: contactLines(y), notes: y.notes === 'Añadido a mano.' ? '' : y.notes || '' }; init.current = v; setF(v) }
   useEffect(() => { if (x) load(x) }, [x])
@@ -325,11 +327,10 @@ function EditDialog({ x, onClose }: { x: Influencer | null; onClose: () => void 
     toast(y ? `Perfil de «${displayName(y)}» actualizado (${y.score} pts)` : 'El influencer ya no está en la lista', 'check')
     onClose()
   }
-  const reread = async (reset = false) => {
-    setBusy(true)
+  const reread = (reset = false) => startRead(async () => {
     try { const y = await refreshInfluencer(x.id, { reset }); load(y); toast(`Perfil de «${displayName(y)}» leído de nuevo${reset ? ' (sin las correcciones)' : ''}`, 'refresh') }
-    catch (e) { toast((e as Error).message) } finally { setBusy(false) }
-  }
+    catch (e) { toast((e as Error).message) }
+  })
   const togg = (p: Province) => setF({ ...f, provinces: f.provinces.includes(p) ? f.provinces.filter((q) => q !== p) : [...f.provinces, p] })
   return (
     <Dialog open={!!x} onClose={onClose} wide title={`Actualizar el perfil de ${displayName(x)}`} icon={<Icon name="manage_accounts" className="text-primary" />}

@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import { Button, FloatingWindow, Icon, IconButton, toast } from '@/components/ui'
 import { analysisName, setRun, useCompRun, useCompetition } from './store'
 import { RunProgress } from './RunProgress'

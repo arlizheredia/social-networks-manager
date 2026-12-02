@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes } from 'react'
+import type { ComponentProps } from 'react'
 import { cn } from '@/lib/cn'
 import { Icon } from './Icon'
 
@@ -18,19 +18,16 @@ const sizes: Record<Size, string> = {
   lg: 'h-12 px-6 text-[15px] gap-2 [&_.ms]:text-[20px]',
 }
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+/** Con React 19, `ref` es una prop más (sin forwardRef). */
+export interface ButtonProps extends ComponentProps<'button'> {
   variant?: Variant
   size?: Size
   icon?: string
 }
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'filled', size = 'md', icon, className, children, type = 'button', ...rest },
-  ref,
-) {
+export function Button({ variant = 'filled', size = 'md', icon, className, children, type = 'button', ...rest }: ButtonProps) {
   return (
     <button
-      ref={ref}
       type={type}
       className={cn(
         'inline-flex max-w-full shrink-0 items-center justify-center rounded-full font-medium whitespace-nowrap transition-[background,box-shadow,transform] duration-150 active:scale-[.97] disabled:cursor-not-allowed disabled:active:scale-100',
@@ -45,11 +42,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {typeof children === 'string' ? <span className="min-w-0 truncate">{children}</span> : children}
     </button>
   )
-})
+}
 
 export function IconButton({
   icon, label, className, active, size = 'md', ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: string; label: string; active?: boolean; size?: 'sm' | 'md' }) {
+}: ComponentProps<'button'> & { icon: string; label: string; active?: boolean; size?: 'sm' | 'md' }) {
   return (
     <button
       type="button"

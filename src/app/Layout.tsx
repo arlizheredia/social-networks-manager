@@ -1,7 +1,7 @@
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { Suspense, useEffect, useState } from 'react'
 import { cn } from '@/lib/cn'
-import { Icon, IconButton, Loader, Toaster } from '@/components/ui'
+import { ErrorBoundary, Icon, IconButton, Loader, Toaster } from '@/components/ui'
 import { useSettings } from '@/store/settings'
 import { NAV } from './nav'
 import { AIStatusChip } from '@/features/ai/AIStatusChip'
@@ -81,9 +81,12 @@ export function Layout() {
                 <div><b className="font-medium">Sin conexión a Internet.</b> Tu trabajo está guardado; publicar y obtener comentarios esperará a que vuelva la conexión.</div>
               </div>
             )}
-            <Suspense fallback={<Loader />}>
-              <div key={pathname.split('/')[1] + '|' + pathname} className="anim-page"><Outlet /></div>
-            </Suspense>
+            {/* cada sección con su propio control de errores: al cambiar de sección se empieza de cero */}
+            <ErrorBoundary key={pathname.split('/')[1]}>
+              <Suspense fallback={<Loader />}>
+                <div key={pathname.split('/')[1] + '|' + pathname} className="anim-page"><Outlet /></div>
+              </Suspense>
+            </ErrorBoundary>
           </div>
         </main>
       </div>

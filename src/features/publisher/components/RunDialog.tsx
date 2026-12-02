@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useEffectEvent, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { Button, FloatingWindow, Icon, IconButton, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { copyText, download } from '@/lib/util'
@@ -117,6 +117,7 @@ function Assisted({ R, e }: { R: RunState; e: HistoryEntry }) {
 }
 
 function Auto({ R, e }: { R: RunState; e: HistoryEntry }) {
+  const autoTest = usePublisher((s) => s.settings.autoTest)
   const p = autoPct(R, e)
   const now = useNow()
   const it = e.items[R.idx]
@@ -142,7 +143,7 @@ function Auto({ R, e }: { R: RunState; e: HistoryEntry }) {
     <div>
       <div className="mb-3 flex items-center gap-3">
         <div className="grid size-12 shrink-0 place-items-center rounded-full bg-primary-container font-medium text-on-primary-container">{initials(it?.name || '')}</div>
-        <div className="min-w-0"><div className="text-xs text-text-2">Grupo {R.idx + 1} de {e.items.length} · {usePublisher.getState().settings.autoTest ? <b>modo prueba</b> : 'publicación automática'}</div><h3 className="truncate text-xl">{it?.name}</h3></div>
+        <div className="min-w-0"><div className="text-xs text-text-2">Grupo {R.idx + 1} de {e.items.length} · {autoTest ? <b>modo prueba</b> : 'publicación automática'}</div><h3 className="truncate text-xl">{it?.name}</h3></div>
       </div>
       {R.retry && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-warn-container p-3 text-warn">
@@ -189,7 +190,9 @@ function Summary({ e }: { e: HistoryEntry }) {
   const groups = usePublisher((x) => x.groups)
   const noPost = [...new Set(F.filter((i) => reasonOf(i.error) === 'el grupo no permite publicar').map((i) => i.gid))].filter((gid) => groups.some((g) => g.id === gid))
   const same = !!(draft.text || draft.url) && draft.text === e.text && (parseFbUrl(draft.url).url || '') === e.url
-  useEffect(() => { if (same && st.clearAfter === 'always') clearForm() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // al terminar: se vacía el formulario si así se configuró (se lee el valor actual, sin repetirlo al cambiar)
+  const clearIfDone = useEffectEvent(() => { if (same && st.clearAfter === 'always') clearForm() })
+  useEffect(() => { clearIfDone() }, [])
   useEffect(() => { document.title = 'Social Networks Manager' }, [])
   return (
     <div className="flex flex-col items-center gap-3 py-4 text-center">

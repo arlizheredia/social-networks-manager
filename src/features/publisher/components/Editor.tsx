@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import { checkAI } from '@/features/ai/guard'
 import { Icon, IconButton, MenuItem, Popover, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
@@ -15,7 +15,6 @@ export function Editor() {
   const templates = usePublisher((s) => s.templates)
   const aiReady = useAI((s) => s.installed)
   const ref = useRef<HTMLTextAreaElement>(null)
-  const [aiBusy, setAiBusy] = useState(false)
   const [undo, setUndo] = useState<string | null>(null)
   const setText = (t: string) => setPub((s) => ({ draft: { ...s.draft, text: t } }))
 
@@ -32,10 +31,11 @@ export function Editor() {
   }
   const n = [...text].length
 
-  const improve = async () => {
+  // transición asíncrona (React 19): aiBusy dura lo que tarda la IA, sin estado manual
+  const [aiBusy, startAi] = useTransition()
+  const improve = () => {
     if (!text.trim()) { toast('Escribe primero un texto para mejorarlo'); return }
-    setAiBusy(true)
-    try {
+    startAi(async () => { try {
       const out = await withTask('Mejorando el texto', (p) => generate(
         'Eres un experto en redes sociales. Mejoras textos para publicar en grupos de Facebook en español: claros, cercanos y atractivos, sin exagerar. Conserva EXACTAMENTE las variables entre llaves como {grupo}, {fecha} y {enlace}, los enlaces y los datos (precios, teléfonos, fechas). No inventes información. Máximo 3 emojis. Responde solo con el texto final.',
         `Mejora este texto para publicarlo en grupos de Facebook:\n\n${text}`, { onProgress: p, maxTokens: 380 }))
@@ -49,8 +49,7 @@ export function Editor() {
       setText(clean)
       toast('Texto mejorado con la IA. Revísalo; puedes deshacerlo con ↶.', 'auto_awesome')
       setUndo(old)
-    } catch (e) { toast('IA: ' + (e as Error).message) }
-    finally { setAiBusy(false) }
+    } catch (e) { toast('IA: ' + (e as Error).message) } })
   }
   return (
     <div className="overflow-hidden rounded-2xl border border-outline focus-within:border-primary focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-primary">

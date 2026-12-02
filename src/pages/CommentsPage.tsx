@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router'
 import { Button, Chip, IconButton, MenuItem, PageHead, Popover, Tabs, toast } from '@/components/ui'
 import { copyText } from '@/lib/util'
 import { TrackingPanel } from '@/features/comments/components/Tracking'

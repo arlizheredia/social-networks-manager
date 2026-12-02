@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link } from 'react-router'
 import { Empty, Icon, Input, PageHead } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { HELP, HELP_CATS } from './help'

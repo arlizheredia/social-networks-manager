@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { Icon } from './Icon'
 
@@ -14,23 +14,22 @@ export function Field({ label, hint, children, className, htmlFor }: { label?: R
   )
 }
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { icon?: string; trail?: ReactNode }>(
-  function Input({ icon, trail, className, ...rest }, ref) {
-    return (
-      <div className="relative flex items-center">
-        {icon && <Icon name={icon} className="pointer-events-none absolute left-3 !text-[20px] text-text-2" />}
-        <input ref={ref} className={cn(base, 'h-12', icon && 'pl-10', trail && 'pr-28', className)} {...rest} />
-        {trail && <div className="absolute right-1.5 flex items-center gap-0.5">{trail}</div>}
-      </div>
-    )
-  },
-)
+/** Campo de texto. Con React 19 `ref` llega como una prop más y se pasa al <input> con el resto. */
+export function Input({ icon, trail, className, ...rest }: ComponentProps<'input'> & { icon?: string; trail?: ReactNode }) {
+  return (
+    <div className="relative flex items-center">
+      {icon && <Icon name={icon} className="pointer-events-none absolute left-3 !text-[20px] text-text-2" />}
+      <input className={cn(base, 'h-12', icon && 'pl-10', trail && 'pr-28', className)} {...rest} />
+      {trail && <div className="absolute right-1.5 flex items-center gap-0.5">{trail}</div>}
+    </div>
+  )
+}
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cn(base, 'min-h-28 resize-y py-3 leading-6', className)} {...rest} />
-})
+export function Textarea({ className, ...rest }: ComponentProps<'textarea'>) {
+  return <textarea className={cn(base, 'min-h-28 resize-y py-3 leading-6', className)} {...rest} />
+}
 
-export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ className, children, ...rest }: ComponentProps<'select'>) {
   return (
     <select className={cn(base, 'snm-select h-10 cursor-pointer pr-10', className)} {...rest}>
       {children}

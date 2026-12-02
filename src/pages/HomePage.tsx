@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router'
 import { Banner, Button, Card, CardHead, CountUp, Icon, SkeletonList } from '@/components/ui'
 import { ColumnChart } from '@/components/charts/Charts'
 import { setPub, usePublisher } from '@/features/publisher/store'

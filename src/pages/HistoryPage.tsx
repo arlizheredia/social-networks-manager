@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { collapseRows } from '@/lib/motion'
 import { ymd } from '@/features/publisher/report'
 import { CompHistoryTab } from '@/features/competition/components'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router'
 import { Button, Card, Empty, Icon, IconButton, Input, PageHead, Tabs, confirmBox, toast, SkeletonList } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { fmtDate, fmtRelative } from '@/lib/util'
@@ -147,7 +147,8 @@ export default function HistoryPage() {
   const [params] = useSearchParams()
   const fromUrl = (): 'pub' | 'seg' | 'comp' => (params.get('tab') === 'seg' ? 'seg' : params.get('tab') === 'comp' ? 'comp' : 'pub')
   const [tab, setTab] = useState<'pub' | 'seg' | 'comp'>(fromUrl())
-  useEffect(() => { if (params.get('tab')) setTab(fromUrl()) }, [params]) // eslint-disable-line react-hooks/exhaustive-deps
+  const syncTab = useEffectEvent(() => { if (params.get('tab')) setTab(fromUrl()) })
+  useEffect(() => { syncTab() }, [params])
   const pend = usePublisher((s) => s.history.filter((h) => h.items.some((i) => i.status === 'pending')).length)
   return (
     <div>

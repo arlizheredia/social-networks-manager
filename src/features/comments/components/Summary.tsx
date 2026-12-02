@@ -47,10 +47,9 @@ export function Summary({ list, platform, onSearch }: { list: Comment[]; platfor
   }, [list])
 
   // Serie de actividad: por periodo (con media móvil) o acumulada
-  let run = 0
-  const series = act.buckets.map((b) => {
-    run += b.n
-    return { label: b.label, value: cum ? run : b.n, line: cum ? undefined : +b.avg.toFixed(2), extra: [{ label: 'positivos', value: fmtNum(b.pos) }, { label: 'negativos', value: fmtNum(b.neg) }] }
+  const totals = act.buckets.reduce<number[]>((a, b) => [...a, (a[a.length - 1] || 0) + b.n], [])
+  const series = act.buckets.map((b, i) => {
+    return { label: b.label, value: cum ? totals[i] : b.n, line: cum ? undefined : +b.avg.toFixed(2), extra: [{ label: 'positivos', value: fmtNum(b.pos) }, { label: 'negativos', value: fmtNum(b.neg) }] }
   })
   const trendTxt = act.trend
     ? act.trend.dir === 'up' ? `Tendencia al alza: +${act.trend.pct} % al final del periodo frente al inicio.`
