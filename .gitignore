@@ -5,3 +5,7 @@ dist
 .env*
 .claude/settings.local.json
 *.tsbuildinfo
+
+# Investigaciones y sus informes (solo locales)
+/reports/
+/research_notes/
