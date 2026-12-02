@@ -164,6 +164,28 @@ export const deleteCompetitor = (id: string) => setComp((s) => { const c = s.com
 
 /** Borra todas las fichas de competidores y los descartados; la próxima búsqueda en Internet empieza de cero. */
 export const clearCompetitors = () => setComp({ competitors: [], ignored: [], lastWeb: null })
+/**
+ * Guarda la lista que produjo un proceso largo (actualizar un análisis, buscar en Internet) sin pisar lo que el usuario
+ * hizo mientras tanto: los confirmados siguen confirmados, lo corregido a mano se conserva, lo eliminado o descartado no
+ * vuelve y las fichas creadas entretanto se mantienen. `base` es la lista con la que empezó el proceso.
+ */
+export function commitCompetitors(list: Competitor[], base: Competitor[]) {
+  setComp((s) => {
+    const baseIds = new Set(base.map((c) => c.id)), cur = new Map(s.competitors.map((c) => [c.id, c]))
+    const ign = new Set(s.ignored.map((x) => cleanName(x).toLowerCase()))
+    const out = list
+      .filter((c) => !(baseIds.has(c.id) && !cur.has(c.id))) // eliminada durante el proceso
+      .filter((c) => !(c.status !== 'confirmado' && !cur.get(c.id) && ign.has(cleanName(c.name).toLowerCase()))) // descartada
+      .map((c) => {
+        const u = cur.get(c.id)
+        if (!u) return c
+        const man = u.manual || []
+        return { ...c, ...Object.fromEntries(man.map((k) => [k, (u as unknown as Record<string, unknown>)[k]])), manual: man, status: u.status === 'confirmado' || c.status === 'confirmado' ? 'confirmado' as const : c.status, verifiedAt: u.verifiedAt ?? c.verifiedAt }
+      })
+    s.competitors.forEach((c) => { if (!baseIds.has(c.id) && !out.some((x) => x.id === c.id)) out.push(c) }) // creada durante el proceso
+    return { competitors: out }
+  })
+}
 export const confirmCompetitor = (id: string) => setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, status: 'confirmado' as const } : c)) }))
 
 /* ---------- Estado de los procesos en curso ----------

@@ -12,7 +12,7 @@ import { influencersStale, searchInfluencers } from './influencers'
 import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
-import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setComp, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport } from './store'
+import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const setStep = (v: string | null, p?: number) => setRun((st) => ({ step: v, pct: v == null ? 0 : p == null ? st.pct : Math.max(st.pct, Math.min(99, Math.round(p))) }))
@@ -47,7 +47,7 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     // comentarios desde el inicio del análisis hasta hoy, de los seguimientos con actividad en ese periodo
     const lo = a.since, hi = ymd(Date.now())
     const tids = tracksInRange(lo, hi).map((t) => t.id)
-    const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p), onCompetitors: (list) => setComp({ competitors: list }) })
+    const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p), onCompetitors: (list) => commitCompetitors(list, cs) })
     await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
     setRun({ done: { id: a.id, at: Date.now(), model: m } })
     const fc = m.fichas?.created.length || 0
@@ -89,7 +89,7 @@ export async function refreshReports() {
     setStep(`${label}…`, 0)
     try {
       const m = await buildCompetitionModel({ from: last.from, to: last.to, provinces: a.provinces, tids: tracksInRange(last.from, last.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo,
-        onStep: (x, p) => setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p), onCompetitors: (list) => setComp({ competitors: list }) })
+        onStep: (x, p) => setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p), onCompetitors: (list) => commitCompetitors(list, competitors) })
       await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
       // si ese informe estaba abierto tras su actualización, se muestra el nuevo
       if (useCompRun.getState().model === old) setRun({ model: m })
