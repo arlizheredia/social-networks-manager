@@ -219,9 +219,12 @@ async function renderedText(url, wait = 1200) {
 /* Lee hasta `limit` páginas a partir de `seeds`, siguiendo solo enlaces internos relevantes de los orígenes permitidos. */
 async function crawl(seeds, allowed, limit, label, render = true, force = false, wait = 1200) {
   const queue = [...seeds], seen = new Set(), pages = [];
+  // la misma página en otro idioma (/en/shop… y /es/shop…) cuenta una sola vez
+  const pkey = (u) => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + x.pathname.replace(/^\/(en|es|en_US|es_ES|fr|pt)(?=\/|$)/i, '').replace(/\/$/, '') + x.search; } catch { return u; } };
   while (queue.length && pages.length < limit) {
     const url = queue.shift();
-    if (seen.has(url)) continue;
+    if (seen.has(url) || seen.has(pkey(url))) continue;
+    seen.add(pkey(url));
     seen.add(url);
     progress(`Leyendo ${label || new URL(url).hostname}${new URL(url).pathname} (${pages.length + 1})…`);
     let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url, pmeta = null;
@@ -242,8 +245,12 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     const hrefs = html ? [...html.matchAll(/href=["'](https?:\/\/(?:www\.)?(?:instagram\.com|tiktok\.com|youtube\.com|t\.me)\/[^"'?#\s]+)/gi)].map((m) => ({url: m[1]})) : [];
     const social = [...new Set([...(links || []), ...hrefs].map((l) => l.url).filter((h) => /^https?:\/\/(www\.)?(instagram\.com\/[\w.]{2,30}\/?$|tiktok\.com\/@[\w.]{2,30}\/?$|youtube\.com\/@[\w.-]{2,40}\/?$|t\.me\/[\w]{3,40}\/?$)/i.test(h.split('?')[0])))].slice(0, 150);
     if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {})});
+    // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
+    const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 1 : 2; };
     links.filter((l) => { try { return allowed.has(new URL(l.url).origin) && SITE_KEYS.test(l.url + ' ' + l.label); } catch { return false; } })
-      .map((l) => l.url).filter((u) => !seen.has(u) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(u)).slice(0, 12).forEach((u) => { if (!queue.includes(u)) queue.push(u); });
+      .filter((l) => !seen.has(l.url) && !seen.has(pkey(l.url)) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(l.url)).slice(0, 40)
+      .sort((a, b) => rank(a) - rank(b)).slice(0, 12).forEach((l) => { if (!queue.includes(l.url) && !queue.some((q) => pkey(q) === pkey(l.url))) queue.push(l.url); });
+    queue.sort((a, b) => (seeds.includes(a) ? -1 : 0) - (seeds.includes(b) ? -1 : 0) || rank({url: a, label: ''}) - rank({url: b, label: ''}));
   }
   return pages;
 }

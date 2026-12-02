@@ -255,7 +255,7 @@ export async function researchOnWeb(opts: {
   // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
   const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
   const sites = [
-    ...(brandOrigins.length ? [{ key: 'brand', urls: brandOrigins.slice(0, 2), per: 3 }] : []),
+    ...(brandOrigins.length || opts.brandProfile.catalogUrls?.length ? [{ key: 'brand', urls: [...(opts.brandProfile.catalogUrls || []).slice(0, 3), ...brandOrigins.slice(0, 2)], per: 6 }] : []),
     ...fresh.map((c) => ({ key: c.domain, urls: [c.url], per: 1 })),
     ...withSite.map((c) => ({ key: 'id:' + c.id, urls: [c.url], per: 1 })),
   ]

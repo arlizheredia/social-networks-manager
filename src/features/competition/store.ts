@@ -64,6 +64,8 @@ export interface BrandProfile {
   publicPrices: boolean
   reviews: string
   /** Sitio online de la marca (configuración inicial): de aquí se detecta la ficha. */
+  /** Páginas del catálogo de la marca (p. ej. la de combos): se leen siempre al actualizar. */
+  catalogUrls?: string[]
   urls?: string[]
   /** Resumen de la propuesta de la marca (IA, a partir del sitio). */
   summary?: string

@@ -232,6 +232,14 @@ function BrandCard({ brand }: { brand: string }) {
             if (origin !== b.urls?.[0]) { setComp({ brand: { ...b, urls: [origin, ...(b.urls || []).filter((u) => u !== origin)], site: null } }); toast('Sitio guardado: se medirá en la próxima actualización con búsqueda en Internet') }
           }} />
       </Field>
+      <Field label="Página de combos o catálogo" hint={`Opcional: la dirección donde ${brand} muestra sus combos con precio (p. ej. https://tumarca.com/shop/category/combos). Se lee siempre al actualizar; si se deja vacía, se buscan las páginas de combos desde la portada.${b.combos?.length ? ` Combos detectados: ${b.combos.length}${b.combos.length ? ` (desde ${Math.min(...b.combos.map((c) => c.price))} ${b.combos[0].currency})` : ''}.` : ''}`}>
+        <Input type="url" placeholder="https://…/combos" defaultValue={(b.catalogUrls || []).join(' ')} key={(b.catalogUrls || []).join(' ')}
+          onBlur={(e) => {
+            const list = e.target.value.split(/[\s,]+/).filter(Boolean).map((v) => { try { return new URL(/^https?:\/\//.test(v) ? v : 'https://' + v).href } catch { return '' } })
+            if (list.some((u) => !u)) { toast('Escribe una dirección válida, p. ej. https://tumarca.com/shop/category/combos'); return }
+            if (list.join(' ') !== (b.catalogUrls || []).join(' ')) { setComp({ brand: { ...b, catalogUrls: list } }); toast(list.length ? 'Página de combos guardada: se leerá en la próxima actualización con búsqueda en Internet' : 'Página de combos quitada') }
+          }} />
+      </Field>
       <div className="mb-5"><WebResearch /></div>
       {!!b.pages?.length && (
         <details className="mb-4 rounded-2xl border border-outline-2 px-4 py-2 text-sm">

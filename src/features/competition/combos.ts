@@ -84,7 +84,7 @@ export function extractCombos(text: string, url = ''): Combo[] {
     const at = sent.search(COMBO_WORD)
     let name = (at > 25 ? sent.slice(at) : sent).split(/(?:\s[-–|·:]\s|\$|\d+(?:[.,]\d+)?\s*(?:usd|eur|mlc|dolares|dólares)|este combo|contiene|incluye)/i)[0]
     let prev = ''
-    while (prev !== name) { prev = name; name = name.replace(/\s*\b(precio|desde|solo|a|en|por|de|sale|salen|cuesta|cuestan|vale|valen|el|la|los|las|un|una|y|es|son|con|al)\s*$/i, '').replace(/[\s,:;(–—-]+$/, '').trim() }
+    while (prev !== name) { prev = name; name = name.replace(/(?:^|\s+)(precio|desde|solo|a|en|por|de|sale|salen|cuesta|cuestan|vale|valen|el|la|los|las|un|una|y|es|son|con|al)\s*$/i, '').replace(/[\s,:;(–—-]+$/, '').trim() }
     name = name.replace(/^(el|la|los|las|un|una|nuestro|nuestra)\s+/i, '')
     name = (name.charAt(0).toUpperCase() + name.slice(1)).slice(0, 70)
     if (name.length < 4) continue
@@ -102,7 +102,8 @@ export function extractCombos(text: string, url = ''): Combo[] {
     // el total nunca es menor que la suma del contenido («Combo Cárnico (carne de res 5 lb, pollo 5 lb)» → 10 lb)
     const weightLb = Math.round(Math.max(explicit ? toLb(parseFloat(explicit[1].replace(',', '.')), explicit[2]) : 0, summed) * 10) / 10
     const perLb = weightLb >= 3 && pr.currency === 'USD' ? Math.round((pr.value / weightLb) * 100) / 100 : null
-    if (!items.some((i) => isFood(i.product)) && !FOOD_NAME.test(nn)) continue
+    // en la página de combos del sitio («/shop/category/combos-25») todos son combos aunque el nombre no diga de qué
+    if (!items.some((i) => isFood(i.product)) && !FOOD_NAME.test(nn) && !/combo/i.test(url)) continue
     if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url })
   }
   return out.slice(0, 20)
@@ -112,7 +113,7 @@ export function extractCombos(text: string, url = ''): Combo[] {
 export function validCombo(c: Combo) {
   const nn = normL(c.name)
   if (NOT_COMBO.test(nn) || (c.name.match(/,/g) || []).length >= 2 || /\betc\.?$/i.test(c.name)) return false
-  return c.items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn)
+  return c.items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn) || /combo/i.test(c.url || '')
 }
 
 /** Productos más frecuentes en un conjunto de combos (en cuántos combos aparece cada uno). */
