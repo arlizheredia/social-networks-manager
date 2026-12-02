@@ -201,7 +201,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
                   {!isRun && (it.status === 'error' || it.status === 'done') && <IconButton size="sm" icon="refresh" label="Reintentar" onClick={() => retryItem(t, id)} />}
                   {!isRun && (it.status === 'error' || it.status === 'pending') && <IconButton size="sm" icon="skip_next" label="Omitir" onClick={() => skipItem(t, id)} />}
                   {(it.status === 'error' || (it.status === 'done' && !!it.total && (it.count || 0) < it.total)) && !!it.diag && <IconButton size="sm" icon="bug_report" label={it.status === 'error' ? 'Copiar diagnóstico' : `Faltan comentarios (${it.count || 0} de ${it.total}): copiar diagnóstico`} onClick={async () => toast((await copyText(JSON.stringify({ url: p?.url, error: it.error, extraidos: it.count, totalFacebook: it.total, diag: it.diag }, null, 2))) ? 'Diagnóstico copiado' : 'No se pudo copiar')} />}
-                  {p && <a href={p.url} target="_blank" rel="noopener" aria-label="Abrir publicación" className="text-text-2"><Icon name="open_in_new" className="!text-[18px]" /></a>}
+                  {p && <a href={p.url} target="_blank" rel="noopener" aria-label="Abrir publicación" title="Abrir publicación" className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-text-2 no-underline transition-colors hover:bg-text/8"><Icon name="open_in_new" className="!text-[18px]" /></a>}
                 </div>
               )
             })}
