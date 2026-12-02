@@ -334,9 +334,12 @@ export async function buildCompetitionModel(opts: {
   const inEast = (c: Competitor) => c.provinces.some((p) => (PROVINCES as readonly string[]).includes(p)) || NATIONAL.test(normL(`${c.coverage} ${c.model}`))
   const comboOwners = [...comps.map((c) => ({ c, kind: 'competidor' as const })), ...pendingWeb.map((c) => ({ c, kind: 'por confirmar' as const }))]
   const outEast = comboOwners.filter(({ c }) => !inEast(c) && withPrices(c.combos, c.prices).length).map(({ c }) => c.name)
+  // su sitio dice que sus combos solo se entregan fuera del oriente (p. ej. «solo en La Habana»): tampoco entran
+  const outArea = comboOwners.filter(({ c }) => inEast(c) && (c.combos || []).some((x) => x.area === 'fuera')).map(({ c }) => c.name)
+  const eastList = (c: Competitor) => withPrices(c.combos, c.prices).filter((x) => x.area !== 'fuera' && !outArea.includes(c.name))
   const owners: { who: string; kind: CombosInfo['cheapest'][number]['kind']; list: Combo[] }[] = [
     { who: brand, kind: 'marca' as const, list: withPrices(bp.combos, bp.prices || []) },
-    ...comboOwners.filter(({ c }) => inEast(c)).map(({ c, kind }) => ({ who: c.name, kind, list: withPrices(c.combos, c.prices) })),
+    ...comboOwners.filter(({ c }) => inEast(c)).map(({ c, kind }) => ({ who: c.name, kind, list: eastList(c) })),
   ].filter((o) => o.list.length)
   const usd = (l: Combo[]) => l.filter((c) => c.currency === 'USD' && c.price >= 10)
   // el combo de entrada es el más barato de cada uno, sea de comida, de aseo o de cuidado personal (todos son combos que vende)
@@ -351,7 +354,7 @@ export async function buildCompetitionModel(opts: {
   const demanded = demandedProducts(people.map((c) => c.text))
   const bMinC = cheapest.find((x) => x.kind === 'marca')
   const CR: string[] = []
-  CR.push(`La comparativa se hace con la competencia que entrega en el oriente (${list([...PROVINCES])}), la zona que cubre ${brand}.${outEast.length ? ` No entran ${list(outEast.slice(0, 4))}${outEast.length > 4 ? ` y ${outEast.length - 4} más` : ''}: no se ha confirmado que entreguen en esas provincias.` : ''}`)
+  CR.push(`La comparativa se hace con la competencia que entrega en el oriente (${list([...PROVINCES])}), la zona que cubre ${brand}.${outEast.length ? ` No entran ${list(outEast.slice(0, 4))}${outEast.length > 4 ? ` y ${outEast.length - 4} más` : ''}: no se ha confirmado que entreguen en esas provincias.` : ''}${outArea.length ? ` Tampoco ${list(outArea.slice(0, 4))}: ${outArea.length === 1 ? 'su sitio dice' : 'sus sitios dicen'} que sus combos solo se entregan fuera del oriente (p. ej. en La Habana).` : ''}`)
   if (floorC) CR.push(`El combo más barato de la competencia es «${floorC.combo.name}» de ${floorC.who}, a ${floorC.combo.price} ${floorC.combo.currency}${floorC.combo.weightLb ? ` (${floorC.combo.weightLb} lb${floorC.combo.perLb ? `, ${floorC.combo.perLb} USD/lb` : ''})` : ''}.`)
   if (medianMin != null && mins.length > 1) CR.push(`El combo de entrada de la competencia está entre ${mins[0]} y ${mins[mins.length - 1]} USD (mediana ${medianMin} USD).`)
   if (perLb.length > 1) CR.push(`El precio por libra va de ${perLb[0].combo.perLb} USD (${perLb[0].who}) a ${perLb[perLb.length - 1].combo.perLb} USD (${perLb[perLb.length - 1].who}).`)
@@ -370,7 +373,7 @@ export async function buildCompetitionModel(opts: {
     perLbRange: perLb.length ? [perLb[0].combo.perLb!, perLb[perLb.length - 1].combo.perLb!] : null, medianMin,
     avgWeight: weights.length ? Math.round((weights.reduce((a, b) => a + b, 0) / weights.length) * 10) / 10 : null,
     top: topP, brands: topBrands(allCombos), bestSellers: rivalCombos.filter((x) => x.combo.bestSeller).slice(0, 8).concat(owners.filter((o) => o.kind === 'marca').flatMap((o) => o.list.filter((c) => c.bestSeller).map((c) => ({ who: o.who, combo: c })))),
-    demanded, total: allCombos.length, reading: CR, scope: { provinces: [...PROVINCES], excluded: outEast },
+    demanded, total: allCombos.length, reading: CR, scope: { provinces: [...PROVINCES], excluded: [...outEast, ...outArea] },
     ladder: owners.map((o) => ({ who: o.who, kind: o.kind, combos: usd(o.list).map((c) => ({ name: c.name, price: c.price, weightLb: c.weightLb, perLb: c.perLb })) })).filter((x) => x.combos.length),
   }
   const rivalsC = comparison.filter((r) => r.kind !== 'marca')

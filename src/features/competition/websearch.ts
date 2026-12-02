@@ -10,7 +10,7 @@ import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
-import { extractCombos, type Combo } from './combos'
+import { combosOutsideEast, extractCombos, type Combo } from './combos'
 import { keyOf } from './discover'
 import { newCompetitor, type BrandProfile, type Competitor } from './store'
 
@@ -108,7 +108,9 @@ async function classifyAll(list: { c: WebCandidate; pages: SitePage[] }[], brand
 export function combosOf(pages: SitePage[], prev: Combo[] = []) {
   const out = [...prev]
   pages.forEach((p) => extractCombos(p.title + '\n' + p.text, p.url).forEach((c) => { if (!out.some((x) => normL(x.name) === normL(c.name) && Math.abs(x.price - c.price) < 0.01)) out.push(c) }))
-  return out.slice(0, 40)
+  // si alguna página del sitio dice que sus combos solo se entregan fuera del oriente, eso vale para todos sus combos
+  const outside = pages.some((p) => combosOutsideEast(p.title + '\n' + p.text))
+  return out.slice(0, 40).map((c) => (outside ? { ...c, area: 'fuera' as const } : c))
 }
 
 /** Mezcla en la ficha lo encontrado en Google (resultados) y en su sitio (páginas), sin tocar lo corregido a mano. */
@@ -129,7 +131,8 @@ export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Comp
     rating: man.has('rating') || c.rating != null ? c.rating : rating,
     reputation: man.has('reputation') ? c.reputation : [...new Set([c.reputation, revHit ? `Reseñas: ${host(revHit.url)}${rating != null ? ` (${rating}/5)` : ''}` : ''].filter(Boolean))].join(' · ').slice(0, 300),
     url: c.url || (hs[0] ? (() => { try { return new URL(hs[0].url).origin } catch { return '' } })() : ''),
-    combos: man.has('combos') ? c.combos : combosOf(docs, c.combos || []),
+    // con su sitio leído de nuevo, sus combos se rehacen (así desaparecen los leídos mal antes, p. ej. un descuento)
+    combos: man.has('combos') ? c.combos : ps.length ? combosOf(docs) : combosOf(docs, c.combos || []),
     lastSeen: Date.now(),
   }
 }

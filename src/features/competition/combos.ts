@@ -18,6 +18,21 @@ export interface Combo {
   url: string
   /** De comida (los de aseo, limpieza o cuidado personal no cuentan para el combo de entrada ni la mediana). */
   food?: boolean
+  /** «fuera»: el sitio dice que sus combos solo se entregan fuera del oriente (p. ej. «solo en La Habana»). */
+  area?: 'fuera'
+}
+/** Precios que no son de un combo: descuentos, códigos, regalos, envíos o importes mínimos («obtén $15 de descuento»). */
+const PROMO = /(descuento|codigo|cupon|\boff\b|ahorra|de regalo|regalamos|gratis|mayores? (a|de)|a partir de|minimo|de envio|recarga)/
+const EAST = /(las tunas|tunas|granma|bayamo|manzanillo|holguin|santiago|guantanamo|oriente)/
+/**
+ * ¿El sitio dice que sus combos solo se entregan fuera del oriente? («Combos de Comida con entrega en La Habana»,
+ * «Por ahora tenemos catálogo activo en La Habana», «Disponible ahora La Habana»), sin nombrar provincias del oriente
+ * en esas mismas frases.
+ */
+export function combosOutsideEast(text: string) {
+  const sents = String(text || '').split(/(?<=[.!?])\s+|\n+/).map(normL)
+  const about = sents.filter((s) => /(combo|alimento|comida|catalogo)/.test(s) && /(la habana|habana)/.test(s) && /(entrega|disponible|solo|solamente|unicamente|por ahora|hoy|activo|tenemos)/.test(s))
+  return about.length > 0 && !about.some((s) => EAST.test(s)) && !sents.some((s) => /(combo|alimento|comida)/.test(s) && /(entrega|disponible|llegamos|enviamos)/.test(s) && EAST.test(s) && !/proximamente|pronto/.test(s))
 }
 /** Combos que no son de comida, por su nombre. */
 const NON_FOOD = /(aseo|limpieza|cuidado|higiene|masculin|femenin|belleza|cosmetic|perfum|ferret|electro|juguete|ropa|calzado|utiles|escolar)/
@@ -80,15 +95,25 @@ export function extractCombos(text: string, url = ''): Combo[] {
   const out: Combo[] = []
   // en la página de combos de una tienda todo producto es un combo: el nombre es la línea que va justo antes del precio
   const comboPage = /combo/i.test(url)
+  const outside = combosOutsideEast(text)
   const titleLike = (l: string, k: number) => comboPage && l.length >= 4 && l.length <= 70 && /\p{L}{3,}/u.test(l) && !UI_LINE.test(l) && !pricesIn(l).length && /^\s*[$€]?\s?\d/.test(lines[k + 1] || '') && !!pricesIn(lines.slice(k + 1, k + 3).join('\n')).length
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if ((!COMBO_WORD.test(line) && !titleLike(line, i)) || line.length > 220) continue
+    // «Combos de comida…», «Ver combos»: títulos y enlaces de sección, no un combo (salvo que lleven su precio al lado)
+    if (/\bcombos\b/i.test(line) && !titleLike(line, i) && !pricesIn(line + '\n' + (lines[i + 1] || '')).length) continue
     // bloque: la línea del combo y las siguientes hasta el próximo combo (como mucho 14 líneas)
     const block = [line]
     for (let j = i + 1; j < lines.length && j <= i + 14 && !(COMBO_WORD.test(lines[j]) && pricesIn(lines[j]).length); j++) block.push(lines[j])
     const btxt = block.join('\n')
-    const pr = pricesIn(btxt)[0]
+    // el primer precio del bloque que no sea un descuento, un código, un envío o un importe mínimo
+    // (cada línea con la siguiente: en las tiendas el importe y la moneda suelen ir en líneas separadas, «54.99» / «USD»)
+    let pr: ReturnType<typeof pricesIn>[number] | undefined
+    for (let k = 0; k < block.length && !pr; k++) {
+      if (PROMO.test(normL(block[k]))) continue
+      const two = block[k] + '\n' + (block[k + 1] || '')
+      pr = pricesIn(two).find((x) => two.indexOf(x.raw) < block[k].length)
+    }
     if (!pr) continue
     // nombre: la oración del combo, sin el precio, el contenido ni las palabras de enlace («El combo cárnico sale a $117» → «Combo cárnico»)
     const sent = line.split(/(?<=[.!?])\s+/).find((x) => COMBO_WORD.test(x)) || line
@@ -116,7 +141,7 @@ export function extractCombos(text: string, url = ''): Combo[] {
     // en la página de combos del sitio («/shop/category/combos-25») todos son combos aunque el nombre no diga de qué
     const foodish = items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn)
     if (!foodish && !comboPage) continue
-    if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url, food: !NON_FOOD.test(nn) })
+    if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url, food: !NON_FOOD.test(nn), ...(outside ? { area: 'fuera' as const } : {}) })
   }
   return out.slice(0, 40)
 }
