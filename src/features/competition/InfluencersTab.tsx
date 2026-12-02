@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BrandIcon, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Textarea, confirmBox, toast } from '@/components/ui'
+import { BrandIcon, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Select, Textarea, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { collapseRows } from '@/lib/motion'
 import { useExtension } from '@/features/extension/bridge'
@@ -8,8 +8,8 @@ import { countTxt } from '@/features/comments/tracking'
 import { PROVINCES, type Province } from './data'
 import { useCompetition } from './store'
 import {
-  addInfluencerByUrl, applyInfluencersImport, clearInfluencers, parseInfluencersImport, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
-  type CollabResult, type Influencer, type InfStatus, type Net,
+  addInfluencerByUrl, applyInfluencersImport, contactsFrom, dismissSame, networksOf, sameInfluencerSuggestions, splitInfluencer, totalFollowers, unifyInfluencers, editInfluencer, FIELD_TXT, refreshInfluencer, fmtFollowers, clearInfluencers, parseInfluencersImport, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
+  type CollabResult, type Influencer, type InfStatus, type Net, type InfEdit,
 } from './influencers'
 
 const NETS: Net[] = ['facebook', 'instagram', 'tiktok', 'youtube', 'telegram']
@@ -27,6 +27,7 @@ export function InfluencersTab() {
   const [net, setNet] = useState<Net | 'todas'>('todas')
   const [aboutBrand, setAboutBrand] = useState(false)
   const [measure, setMeasure] = useState<Influencer | null>(null)
+  const [editing, setEditing] = useState<Influencer | null>(null)
   const [imp, setImp] = useState(false)
   const [addUrl, setAddUrl] = useState(''), [adding, setAdding] = useState(false)
   const addOne = async (u = addUrl) => {
@@ -44,7 +45,7 @@ export function InfluencersTab() {
   const provinces = useMemo(() => { const s = new Set(analyses.flatMap((a) => a.provinces)); return PROVINCES.filter((p) => !s.size || s.has(p)) }, [analyses])
   // chips de provincia: las de los análisis y todas en las que hay influencers
   const provChips = useMemo(() => PROVINCES.filter((p) => provinces.includes(p) || list.some((x) => x.provinces.includes(p))), [provinces, list])
-  const shown = list.filter((x) => (!aboutBrand || x.brandMention) && (net === 'todas' || x.network === net) && (prov === 'todas' || x.provinces.includes(prov)) && (status === 'activos' ? x.status !== 'descartado' : x.status === status))
+  const shown = list.filter((x) => (!aboutBrand || x.brandMention) && (net === 'todas' || networksOf(x).includes(net)) && (prov === 'todas' || x.provinces.includes(prov)) && (status === 'activos' ? x.status !== 'descartado' : x.status === status))
   const go = async () => {
     if (useInfluencers.getState().busy) return
     useInfluencers.setState({ busy: 'Preparando…', pct: 0 })
@@ -95,8 +96,8 @@ export function InfluencersTab() {
         <div className="mb-3 flex flex-wrap gap-2">
           <Chip selected={net === 'todas'} onClick={() => setNet('todas')}>Todas las redes</Chip>
           {list.some((x) => x.brandMention) && <Chip selected={aboutBrand} icon="sell" onClick={() => setAboutBrand((v) => !v)}>Hablan de {brandName()} ({list.filter((x) => x.brandMention && x.status !== 'descartado').length})</Chip>}
-          {NETS.filter((k) => list.some((x) => x.network === k)).map((k) => (
-            <Chip key={k} selected={net === k} onClick={() => setNet(k)}><span className="inline-flex items-center gap-1.5"><BrandIcon brand={k} size={14} />{NET_TXT[k]} ({list.filter((x) => x.network === k && x.status !== 'descartado').length})</span></Chip>
+          {NETS.filter((k) => list.some((x) => networksOf(x).includes(k))).map((k) => (
+            <Chip key={k} selected={net === k} onClick={() => setNet(k)}><span className="inline-flex items-center gap-1.5"><BrandIcon brand={k} size={14} />{NET_TXT[k]} ({list.filter((x) => networksOf(x).includes(k) && x.status !== 'descartado').length})</span></Chip>
           ))}
         </div>
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -118,19 +119,21 @@ export function InfluencersTab() {
             }}
           </Popover>
         </div>
+        <SameSuggestions list={list} />
         {!shown.length ? <Empty icon={<Icon name="person_search" />} title={list.length ? 'Nadie con esos filtros' : 'Aún no hay candidatos'}>{list.length ? 'Cambia la provincia o el estado.' : 'Pulsa «Buscar influencers»: se usan los comentarios de tus seguimientos y, con la extensión, Google.'}</Empty> : (
           <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
-            {shown.slice(0, 80).map((x) => <Row key={x.id} x={x} onMeasure={() => setMeasure(x)} />)}
+            {shown.slice(0, 80).map((x) => <Row key={x.id} x={x} onMeasure={() => setMeasure(x)} onEdit={() => setEditing(x)} />)}
           </div>
         )}
       </Card>
       <MeasureDialog x={measure} onClose={() => setMeasure(null)} />
+      <EditDialog x={editing} onClose={() => setEditing(null)} />
       <ImportDialog open={imp} onClose={() => setImp(false)} />
     </div>
   )
 }
 
-function Row({ x, onMeasure }: { x: Influencer; onMeasure: () => void }) {
+function Row({ x, onMeasure, onEdit }: { x: Influencer; onMeasure: () => void; onEdit: () => void }) {
   const brand = brandName()
   const [res, setRes] = useState<CollabResult | null>(null)
   useEffect(() => { let on = true; if (x.trackId) collabResult(x, brand).then((r) => on && setRes(r)); return () => { on = false } }, [x.trackId, x.code, brand])
@@ -146,6 +149,11 @@ function Row({ x, onMeasure }: { x: Influencer; onMeasure: () => void }) {
         </div>
         <a href={x.url} target="_blank" rel="noopener" className="block truncate text-xs">{x.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>
         <div className="text-xs text-text-2">{profileLine(x)}</div>
+        {!!x.alts?.length && <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+          <span className="text-text-2">También en:</span>
+          {x.alts.map((y) => <a key={y.id} href={y.url} target="_blank" rel="noopener" title={NET_TXT[y.network]} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 no-underline"><BrandIcon brand={y.network} size={12} />@{y.handle}{y.followers != null && <span className="text-text-2">· {fmtFollowers(y.followers)}</span>}</a>)}
+          {totalFollowers(x) != null && <span className="text-text-2">· {fmtFollowers(totalFollowers(x))} seguidores en total</span>}
+        </div>}
         {(x.rivals.length > 0 || x.brandMention || !!x.dirs?.length) && <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] font-medium">
           {(x.dirs || []).map((d) => <span key={d} className="rounded-md bg-secondary-container px-1.5 py-0.5 text-on-secondary-container" title="Aparece en este directorio de influencers">en {d}</span>)}
           {x.brandMention && <span className="rounded-md bg-primary-container px-1.5 py-0.5 text-on-primary-container">{x.kind === 'embajador' ? 'recomienda' : 'habla de'} {brand}</span>}
@@ -162,6 +170,8 @@ function Row({ x, onMeasure }: { x: Influencer; onMeasure: () => void }) {
           )) : <a href={x.url} target="_blank" rel="noopener" className="text-xs">sin datos públicos · escribir por mensaje en {NET_TXT[x.network]}</a>}
         </div>
         <div className="mt-1 text-[13px]"><b className="font-medium">Colaboración sugerida:</b> {suggestCollab(x, brand)}</div>
+        {x.notes && x.notes !== 'Añadido a mano.' && <div className="mt-1 text-[13px]"><b className="font-medium">Notas:</b> <span className="whitespace-pre-line text-text-2">{x.notes}</span></div>}
+        {!!x.edited?.length && <div className="mt-0.5 text-[11px] text-text-3">Corregido a mano: {x.edited.map((k) => FIELD_TXT[k]).join(', ')}</div>}
         {x.status !== 'revisar' && x.status !== 'descartado' && (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <span className="text-text-2">Código:</span>
@@ -172,11 +182,12 @@ function Row({ x, onMeasure }: { x: Influencer; onMeasure: () => void }) {
         )}
       </div>
       <div className="flex w-full flex-wrap items-center gap-1 sm:ml-auto sm:w-auto">
-        <select aria-label="Estado" className="h-8 min-w-[8.5rem] flex-1 rounded-lg border border-outline-2 bg-surface px-2 text-xs text-text sm:flex-none" value={x.status}
+        <select aria-label="Estado" className="snm-select h-8 min-w-[8.5rem] flex-1 cursor-pointer rounded-lg border border-outline-2 bg-surface pr-8 pl-2 text-xs text-text [background-position:right_8px_center] [background-size:16px_16px] sm:flex-none" value={x.status}
           onChange={(e) => { const s = e.target.value as InfStatus; updateInfluencer(x.id, { status: s, ...(s === 'contactado' && !x.code ? { code: collabCode(brand, x) } : {}) }); toast(`«${x.name}»: ${STATUS_TXT[s].toLowerCase()}`) }}>
           {STATUSES.map((s) => <option key={s} value={s}>{STATUS_TXT[s]}</option>)}
         </select>
         {(x.status === 'contactado' || x.status === 'colaborando') && <Button size="sm" variant="tonal" icon="monitoring" className="grow sm:grow-0" onClick={onMeasure}>Medir</Button>}
+        <IconButton size="sm" icon="edit" label="Actualizar datos del perfil" onClick={onEdit} />
         <IconButton size="sm" icon="delete" label="Quitar de la lista" onClick={async () => { if (await confirmBox(`¿Quitar a «${x.name}»?`, 'Se borra de la lista; si vuelve a aparecer en una búsqueda, se añadirá de nuevo (para que no vuelva, márcalo como descartado).', 'Quitar', true)) { await collapseRows([x.id]); removeInfluencer(x.id) } }} />
       </div>
     </div>
@@ -213,7 +224,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
 function Avatar({ x }: { x: Influencer }) {
   const [bad, setBad] = useState(false)
   // sin foto guardada (extensión anterior a la 2.3.8), en Facebook se usa la foto pública de la página
-  const src = x.avatar || (x.network === 'facebook' && !/^\d+$/.test(x.handle) ? `https://graph.facebook.com/${encodeURIComponent(x.handle)}/picture?type=normal` : '')
+  const src = x.avatar || x.alts?.find((a) => a.avatar)?.avatar || (x.network === 'facebook' && !/^\d+$/.test(x.handle) ? `https://graph.facebook.com/${encodeURIComponent(x.handle)}/picture?type=normal` : '')
   const initials = displayName(x).split(/\s+/).filter((w) => /^[\p{L}\d]/u.test(w)).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?'
   return (
     <span className="relative size-11 shrink-0" title={NET_TXT[x.network]}>
@@ -226,6 +237,127 @@ function Avatar({ x }: { x: Influencer }) {
 }
 
 /** Añadir las publicaciones de la colaboración: se crea su seguimiento de comentarios y se mide. */
+/** Perfiles que parecen del mismo influencer en distintas redes: se unifican en una ficha con un clic. */
+function SameSuggestions({ list }: { list: Influencer[] }) {
+  const notSame = useInfluencers((s) => s.notSame)
+  const sug = useMemo(() => sameInfluencerSuggestions(list, notSame), [list, notSame])
+  if (!sug.length) return null
+  const who = (y: Influencer) => <span className="inline-flex items-center gap-1"><BrandIcon brand={y.network} size={13} /><b className="font-medium">{displayName(y)}</b> <span className="text-text-2">@{y.handle}{y.followers != null ? ` · ${fmtFollowers(y.followers)}` : ''}</span></span>
+  return (
+    <div className="mb-4 rounded-2xl border border-outline-2 bg-surface-2 p-3">
+      <div className="mb-2 flex items-center gap-2 text-sm font-medium"><Icon name="join_inner" className="!text-[18px] text-primary" />Posibles perfiles del mismo influencer ({sug.length})</div>
+      <p className="mb-2 text-xs text-text-2">Unifícalos para verlos en una sola ficha con todas sus redes, contactos y seguidores. La ficha principal es la de más seguidores; puedes separarlos después.</p>
+      <div className="space-y-2">
+        {sug.map(({ a, b, why }) => (
+          <div key={a.id + b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-surface px-3 py-2 text-sm">
+            <div className="min-w-[min(100%,14rem)] flex-1 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2">{who(a)}<span className="text-text-3">+</span>{who(b)}</div>
+              <div className="text-xs text-text-2">{why}</div>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant="tonal" icon="join_inner" onClick={() => { const y = unifyInfluencers(a.id, [b.id]); if (y) toast(`«${displayName(y)}» unificado: ${networksOf(y).map((k) => NET_TXT[k]).join(', ')}`, 'join_inner') }}>Unificar</Button>
+              <Button size="sm" variant="text" onClick={() => dismissSame(a.id, b.id)}>No es la misma persona</Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** En la ficha: sus otras redes (para separarlas) y unificar a mano con otro perfil de la lista. */
+function OtherNetworks({ x, onClose }: { x: Influencer; onClose: () => void }) {
+  const list = useInfluencers((s) => s.list)
+  const [pick, setPick] = useState('')
+  const cur = list.find((y) => y.id === x.id) || x
+  const options = list.filter((y) => y.id !== x.id).sort((a, b) => displayName(a).localeCompare(displayName(b), 'es'))
+  return (
+    <Field label="Otras redes de este influencer" hint="Une aquí sus perfiles de otras redes: se ven en una sola ficha con todos sus contactos y seguidores.">
+      {!!cur.alts?.length && <div className="mb-2 divide-y divide-outline-2 rounded-xl border border-outline-2">
+        {cur.alts.map((y) => (
+          <div key={y.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+            <BrandIcon brand={y.network} size={14} />
+            <a href={y.url} target="_blank" rel="noopener" className="min-w-0 flex-1 truncate">{displayName(y)} · @{y.handle}</a>
+            <span className="text-xs text-text-2">{y.followers != null ? fmtFollowers(y.followers) : ''}</span>
+            <Button size="sm" variant="text" icon="call_split" onClick={() => { splitInfluencer(cur.id, y.id); toast(`@${y.handle} vuelve a ser una ficha aparte`) }}>Separar</Button>
+          </div>
+        ))}
+      </div>}
+      <div className="flex flex-wrap gap-2">
+        <Select aria-label="Perfil para unificar" className="min-w-0 flex-1 truncate" value={pick} onChange={(e) => setPick(e.target.value)}>
+          <option value="">Elegir otro perfil de la lista…</option>
+          {options.map((y) => <option key={y.id} value={y.id}>{displayName(y)} · {networksOf(y).map((k) => NET_TXT[k]).join(', ')} · @{y.handle}</option>)}
+        </Select>
+        <Button size="sm" variant="tonal" icon="join_inner" disabled={!pick} onClick={() => { const y = unifyInfluencers(cur.id, [pick]); setPick(''); if (y) { toast(`Unificado: ${networksOf(y).map((k) => NET_TXT[k]).join(', ')}`, 'join_inner'); onClose() } }}>Unificar</Button>
+      </div>
+    </Field>
+  )
+}
+
+/** Actualizar los datos del perfil: corregirlos a mano o volver a leerlos de la red con la extensión. */
+const contactLines = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT_TXT[c.type]}: ${/^(https?:|mailto:|tel:)/.test(c.url) && c.type === 'web' ? c.url : c.value}`).join('\n')
+function EditDialog({ x, onClose }: { x: Influencer | null; onClose: () => void }) {
+  const ext = useExtension((s) => s.publisher)
+  const [f, setF] = useState({ name: '', followers: '', provinces: [] as Province[], diaspora: false, category: '', bio: '', contacts: '', notes: '' })
+  const [busy, setBusy] = useState(false)
+  const init = useRef(f)
+  const load = (y: Influencer) => { const v = { name: displayName(y), followers: y.followers == null ? '' : String(y.followers), provinces: [...y.provinces], diaspora: y.diaspora, category: y.category || '', bio: y.bio || '', contacts: contactLines(y), notes: y.notes === 'Añadido a mano.' ? '' : y.notes || '' }; init.current = v; setF(v) }
+  useEffect(() => { if (x) load(x) }, [x])
+  if (!x) return <Dialog open={false} onClose={onClose} title="">{null}</Dialog>
+  const save = () => {
+    const raw = f.followers.trim().toLowerCase().replace(/\s/g, '').replace(',', '.')
+    const fol = !raw ? null : /k$/.test(raw) ? Math.round(parseFloat(raw) * 1e3) : /m$/.test(raw) ? Math.round(parseFloat(raw) * 1e6) : parseInt(raw.replace(/\D/g, ''), 10)
+    if (raw && !Number.isFinite(fol)) { toast('Escribe los seguidores como número (p. ej. 12500, 12,5 K o 1,2 M)'); return }
+    // solo lo que se cambió en el formulario (lo demás sigue actualizándose solo)
+    const i0 = init.current, patch: InfEdit = {}
+    if (f.name.trim() !== i0.name.trim()) patch.name = f.name.trim() || x.name
+    if (f.followers.trim() !== i0.followers.trim()) patch.followers = fol
+    if (f.provinces.join('|') !== i0.provinces.join('|')) patch.provinces = f.provinces
+    if (f.diaspora !== i0.diaspora) patch.diaspora = f.diaspora
+    if (f.category.trim() !== i0.category.trim()) patch.category = f.category.trim()
+    if (f.bio.trim() !== i0.bio.trim()) patch.bio = f.bio.trim()
+    if (f.notes.trim() !== i0.notes.trim()) patch.notes = f.notes.trim()
+    // cada línea por separado (un WhatsApp en una línea no convierte en WhatsApp el teléfono de otra)
+    if (f.contacts.trim() !== i0.contacts.trim()) patch.contacts = f.contacts.split('\n').map((l) => l.trim()).filter(Boolean)
+      .flatMap((l) => contactsFrom(l, l.match(/(https?:\/\/\S+|mailto:\S+|tel:\S+)/g) || [])).filter((c, k, a) => a.findIndex((d) => d.type === c.type && d.value.toLowerCase() === c.value.toLowerCase()) === k)
+    if (!Object.keys(patch).length) { onClose(); return }
+    const y = editInfluencer(x.id, patch)
+    toast(y ? `Perfil de «${displayName(y)}» actualizado (${y.score} pts)` : 'El influencer ya no está en la lista', 'check')
+    onClose()
+  }
+  const reread = async (reset = false) => {
+    setBusy(true)
+    try { const y = await refreshInfluencer(x.id, { reset }); load(y); toast(`Perfil de «${displayName(y)}» leído de nuevo${reset ? ' (sin las correcciones)' : ''}`, 'refresh') }
+    catch (e) { toast((e as Error).message) } finally { setBusy(false) }
+  }
+  const togg = (p: Province) => setF({ ...f, provinces: f.provinces.includes(p) ? f.provinces.filter((q) => q !== p) : [...f.provinces, p] })
+  return (
+    <Dialog open={!!x} onClose={onClose} wide title={`Actualizar el perfil de ${displayName(x)}`} icon={<Icon name="manage_accounts" className="text-primary" />}
+      actions={<><Button variant="text" onClick={onClose}>Cancelar</Button><Button icon="save" onClick={save} disabled={busy}>Guardar</Button></>}>
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-surface-2 p-3 text-sm">
+        <span className="min-w-[12rem] flex-1 text-text-2">{ext ? 'Lee de nuevo su perfil público en ' + NET_TXT[x.network] + ' (nombre, foto, descripción, seguidores y contactos). Lo que corrijas a mano se conserva.' : 'Conecta la extensión de Chrome para volver a leer el perfil desde la red.'}{x.profileAt ? ` Última lectura: ${new Date(x.profileAt).toLocaleDateString('es')}.` : ''}</span>
+        <Button size="sm" variant="tonal" icon={busy ? 'progress_activity' : 'refresh'} disabled={!ext || busy} onClick={() => reread(false)}>{busy ? 'Leyendo…' : 'Leer de nuevo'}</Button>
+        {!!x.edited?.length && <Button size="sm" variant="text" icon="restart_alt" disabled={!ext || busy} onClick={() => reread(true)}>Usar solo lo de la red</Button>}
+      </div>
+      <div className="grid gap-x-4 sm:grid-cols-2">
+        <Field label="Nombre"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Seguidores" hint={f.followers && /^\d+$/.test(f.followers.trim()) ? fmtFollowers(Number(f.followers)) : 'Número, o con K / M (12,5 K)'}><Input inputMode="decimal" value={f.followers} onChange={(e) => setF({ ...f, followers: e.target.value })} placeholder="Sin dato" /></Field>
+      </div>
+      <Field label="Categoría" hint="Como la muestra la red: «Creador digital», «Figura pública»…"><Input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></Field>
+      <Field label="Descripción"><Textarea rows={3} value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} /></Field>
+      <Field label="Provincias">
+        <div className="flex flex-wrap gap-1.5">
+          {PROVINCES.map((p) => <Chip key={p} selected={f.provinces.includes(p)} onClick={() => togg(p)}>{p}</Chip>)}
+          <Chip selected={f.diaspora} onClick={() => setF({ ...f, diaspora: !f.diaspora })}>Diáspora</Chip>
+        </div>
+      </Field>
+      <Field label="Contactos" hint="Uno por línea: «WhatsApp: +53 5xxxxxxx», «Correo: nombre@correo.com», «Instagram: @usuario» o el enlace de su web."><Textarea rows={3} value={f.contacts} onChange={(e) => setF({ ...f, contacts: e.target.value })} /></Field>
+      <OtherNetworks x={x} onClose={onClose} />
+      <Field label="Notas" className="!mb-0"><Textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Acuerdos, tarifas, preferencias de contacto…" /></Field>
+    </Dialog>
+  )
+}
+
 function MeasureDialog({ x, onClose }: { x: Influencer | null; onClose: () => void }) {
   const [urls, setUrls] = useState('')
   useEffect(() => { setUrls((x?.postUrls || []).join('\n')) }, [x])

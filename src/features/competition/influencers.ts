@@ -79,7 +79,7 @@ export const relevant = (x: Pick<Influencer, 'goal' | 'brandMention' | 'kind' | 
 export const MIN_FOLLOWERS = 1000
 /** Audiencia y provincia: con pocos seguidores (o sin el dato) o sin provincia, no se propone. */
 export const enoughReach = (x: Pick<Influencer, 'followers' | 'provinces'>) => (x.followers ?? 0) >= MIN_FOLLOWERS && x.provinces.length > 0
-const keepPerson = (x: Influencer) => !x.gone && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
+const keepPerson = (x: Influencer) => !x.gone && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || !!x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
 
 export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' }
 export interface InfParts { topic: number; province: number; audience: number; relation: number; risk: number }
@@ -120,6 +120,20 @@ export interface Influencer {
   sim?: number
   /** La página del perfil no está disponible (cuenta borrada, suspendida o inexistente). */
   gone?: boolean
+  /** Datos del perfil corregidos por el usuario: las búsquedas y las nuevas lecturas del perfil ya no los cambian. */
+  edited?: InfField[]
+  /** Perfiles del mismo influencer en otras redes, unificados en esta ficha (se pueden volver a separar). */
+  alts?: Influencer[]
+}
+/** Datos del perfil que el usuario puede corregir. */
+export type InfField = 'name' | 'followers' | 'provinces' | 'diaspora' | 'category' | 'bio' | 'contacts'
+export const FIELD_TXT: Record<InfField, string> = { name: 'nombre', followers: 'seguidores', provinces: 'provincias', diaspora: 'diáspora', category: 'categoría', bio: 'descripción', contacts: 'contactos' }
+/** Devuelve `y` con los datos corregidos a mano de `x` (lo que el usuario cambió no lo sobrescribe la detección). */
+function keepEdited(x: Pick<Influencer, 'edited'> & Partial<Influencer>, y: Influencer): Influencer {
+  if (!x.edited?.length) return y
+  const o = { ...y, edited: x.edited } as Record<string, unknown>
+  x.edited.forEach((k) => { o[k] = x[k] })
+  return o as unknown as Influencer
 }
 export interface Contact { type: 'whatsapp' | 'telefono' | 'correo' | 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'telegram' | 'web'; value: string; url: string }
 export const CONTACT_TXT: Record<Contact['type'], string> = { whatsapp: 'WhatsApp', telefono: 'Teléfono', correo: 'Correo', instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', youtube: 'YouTube', telegram: 'Telegram', web: 'Web' }
@@ -163,9 +177,10 @@ export function contactsFrom(text: string, links: string[] = [], self?: { networ
 
 /** Resumen de la última búsqueda: resultados de Google, perfiles reconocidos y los que no lo son (para añadirlos a mano). */
 export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number }
-interface InfState { list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[] }
-export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[] }), {
-  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone }),
+interface InfState { list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[]; /** parejas de perfiles que el usuario dijo que no son la misma persona */ notSame: string[] }
+export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[], notSame: [] as string[] }), {
+  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone, notSame: s.notSame }),
+  merge: (saved, cur) => ({ ...cur, ...(saved as Partial<InfState>), notSame: (saved as Partial<InfState>)?.notSame || [] }),
 }))
 const setInf = useInfluencers.setState
 export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
@@ -395,7 +410,8 @@ function classify(x: Influencer): Influencer {
     : hasFirstName(shown + ' ' + x.handle) ? (x.network === 'tiktok' || x.network === 'youtube' ? 'creador' : 'persona') : 'cuenta'
   const risk = [...new Set([...x.risk.filter((r) => r.startsWith('la IA')), ...RISK.filter((r) => r.re.test(text)).map((r) => r.k)])]
   const provinces = [...new Set([...x.provinces, ...provincesIn(text)])] as Province[]
-  return rescore({ ...x, kind, risk, provinces: PROVINCES.filter((p) => provinces.includes(p)), diaspora: x.diaspora || DIASPORA.test(text) })
+  const fixed = new Set(x.edited || [])
+  return rescore({ ...x, kind, risk, provinces: fixed.has('provinces') ? x.provinces : PROVINCES.filter((p) => provinces.includes(p)), diaspora: fixed.has('diaspora') ? x.diaspora : x.diaspora || DIASPORA.test(text) })
 }
 
 /* ---------- Fase 1: candidatos ---------- */
@@ -528,18 +544,22 @@ export async function candidatesFromComments(opts: { rivals: string[]; brand: st
   })
   return out
 }
-const merge = (a: Influencer, b: Influencer): Influencer => classify({
+const merge = (a: Influencer, b: Influencer): Influencer => classify(keepEdited(a, {
   ...a, provinces: [...new Set([...a.provinces, ...b.provinces])] as Province[], followers: b.followers ?? a.followers,
   evidence: [...a.evidence, ...b.evidence.filter((e) => !a.evidence.some((x) => x.text === e.text))].slice(0, 8),
   rivals: [...new Set([...a.rivals, ...b.rivals])], brandMention: a.brandMention || b.brandMention, diaspora: a.diaspora || b.diaspora,
   kind: a.kind === 'embajador' || b.kind === 'embajador' ? 'embajador' : 'persona', updatedAt: Date.now(),
   dirs: [...new Set([...(a.dirs || []), ...(b.dirs || [])])],
   name: a.profileAt ? a.name : b.name || a.name, avatar: a.avatar || b.avatar, bio: a.bio || b.bio, category: a.category || b.category, profileAt: a.profileAt, contacts: a.contacts || b.contacts,
-})
+}))
 /** Añade candidatos a la lista sin perder el estado, el código ni las notas de los que ya estaban. */
 export function mergeCandidates(list: Influencer[], found: Influencer[]) {
   const out = [...list]
-  found.forEach((f) => { const i = out.findIndex((x) => x.id === f.id); if (i < 0) out.push(f); else out[i] = { ...merge(out[i], f), status: out[i].status, code: out[i].code, notes: out[i].notes || f.notes, postUrls: out[i].postUrls, trackId: out[i].trackId, aiTopic: out[i].aiTopic } })
+  found.forEach((f) => {
+    // perfil ya unificado en la ficha de otra red: se actualiza dentro de esa ficha
+    const j = out.findIndex((x) => x.alts?.some((a) => a.id === f.id))
+    if (j >= 0) { out[j] = { ...out[j], alts: out[j].alts!.map((a) => (a.id === f.id ? merge(a, f) : a)) }; return }
+    const i = out.findIndex((x) => x.id === f.id); if (i < 0) out.push(f); else out[i] = { ...merge(out[i], f), status: out[i].status, code: out[i].code, notes: out[i].notes || f.notes, postUrls: out[i].postUrls, trackId: out[i].trackId, aiTopic: out[i].aiTopic } })
   return out.sort((a, b) => b.score - a.score)
 }
 
@@ -562,10 +582,10 @@ async function readProfiles(list: Influencer[], step: (s: string, p?: number) =>
     if (pr.unavailable) return { ...x, gone: true, profileAt: Date.now(), profV: PROF_V }
     const about = [pr.category, pr.bio].filter(Boolean).join(' · ')
     const contacts = contactsFrom([pr.bio, pr.intro || pr.category].filter(Boolean).join(' · '), [...(p.meta?.contacts || []), ...pr.links], x)
-    return classify({
+    return classify(keepEdited(x, {
       ...x, profV: PROF_V, contacts, name: pr.name || x.name, avatar: pr.avatar || (x.profV === PROF_V ? x.avatar : undefined), bio: pr.bio || x.bio, category: pr.category || x.category, followers: pr.followers ?? x.followers,
       evidence: [...(about ? [{ text: about.slice(0, 300), url: x.url, source: 'perfil' as const }] : []), ...x.evidence.filter((e) => e.source !== 'perfil')].slice(0, 8), profileAt: Date.now(),
-    })
+    }))
   })
 }
 const AI_TIPO = ['creador', 'medio', 'negocio', 'persona'] as const
@@ -736,7 +756,85 @@ export const displayName = (x: Pick<Influencer, 'name' | 'handle'>) => (x.name &
 
 const csvCell = (v: unknown) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
 /** Contactos del perfil (o, si aún no se leyó, los que aparecen en lo encontrado). */
-export const contactsOf = (x: Influencer) => (x.contacts?.length ? x.contacts : contactsFrom([x.bio || '', ...x.evidence.map((e) => e.text)].join(' '), [], x))
+const ownContacts = (x: Influencer) => (x.contacts?.length ? x.contacts : contactsFrom([x.bio || '', ...x.evidence.map((e) => e.text)].join(' '), [], x))
+/** Contactos de la ficha y de sus otras redes (sin los enlaces a los perfiles que ya están unificados en ella). */
+export const contactsOf = (x: Influencer) => {
+  const group = profilesOf(x), out: Contact[] = []
+  group.flatMap(ownContacts).forEach((c) => {
+    if (group.some((g) => g.network === c.type && hkey(g.handle) === hkey(c.value))) return
+    if (!out.some((d) => d.type === c.type && d.value.toLowerCase() === c.value.toLowerCase())) out.push(c)
+  })
+  return out.slice(0, 10)
+}
+
+/* ---------- Un influencer en varias redes ---------- */
+const hkey = (h: string) => String(h || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]/g, '')
+/** La ficha y sus perfiles en otras redes. */
+export const profilesOf = (x: Influencer): Influencer[] => [x, ...(x.alts || [])]
+export const networksOf = (x: Influencer): Net[] => [...new Set(profilesOf(x).map((y) => y.network))]
+/** Seguidores sumando todas sus redes (sin dato = null). */
+export const totalFollowers = (x: Influencer) => { const f = profilesOf(x).map((y) => y.followers).filter((v): v is number => v != null); return f.length ? f.reduce((a, b) => a + b, 0) : null }
+const pairKey = (a: string, b: string) => [a, b].sort().join('|')
+const GENERIC_NAME = /^(cuba|cubano|cubana|cubanos|la familia|mi familia|holguin|santiago|oriente)$/
+/** Motivo por el que dos perfiles parecen la misma persona (vacío = no lo parecen). */
+export function sameInfluencerReason(a: Influencer, b: Influencer): string {
+  if (a.id === b.id || a.network === b.network) return ''
+  const links = (x: Influencer, y: Influencer) => ownContacts(x).some((c) => c.type === y.network && hkey(c.value) === hkey(y.handle))
+  if (links(a, b)) return `su perfil de ${NET_TXT[a.network]} enlaza a @${b.handle}`
+  if (links(b, a)) return `su perfil de ${NET_TXT[b.network]} enlaza a @${a.handle}`
+  const ha = hkey(a.handle), hb = hkey(b.handle)
+  if (ha.length >= 5 && ha === hb) return 'mismo nombre de usuario'
+  const na = n(displayName(a)).replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ').trim(), nb = n(displayName(b)).replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (na && na === nb && na.split(' ').length >= 2 && na.length >= 8 && !GENERIC_NAME.test(na)) return 'mismo nombre'
+  return ''
+}
+/** Parejas de fichas que parecen del mismo influencer en distintas redes (para unificarlas). */
+export function sameInfluencerSuggestions(list: Influencer[], notSame = useInfluencers.getState().notSame) {
+  const skip = new Set(notSame), out: { a: Influencer; b: Influencer; why: string }[] = []
+  const act = list.filter((x) => x.status !== 'descartado')
+  for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
+    const a = act[i], b = act[j]
+    if (skip.has(pairKey(a.id, b.id)) || networksOf(a).some((k) => networksOf(b).includes(k))) continue
+    let why = ''
+    for (const x of profilesOf(a)) { for (const y of profilesOf(b)) { why = sameInfluencerReason(x, y); if (why) break } if (why) break }
+    if (why) out.push((totalFollowers(b) ?? 0) > (totalFollowers(a) ?? 0) ? { a: b, b: a, why } : { a, b, why })
+  }
+  return out.slice(0, 12)
+}
+const STATUS_RANK: Record<InfStatus, number> = { colaborando: 3, contactado: 2, revisar: 1, descartado: 0 }
+/** Unifica fichas del mismo influencer: la principal conserva su red y las demás pasan a «otras redes». */
+export function unifyInfluencers(mainId: string, otherIds: string[]) {
+  const list = useInfluencers.getState().list, main = list.find((x) => x.id === mainId)
+  const others = otherIds.filter((id) => id !== mainId).map((id) => list.find((x) => x.id === id)).filter((x): x is Influencer => !!x)
+  if (!main || !others.length) return null
+  const flat = others.flatMap(profilesOf).map((y) => ({ ...y, alts: undefined }))
+  const all = [main, ...others]
+  const best = all.reduce((a, b) => (STATUS_RANK[b.status] > STATUS_RANK[a.status] ? b : a))
+  const next = classify(keepEdited(main, {
+    ...main, alts: [...(main.alts || []), ...flat],
+    provinces: PROVINCES.filter((p) => all.some((x) => x.provinces.includes(p))), diaspora: all.some((x) => x.diaspora), brandMention: all.some((x) => x.brandMention),
+    kind: all.some((x) => x.kind === 'embajador') ? 'embajador' : main.kind, manual: all.some((x) => x.manual),
+    rivals: [...new Set(all.flatMap((x) => x.rivals))], dirs: [...new Set(all.flatMap((x) => x.dirs || []))],
+    evidence: [...main.evidence, ...others.flatMap((x) => x.evidence).filter((e) => !main.evidence.some((m) => m.text === e.text))].slice(0, 10),
+    status: best.status, code: main.code || others.find((x) => x.code)?.code, trackId: main.trackId || others.find((x) => x.trackId)?.trackId,
+    postUrls: [...new Set(all.flatMap((x) => x.postUrls || []))], notes: [...new Set(all.map((x) => x.notes).filter((t) => t && t !== 'Añadido a mano.'))].join('\n') || main.notes,
+    avatar: main.avatar || others.find((x) => x.avatar)?.avatar, bio: main.bio || others.find((x) => x.bio)?.bio, category: main.category || others.find((x) => x.category)?.category,
+    updatedAt: Date.now(),
+  }))
+  setInf((s) => ({ list: s.list.filter((x) => !otherIds.includes(x.id)).map((x) => (x.id === mainId ? next : x)).sort((a, b) => b.score - a.score) }))
+  return next
+}
+/** Separa un perfil de la ficha unificada: vuelve a la lista como ficha propia y no se vuelve a sugerir unirlos. */
+export function splitInfluencer(mainId: string, altId: string) {
+  const main = useInfluencers.getState().list.find((x) => x.id === mainId), alt = main?.alts?.find((a) => a.id === altId)
+  if (!main || !alt) return null
+  const rest = { ...main, alts: main.alts!.filter((a) => a.id !== altId), updatedAt: Date.now() }
+  const back = classify({ ...alt, alts: undefined, updatedAt: Date.now() })
+  setInf((s) => ({ list: [...s.list.map((x) => (x.id === mainId ? rest : x)), back].sort((a, b) => b.score - a.score), notSame: [...new Set([...s.notSame, pairKey(mainId, altId)])] }))
+  return back
+}
+/** «No son la misma persona»: la pareja no se vuelve a sugerir. */
+export const dismissSame = (a: string, b: string) => setInf((s) => ({ notSame: [...new Set([...s.notSame, pairKey(a, b)])] }))
 export const contactTxt = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT_TXT[c.type]} ${c.value}`).join(' · ')
 /** Tipo con su categoría y perfil en una línea, como en la ficha de la app. */
 /** Tipo para mostrar: «Persona» no se pone (todos lo son); sí «Creador de contenido» o «Cliente embajador». */
@@ -747,7 +845,7 @@ export const descriptionOf = (x: Influencer) => [x.category, x.bio].filter(Boole
 /** Filas de la lista para Excel: lo mismo que muestra la ficha. */
 export function influencerRows(list: Influencer[], brand: string) {
   const head = ['Nombre', 'Red', 'Usuario', 'Enlace', 'Puntos', 'Perfil', 'Descripción', 'Contacto', 'Colaboración sugerida', 'Estado', 'Código']
-  const rows = list.map((x) => [displayName(x), NET_TXT[x.network], '@' + x.handle, x.url, x.score, profileLine(x), descriptionOf(x), contactTxt(x) || `Mensaje por ${NET_TXT[x.network]}`, suggestCollab(x, brand), STATUS_TXT[x.status], x.code || ''])
+  const rows = list.map((x) => [displayName(x), profilesOf(x).map((y) => NET_TXT[y.network]).join(', '), profilesOf(x).map((y) => '@' + y.handle).join(' · '), profilesOf(x).map((y) => y.url).join(' '), x.score, profileLine(x), descriptionOf(x), contactTxt(x) || `Mensaje por ${NET_TXT[x.network]}`, suggestCollab(x, brand), STATUS_TXT[x.status], x.code || ''])
   return { head, rows }
 }
 /** Ficha de un influencer en HTML (Word, PDF e informe de competencia): la misma información que en la app. */
@@ -755,6 +853,7 @@ export function influencerCardHtml(x: Influencer, brand: string) {
   const c = contactsOf(x)
   return `<p><b>${esc(displayName(x))}</b> · ${esc(NET_TXT[x.network])} · <a href="${esc(x.url)}">@${esc(x.handle)}</a> · <b>${x.score} pts</b><br>`
     + `${esc(profileLine(x))}<br>`
+    + (x.alts?.length ? `<b>Otras redes:</b> ${x.alts.map((y) => `${esc(NET_TXT[y.network])} <a href="${esc(y.url)}">@${esc(y.handle)}</a>${y.followers != null ? ` (${esc(fmtFollowers(y.followers))})` : ''}`).join(' · ')}<br>` : '')
     + (descriptionOf(x) ? `<i>${esc(descriptionOf(x))}</i><br>` : '')
     + `<b>Contacto:</b> ${c.length ? c.map((k) => `${esc(CONTACT_TXT[k.type])} <a href="${esc(k.url)}">${esc(k.value)}</a>`).join(' · ') : `mensaje por ${esc(NET_TXT[x.network])}`}<br>`
     + `<b>Colaboración sugerida:</b> ${esc(suggestCollab(x, brand))}<br>`
@@ -795,6 +894,8 @@ export async function addInfluencerByUrl(url: string, opts: { provinces: Provinc
   if (!pr) throw new Error('El enlace no es de un perfil de Instagram, TikTok, Facebook, YouTube o Telegram.')
   const id = 'i' + (pr.network + ':' + pr.handle).replace(/[^a-z0-9]/gi, '').slice(0, 40)
   const now = Date.now()
+  const owner = useInfluencers.getState().list.find((y) => y.alts?.some((a) => a.id === id))
+  if (owner) throw new Error(`Ese perfil ya está en la ficha de «${displayName(owner)}» (otras redes).`)
   let x: Influencer = useInfluencers.getState().list.find((y) => y.id === id) || classify({
     id, name: prettyHandle(pr.handle), handle: pr.handle, network: pr.network, url: pr.url, provinces: opts.provinces.length === 1 ? [...opts.provinces] : [], diaspora: false, followers: null,
     evidence: [], topics: [], kind: 'persona', risk: [], rivals: [], brandMention: false, score: 0, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 },
@@ -810,6 +911,35 @@ export async function addInfluencerByUrl(url: string, opts: { provinces: Provinc
   setInf((st) => ({ gone: st.gone.filter((g) => g !== id) }))
   setInf((st) => ({ list: [x, ...st.list.filter((y) => y.id !== id)].sort((a, b) => b.score - a.score) }))
   return x
+}
+
+/* ---------- Actualizar el perfil de un influencer ---------- */
+export type InfEdit = Partial<Pick<Influencer, InfField | 'notes'>>
+/**
+ * Corrige a mano los datos del perfil. Lo cambiado queda marcado como corregido: las búsquedas y las nuevas lecturas del
+ * perfil ya no lo sobrescriben. La puntuación y el tipo se recalculan con los datos nuevos.
+ */
+export function editInfluencer(id: string, patch: InfEdit) {
+  const x = useInfluencers.getState().list.find((y) => y.id === id)
+  if (!x) return null
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  const changed = (Object.keys(patch) as (keyof InfEdit)[]).filter((k) => k !== 'notes' && !same(patch[k], x[k])) as InfField[]
+  const next = classify({ ...x, ...patch, provinces: patch.provinces ? PROVINCES.filter((p) => patch.provinces!.includes(p)) : x.provinces, edited: [...new Set([...(x.edited || []), ...changed])], updatedAt: Date.now() })
+  setInf((s) => ({ list: s.list.map((y) => (y.id === id ? next : y)).sort((a, b) => b.score - a.score) }))
+  return next
+}
+/** Vuelve a leer el perfil público con la extensión (nombre, foto, descripción, seguidores y contactos). Con `reset`, se descartan las correcciones. */
+export async function refreshInfluencer(id: string, o: { reset?: boolean; send?: typeof publisherCommand } = {}) {
+  const x0 = useInfluencers.getState().list.find((y) => y.id === id)
+  if (!x0) throw new Error('El influencer ya no está en la lista.')
+  if (!useExtension.getState().publisher && !o.send) throw new Error('Para leer el perfil hace falta la extensión de Chrome conectada.')
+  const x = o.reset ? { ...x0, edited: [] } : x0
+  const [read, ...alts] = await readProfiles([x, ...(x.alts || [])], () => {}, o.send || publisherCommand)
+  if (read.gone) throw new Error('La página de ese perfil no está disponible (cuenta inexistente, borrada o suspendida).')
+  if (read === x) throw new Error('No se pudo leer el perfil. Comprueba la conexión y que la sesión de la red esté abierta.')
+  const next = { ...read, ...(x.alts?.length ? { alts: alts.filter((a) => !a.gone) } : {}), updatedAt: Date.now() }
+  setInf((s) => ({ list: s.list.map((y) => (y.id === id ? next : y)).sort((a, b) => b.score - a.score) }))
+  return next
 }
 
 /* ---------- Importar la lista (JSON exportado, Excel/CSV o lista de enlaces) ---------- */

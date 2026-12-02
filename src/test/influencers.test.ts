@@ -404,3 +404,66 @@ describe('Influencers · importar y exportar', () => {
     expect(useInfluencers.getState().list[0]).toMatchObject({ status: 'contactado', code: 'KAN24-YULI', manual: true })
   })
 })
+
+describe('Influencers · actualizar los datos del perfil', () => {
+  it('corrige a mano y la nueva lectura del perfil no lo sobrescribe', async () => {
+    const { addInfluencerByUrl, editInfluencer, refreshInfluencer, useInfluencers, displayName } = await import('@/features/competition/influencers')
+    useInfluencers.setState({ list: [], gone: [] })
+    const page = (followers: string) => vi.fn(async (cmd: string, job: { sites?: { key: string; urls: string[] }[] }) => cmd === 'sites'
+      ? { ok: true, sites: (job.sites || []).map((s) => ({ key: s.key, pages: [{ url: s.urls[0], title: 'Joiker Fashion', text: `Joiker Fashion\n${followers} seguidores • 57 seguidos\nEstilista Integral. WhatsApp +53 52819565\nSalón de belleza · €`, meta: { h1: 'Joiker Fashion' } }] })) }
+      : { ok: false })
+    const x = await addInfluencerByUrl('https://www.facebook.com/joikerfashion', { provinces: ['Santiago de Cuba'], brand: 'K', rivals: [], send: page('48 mil') as never })
+    const y = editInfluencer(x.id, { name: 'Yoiker Fashion Club', provinces: ['Holguín'], notes: 'Cobra 20 USD por historia', contacts: [{ type: 'correo', value: 'yoiker@correo.com', url: 'mailto:yoiker@correo.com' }] })!
+    expect(displayName(y)).toBe('Yoiker Fashion Club')
+    expect(y.provinces).toEqual(['Holguín'])
+    expect(y.edited).toEqual(expect.arrayContaining(['name', 'provinces', 'contacts']))
+    expect(y.edited).not.toContain('notes')
+    // se vuelve a leer: los seguidores se actualizan; lo corregido se conserva
+    const z = await refreshInfluencer(x.id, { send: page('52 mil') as never })
+    expect(z).toMatchObject({ name: 'Yoiker Fashion Club', provinces: ['Holguín'], followers: 52000, notes: 'Cobra 20 USD por historia' })
+    expect(z.contacts).toEqual([{ type: 'correo', value: 'yoiker@correo.com', url: 'mailto:yoiker@correo.com' }])
+    // sin las correcciones: vuelve lo de la red
+    const w = await refreshInfluencer(x.id, { reset: true, send: page('52 mil') as never })
+    expect(displayName(w)).toBe('Joiker Fashion')
+    expect(w.contacts?.some((c) => c.type === 'whatsapp')).toBe(true)
+  })
+})
+
+describe('Influencers · un influencer en varias redes', () => {
+  const base = (id: string, network: 'instagram' | 'tiktok' | 'facebook', handle: string, name: string, extra: object = {}) => ({
+    id, name, handle, network, url: `https://${network}.com/${handle}`, provinces: ['Holguín'], diaspora: false, followers: 5000, evidence: [], topics: [], kind: 'creador', risk: [], rivals: [], brandMention: false,
+    score: 50, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 }, status: 'revisar', foundAt: 1, updatedAt: 1, ...extra,
+  })
+  it('sugiere, unifica y separa los perfiles de la misma persona', async () => {
+    const { useInfluencers, sameInfluencerSuggestions, unifyInfluencers, splitInfluencer, contactsOf, networksOf, totalFollowers, mergeCandidates } = await import('@/features/competition/influencers')
+    const ig = base('iig', 'instagram', 'yuli.cocina', 'Yuli Cocina', { followers: 20000, bio: 'Recetas cubanas. TikTok: @yulicocina WhatsApp +53 52819565', contacts: [{ type: 'tiktok', value: '@yulicocina', url: 'https://www.tiktok.com/@yulicocina' }, { type: 'whatsapp', value: '+5352819565', url: 'https://wa.me/5352819565' }] })
+    const tt = base('itt', 'tiktok', 'yulicocina', 'Yuli en la cocina', { followers: 8000, status: 'contactado', code: 'KAN24-YULI' })
+    const fb = base('ifb', 'facebook', 'otra.persona', 'Pedro Pérez')
+    useInfluencers.setState({ list: [ig, tt, fb] as never, notSame: [] })
+    const sug = sameInfluencerSuggestions(useInfluencers.getState().list)
+    expect(sug).toHaveLength(1)
+    expect(sug[0]).toMatchObject({ a: { id: 'iig' }, b: { id: 'itt' } })
+    expect(sug[0].why).toMatch(/enlaza a @yulicocina/)
+    const y = unifyInfluencers('iig', ['itt'])!
+    expect(useInfluencers.getState().list.map((x) => x.id).sort()).toEqual(['ifb', 'iig'])
+    expect(networksOf(y)).toEqual(['instagram', 'tiktok'])
+    expect(totalFollowers(y)).toBe(28000)
+    expect(y).toMatchObject({ status: 'contactado', code: 'KAN24-YULI' })
+    // el enlace a su propio TikTok ya no cuenta como contacto; el WhatsApp sí
+    expect(contactsOf(y).map((c) => c.type)).toEqual(['whatsapp'])
+    // una búsqueda que vuelve a encontrar el TikTok lo actualiza dentro de la ficha
+    const after = mergeCandidates(useInfluencers.getState().list, [{ ...tt, followers: 9000 } as never])
+    expect(after.map((x) => x.id).sort()).toEqual(['ifb', 'iig'])
+    expect(after.find((x) => x.id === 'iig')!.alts![0].followers).toBe(9000)
+    // separar: vuelve como ficha propia y no se sugiere otra vez
+    splitInfluencer('iig', 'itt')
+    expect(useInfluencers.getState().list.map((x) => x.id).sort()).toEqual(['ifb', 'iig', 'itt'])
+    expect(sameInfluencerSuggestions(useInfluencers.getState().list)).toHaveLength(0)
+  })
+  it('mismo usuario o mismo nombre completo en otra red', async () => {
+    const { sameInfluencerReason } = await import('@/features/competition/influencers')
+    expect(sameInfluencerReason(base('a', 'instagram', 'harry_landy', 'Harry') as never, base('b', 'tiktok', 'harry.landy', 'H') as never)).toMatch(/mismo nombre de usuario/)
+    expect(sameInfluencerReason(base('a', 'instagram', 'x1', 'Harry Landy Smith') as never, base('b', 'facebook', 'y2', 'Harry Landy Smith') as never)).toMatch(/mismo nombre/)
+    expect(sameInfluencerReason(base('a', 'instagram', 'x1', 'Harry Landy Smith') as never, base('b', 'instagram', 'y2', 'Harry Landy Smith') as never)).toBe('')
+  })
+})
