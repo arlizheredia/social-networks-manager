@@ -90,7 +90,7 @@ function combosHtml(m: CompModel) {
   const C = m.combos
   if (!C) return ''
   const H: string[] = ['<h3>2.4 Combos de comida</h3>']
-  H.push(C.total ? `<p>Se analizaron ${C.total} combo${C.total === 1 ? '' : 's'} publicados en los sitios de ${esc(m.brand)} y de la competencia (precio, peso, contenido y marcas).</p>`
+  H.push(C.total ? `<p>Se analizaron ${C.total} combo${C.total === 1 ? '' : 's'} publicados en los sitios de ${esc(m.brand)} y de la competencia que entrega en el oriente${C.scope ? ` (${esc(join(C.scope.provinces))})` : ''} (precio, peso, contenido y marcas).</p>`
     : `<p>No se encontraron combos con precio en los sitios leídos.</p>${ul([
       'Activa «Buscar en Internet (Google)» al generar el informe (o pulsa «Buscar en Internet ahora» en Competidores): se leen las páginas de combos y precios de cada competidor.',
       'Confirma los competidores encontrados en Internet: la búsqueda en profundidad (combos, precios, contenido) se hace sobre los principales.',

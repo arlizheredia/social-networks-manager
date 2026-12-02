@@ -261,8 +261,8 @@ export function CompDashboard({ m }: { m: CompModel }) {
       {/* indicadores */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi label="Competidores analizados" value={String(rivals.length)} sub={rivals.some((r) => r.kind === 'por confirmar') ? `${rivals.filter((r) => r.kind === 'por confirmar').length} por confirmar` : undefined} />
-        <Kpi label="Combo más barato del mercado" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
-        <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia" />
+        <Kpi label="Combo más barato en el oriente" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
+        <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
         <Kpi label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
         <Kpi label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? usd(bEntry.price) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined} />
         <Kpi label="Opinión positiva" value={m.social.total ? `${m.social.posPct} %` : '—'} sub={m.social.total ? `${m.social.negPct} % en contra · ${m.social.total} coment.` : 'sin seguimientos'} />
@@ -273,7 +273,7 @@ export function CompDashboard({ m }: { m: CompModel }) {
           <PositionMap rows={rows} />
         </Panel>
         {!!C?.ladder?.length && (
-          <Panel title="Escalera de precios" sub="Cada punto es un combo; la línea, el rango de precios de cada uno" className="lg:col-span-2"
+          <Panel title="Escalera de precios" sub={`Cada punto es un combo; la línea, el rango de precios de cada uno. Solo la competencia que entrega en el oriente${C.scope?.excluded.length ? ` (fuera: ${C.scope.excluded.slice(0, 3).join(', ')}${C.scope.excluded.length > 3 ? '…' : ''})` : ''}`} className="lg:col-span-2"
             table={{ head: ['Marca / competidor', 'Combo', 'Precio', 'Peso', 'USD/lb'], rows: C.ladder.flatMap((l) => l.combos.map((c) => [l.who, c.name, usd(c.price), c.weightLb ? `${c.weightLb} lb` : '—', c.perLb != null ? c.perLb.toFixed(2) : '—'])) }}>
             <PriceLadder ladder={C.ladder} median={C.medianMin} />
           </Panel>

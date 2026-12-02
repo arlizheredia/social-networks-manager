@@ -38,7 +38,16 @@ describe('Sección 2.4 de combos', () => {
     const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
     const none = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [newCompetitor('Fagales Market', { status: 'confirmado' })], brandProfile: bp })
     expect(compHtml(none)).toMatch(/<h3>2.4 Combos de comida<\/h3>\s*<p>No se encontraron combos con precio/)
-    const old = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [newCompetitor('Fagales Market', { status: 'confirmado', prices: [{ product: 'Combo Cárnico', price: 117.65, currency: 'USD', note: '' }] })], brandProfile: bp })
-    expect(old.combos?.floor).toMatchObject({ who: 'Fagales Market', combo: { name: 'Combo Cárnico', price: 117.65 } })
+    const old = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [
+      newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Santiago de Cuba'], prices: [{ product: 'Combo Cárnico', price: 117.65, currency: 'USD', note: '' }] }),
+      // sin cobertura confirmada en el oriente: no entra en la comparativa de combos
+      newCompetitor('Habana Market', { status: 'confirmado', provinces: [], prices: [{ product: 'Combo Cárnico', price: 60, currency: 'USD', note: '' }] }),
+      // con cobertura nacional sí entra
+      newCompetitor('Envío Nacional', { status: 'confirmado', coverage: 'Entregamos en todas las provincias', prices: [{ product: 'Combo Pollo', price: 90, currency: 'USD', note: '' }] }),
+    ], brandProfile: bp })
+    expect(old.combos?.floor).toMatchObject({ who: 'Envío Nacional', combo: { price: 90 } })
+    expect(old.combos?.cheapest.map((x) => x.who)).toEqual(['Envío Nacional', 'Fagales Market'])
+    expect(old.combos?.scope?.excluded).toEqual(['Habana Market'])
+    expect(compHtml(old)).toMatch(/competencia que entrega en el oriente/)
   })
 })
