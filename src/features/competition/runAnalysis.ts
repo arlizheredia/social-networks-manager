@@ -33,15 +33,17 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     if (withWeb && !navigator.onLine) { setStep('Sin conexión a Internet: el análisis sigue solo cuando vuelva…', 1); await waitOnline(30 * 60_000) }
     if (withWeb) {
       try {
-        const r = await runResearch((x, p) => setStep(x || 'Buscando en Internet…', p == null ? undefined : p * 0.4), { maxAgeMs: 12 * 3600_000, provinces: a.provinces })
+        const r = await runResearch((x, p) => setStep(x || 'Buscando en Internet…', p == null ? undefined : p * 0.34), { maxAgeMs: 12 * 3600_000, provinces: a.provinces })
         bp = r.brandProfile; cs = r.competitors
         if (!r.reused) webInfo = { found: r.found, refreshed: r.refreshed, blocked: r.blocked, error: r.error }
         if (r.error && !opts.auto) toast(`Búsqueda en Internet: ${r.error} Se usan las fichas guardadas.`)
       } catch (e) { if (!opts.auto) toast(`No se pudo buscar en Internet: ${(e as Error).message}. Se usan las fichas guardadas.`) }
     }
     // influencers por provincia: se buscan de nuevo cada 14 días (o si cambian las provincias)
+    if (withWeb) setStep('Buscando influencers…', 34)
     if (withWeb && !webInfo?.blocked && influencersStale(a.provinces)) {
-      try { await searchInfluencers({ provinces: a.provinces, brand: getPrefs().report.client || analysisName(a.provinces), rivals: useCompetition.getState().competitors.map((c) => c.name), onStep: (x) => setStep(x || 'Buscando influencers…') }) }
+      // su propio tramo del progreso (34–40 %): el porcentaje avanza con cada fase de la búsqueda
+      try { await searchInfluencers({ provinces: a.provinces, brand: getPrefs().report.client || analysisName(a.provinces), rivals: useCompetition.getState().competitors.map((c) => c.name), onStep: (x, p) => setStep(x || 'Buscando influencers…', p == null ? undefined : 34 + Math.min(100, p) * 0.06) }) }
       catch { /* sin influencers nuevos: se usa la lista guardada */ }
     }
     // comentarios desde el inicio del análisis hasta hoy, de los seguimientos con actividad en ese periodo

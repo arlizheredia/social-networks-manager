@@ -2,9 +2,10 @@ import { Icon } from '@/components/ui'
 
 /** Pasos de la generación con su tramo de porcentaje (con búsqueda en Internet; sin ella, solo el análisis en 0–100 %). */
 const WEB_STEPS = [
-  { label: 'Buscar en Google', icon: 'travel_explore', to: 21 },
-  { label: 'Leer los sitios encontrados', icon: 'language', to: 31 },
-  { label: 'Revisar los competidores y la ficha de tu marca', icon: 'storefront', to: 40 },
+  { label: 'Buscar en Google', icon: 'travel_explore', to: 18 },
+  { label: 'Leer los sitios encontrados', icon: 'language', to: 26 },
+  { label: 'Revisar los competidores y la ficha de tu marca', icon: 'storefront', to: 34 },
+  { label: 'Buscar influencers por provincia', icon: 'campaign', to: 40 },
 ]
 const ANALYSIS_STEPS = [
   { label: 'Reunir los comentarios de los seguimientos', icon: 'forum', to: 5 },
