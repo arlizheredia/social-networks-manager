@@ -1,3 +1,4 @@
+import { syncAcrossTabs } from '@/lib/lazyStorage'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -52,3 +53,5 @@ export const useSettings = create<SettingsState>()(
     { name: 'snm.settings', onRehydrateStorage: () => (s) => { if (s) { applyTheme(s.theme); applyLite(s.lite || 'auto') } } },
   ),
 )
+// con la app en varias pestañas, los cambios de una se ven en las demás
+syncAcrossTabs('snm.settings', useSettings)

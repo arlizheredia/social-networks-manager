@@ -21,3 +21,20 @@ describe('Lo que hace el usuario mientras se actualiza el análisis se respeta',
     expect(st.map((x) => x.id).sort()).toEqual(['a', 'b', 'e', 'f'])
   })
 })
+
+describe('La ficha de la marca no pierde lo que el usuario cambia durante una búsqueda', async () => {
+  const { commitBrand } = await import('@/features/competition/store')
+  it('sitio, páginas y cobertura cambiados entretanto se conservan', () => {
+    const base = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '', urls: [], catalogUrls: ['https://www.kanasta24.com/preguntas-frecuentes'] }
+    setComp({ brand: base })
+    // mientras se busca: el usuario pone el sitio y la cobertura de Holguín
+    setComp((s) => ({ brand: { ...s.brand, urls: ['https://www.kanasta24.com'], coverage: { Holguín: '14 municipios' }, manual: ['coverage'] } }))
+    // la búsqueda termina con lo que encontró a partir de la ficha de partida
+    commitBrand({ ...base, payments: ['Visa', 'Maestro'], deliveryHours: 72, coverage: { Granma: 'Mencionada en el sitio' } }, base)
+    const b = useCompetition.getState().brand
+    expect(b.urls).toEqual(['https://www.kanasta24.com'])
+    expect(b.coverage).toEqual({ Holguín: '14 municipios' })
+    expect(b.catalogUrls).toEqual(['https://www.kanasta24.com/preguntas-frecuentes'])
+    expect(b).toMatchObject({ payments: ['Visa', 'Maestro'], deliveryHours: 72, manual: ['coverage'] })
+  })
+})

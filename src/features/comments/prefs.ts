@@ -1,4 +1,5 @@
 /** Preferencias del módulo de comentarios (migradas automáticamente de Social Comments Analyzer, claves «fbca:»). */
+import { syncAcrossTabs } from '@/lib/lazyStorage'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Sentiment } from './types'
@@ -66,3 +67,5 @@ export const usePrefs = create<CommentsPrefs>()(
 )
 export const getPrefs = usePrefs.getState
 export const setPrefs = usePrefs.setState
+// con la app en varias pestañas, los cambios de una se ven en las demás
+syncAcrossTabs('snm.comments', usePrefs)

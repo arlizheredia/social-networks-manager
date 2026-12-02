@@ -31,5 +31,13 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
     removeItem: (name) => { pending.delete(name); try { localStorage.removeItem(name) } catch { /* */ } },
   }
 }
+/**
+ * Con la app abierta en varias pestañas, cada una tiene su copia del estado: cuando otra pestaña guarda, esta vuelve a
+ * leer lo guardado (así una pestaña antigua no pisa lo que se cambió en otra).
+ */
+export function syncAcrossTabs(name: string, store: { persist: { rehydrate: () => unknown } }) {
+  if (typeof window === 'undefined') return
+  window.addEventListener('storage', (e) => { if (e.key === name && e.newValue != null && !pending.has(name)) void store.persist.rehydrate() })
+}
 /** Escribe ya lo pendiente (p. ej. antes de exportar una copia de seguridad). */
 export const flushStorage = flush

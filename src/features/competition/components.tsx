@@ -8,7 +8,7 @@ import { cn } from '@/lib/cn'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
-import { analysisName, runsOf, clearCompetitors, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
+import { analysisName, runsOf, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
@@ -178,7 +178,9 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
       competitors = m.competitors; found = [...found, ...m.found]; extra = { ads: m.ads, channels: m.channels, needsUpdate: m.needsUpdate, error: m.error }
     } catch (e) { extra.error = (e as Error).message }
   }
-  setComp({ brand: r.brandProfile, ...(r.error ? {} : { lastWeb: { at: Date.now(), key } }) })
+  // lo que el usuario cambió en la ficha mientras se buscaba se conserva
+  commitBrand(r.brandProfile, st.brand)
+  if (!r.error) setComp({ lastWeb: { at: Date.now(), key } })
   commitCompetitors(competitors, st.competitors)
   if (extra.needsUpdate) toast('Para leer la Biblioteca de anuncios, actualiza la extensión de Chrome a la versión 2.3.6 (Ajustes › Extensión).', 'extension')
   return { ...r, competitors, found, brand, reused: false, ...extra }

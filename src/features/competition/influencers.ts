@@ -13,7 +13,7 @@
  * la IA llega a la ficha ni al informe. Solo perfiles públicos: los clientes de los comentarios entran como
  * «embajadores» porque ya hablan en público de la marca.
  */
-import { lazyStorage } from '@/lib/lazyStorage'
+import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { normL, sentiment } from '@/features/comments/text'
@@ -183,6 +183,7 @@ export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as In
   merge: (saved, cur) => ({ ...cur, ...(saved as Partial<InfState>), notSame: (saved as Partial<InfState>)?.notSame || [] }),
 }))
 const setInf = useInfluencers.setState
+syncAcrossTabs('snm.influencers', useInfluencers)
 export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
 export const removeInfluencer = (id: string) => setInf((s) => ({ list: s.list.filter((x) => x.id !== id) }))
 /** Borra toda la lista (y la fecha de la última búsqueda, para que la próxima empiece de cero). */

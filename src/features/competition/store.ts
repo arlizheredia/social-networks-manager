@@ -1,5 +1,5 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
-import { lazyStorage } from '@/lib/lazyStorage'
+import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -133,6 +133,7 @@ export const useCompetition = create<CompState>()(persist(() => ({
   },
 }))
 export const setComp = useCompetition.setState
+syncAcrossTabs('snm.competition', useCompetition)
 
 /** Nombre sin emojis ni símbolos decorativos («Envíos a Cuba ✅🇨🇺» → «Envíos a Cuba»). */
 export function cleanName(name: string) {
@@ -169,6 +170,19 @@ export const clearCompetitors = () => setComp({ competitors: [], ignored: [], la
  * hizo mientras tanto: los confirmados siguen confirmados, lo corregido a mano se conserva, lo eliminado o descartado no
  * vuelve y las fichas creadas entretanto se mantienen. `base` es la lista con la que empezó el proceso.
  */
+/**
+ * Guarda la ficha de la marca que produjo una búsqueda larga sin pisar lo que el usuario cambió mientras tanto
+ * (sitio, páginas que se leen siempre, cobertura, pagos…): esos datos se quedan como los dejó el usuario.
+ */
+export function commitBrand(next: BrandProfile, base: BrandProfile) {
+  setComp((s) => {
+    const cur = s.brand as unknown as Record<string, unknown>, b0 = base as unknown as Record<string, unknown>
+    const out = { ...next } as unknown as Record<string, unknown>
+    new Set([...Object.keys(cur), ...Object.keys(b0)]).forEach((k) => { if (JSON.stringify(cur[k]) !== JSON.stringify(b0[k])) out[k] = cur[k] })
+    out.manual = [...new Set([...(next.manual || []), ...(s.brand.manual || [])])]
+    return { brand: out as unknown as BrandProfile }
+  })
+}
 export function commitCompetitors(list: Competitor[], base: Competitor[]) {
   setComp((s) => {
     const baseIds = new Set(base.map((c) => c.id)), cur = new Map(s.competitors.map((c) => [c.id, c]))
