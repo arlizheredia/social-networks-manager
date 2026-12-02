@@ -467,3 +467,13 @@ describe('Influencers · un influencer en varias redes', () => {
     expect(sameInfluencerReason(base('a', 'instagram', 'x1', 'Harry Landy Smith') as never, base('b', 'instagram', 'y2', 'Harry Landy Smith') as never)).toBe('')
   })
 })
+
+describe('Influencers · nombre del perfil', () => {
+  it('no toma como nombre los títulos de los paneles de Facebook («Chats», «Notificaciones»)', async () => {
+    const { parseProfile } = await import('@/features/competition/influencers')
+    const text = 'Chats\nYoiker Fashion Club\n12 mil seguidores • 300 seguidos\nEstilista en Holguín\nSalón de belleza · €'
+    expect(parseProfile('facebook', { title: 'Facebook', text, meta: { h1: 'Chats', ogTitle: 'Yoiker Fashion Club | Facebook' } }).name).toBe('Yoiker Fashion Club')
+    expect(parseProfile('facebook', { title: 'Facebook', text: 'Notificaciones\nAlgo', meta: { h1: 'Notificaciones' } }).name).toBe('')
+    expect(parseProfile('instagram', { title: 'Chats', text: '', meta: {} }).name).toBe('')
+  })
+})

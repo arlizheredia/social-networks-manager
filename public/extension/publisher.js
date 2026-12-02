@@ -162,7 +162,12 @@ async function renderedText(url, wait = 1200) {
       // datos del perfil (nombre, descripción e imagen) para las fichas de influencers
       meta: (() => {
         const m = (k) => (document.querySelector(`meta[property="${k}"], meta[name="${k}"]`) || {}).content || '';
-        const h1 = [...document.querySelectorAll('h1')].map((h) => h.innerText.trim()).find((t) => t && t.length <= 120) || '';
+        // el título del perfil, no los de los paneles de la red con la sesión abierta («Chats», «Notificaciones»…)
+        const UI = /^(chats?|notificaciones|notifications|mensajes|messages|messenger|inicio|home|men[uú]|menu|marketplace|amigos|friends|grupos|groups|watch|video|reels|crear|create|buscar.*|search.*|configuraci[oó]n.*|settings.*|contactos|contacts|tu perfil|accesos directos|shortcuts)$/i;
+        const h1s = [...document.querySelectorAll('[role="main"] h1'), ...document.querySelectorAll('h1')]
+          .filter((h) => !h.closest('nav, aside, [role="navigation"], [role="banner"], [role="complementary"], [role="dialog"]'))
+          .map((h) => h.innerText.trim()).filter((t) => t && t.length <= 120 && !UI.test(t));
+        const h1 = h1s[0] || '';
         // foto del perfil: la imagen cuadrada más grande cerca de la parte de arriba (la de la cuenta conectada, en la
         // barra superior, es pequeña y queda fuera)
         // usuario del perfil que se lee (no el de la cuenta conectada): de la dirección de la página

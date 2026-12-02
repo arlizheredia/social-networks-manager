@@ -272,6 +272,8 @@ export function followersIn(text: string): number | null {
 /** Nombre legible a partir del usuario («tuamiganaty» → «Tuamiganaty»; «holguinero.miami» → «Holguinero Miami»). */
 const prettyHandle = (h: string) => h.replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim()
 /** ¿Parece un titular o una publicación y no un nombre? (etiquetas, puntos suspensivos, frases largas) */
+/** Títulos de los paneles de la red con la sesión abierta: nunca son el nombre del perfil. */
+export const UI_NAME = /^(chats?|notificaciones|notifications|mensajes|messages|messenger|inicio|home|men[uú]|menu|marketplace|amigos|friends|grupos|groups|watch|video|v[ií]deos|reels|crear|create|buscar.*|search.*|configuraci[oó]n.*|settings.*|contactos|contacts|tu perfil|accesos directos|shortcuts|historias|stories|explorar|explore|para ti|for you|siguiendo|following)$/i
 const GENERIC = /^(tiktok( - make your day)?|popular on instagram|instagram|facebook|youtube|telegram|iniciar sesi[oó]n|log ?in|inicia sesi[oó]n.*|p[aá]gina no (encontrada|disponible)|page not found|este contenido no est[aá] disponible.*|content (isn't|is not) available.*|sign up|reg[ií]strate)$/i
 const looksLikeHeadline = (t: string) => GENERIC.test(t.trim()) || /#|…|\.\.\.|\?|!|^(entrevista|video|vídeo|así|como|cómo|mira|hoy|nuevo|nueva)\b/i.test(t) || t.split(/\s+/).length > 6
 const cleanName = (title: string, handle: string) => {
@@ -311,7 +313,9 @@ export function parseProfile(net: Net, page: { title: string; text: string; meta
   const followers = followersIn([m.ogDesc, page.title, ...lines.slice(0, 60)].filter(Boolean).join(' \n '))
   if (net === 'facebook') {
     const i = lines.findIndex((l) => FOLLOW.test(l) && l.length < 90)
-    name = (m.h1 || (i > 0 ? lines[i - 1] : '') || m.ogTitle || '').replace(/\s*\|\s*Facebook.*$/i, '')
+    // el primero que sea un nombre: título del perfil, la línea antes de los seguidores o el título de la página
+    const okName = (t?: string) => { const v = String(t || '').replace(/\s*\|\s*Facebook.*$/i, '').trim(); return v && !UI_NAME.test(v) && !GENERIC.test(v) && !STOP.test(v) && !FOLLOW.test(v) ? v : '' }
+    name = okName(m.h1) || okName(i > 0 ? lines[i - 1] : '') || okName(m.ogTitle) || ''
     if (i >= 0) {
       const out: string[] = []
       for (const l of lines.slice(i + 1, i + 12)) { if (STOP.test(l) || FOLLOW.test(l)) break; if (l.length > 1) out.push(l) }
@@ -350,7 +354,7 @@ export function parseProfile(net: Net, page: { title: string; text: string; meta
     bio = m.ogDesc || ''
   }
   // títulos genéricos de la red cuando el perfil no cargó («TikTok - Make Your Day», «Iniciar sesión»…)
-  if (GENERIC.test(name.trim())) name = ''
+  if (GENERIC.test(name.trim()) || UI_NAME.test(name.trim())) name = ''
   name = tidy(name).slice(0, 80)
   bio = tidy(bio).slice(0, 400)
   // enlaces escritos en el encabezado (wa.link/…, linktr.ee/…): van a Contacto
@@ -880,7 +884,7 @@ export function exportInfluencers(kind: 'csv' | 'word' | 'pdf' | 'json', list: I
 export function reclassifyAll() {
   const list = useInfluencers.getState().list
   // un nombre que en realidad es la categoría («Organización de eventos») pasa a la categoría
-  const fixName = (x: Influencer) => (x.name && CATEGORY.test(x.name.trim()) ? { name: prettyHandle(x.handle), category: x.category || x.name.trim() } : {})
+  const fixName = (x: Influencer) => (x.edited?.includes('name') ? {} : x.name && UI_NAME.test(x.name.trim()) ? { name: prettyHandle(x.handle) } : x.name && CATEGORY.test(x.name.trim()) ? { name: prettyHandle(x.handle), category: x.category || x.name.trim() } : {})
   const next = list.map((x) => classify({ ...x, ...fixName(x), kind: x.kind === 'embajador' ? 'embajador' : 'persona', ...(x.profV !== PROF_V && x.network !== 'facebook' ? { avatar: undefined } : {}) })).filter(keepPerson).sort((a, b) => b.score - a.score)
   if (next.length !== list.length || next.some((x, i) => x.kind !== list[i]?.kind || x.score !== list[i]?.score)) setInf({ list: next })
 }
