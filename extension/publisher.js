@@ -256,11 +256,14 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     }
     if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {})});
     // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
-    const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 1 : 2; };
+    // primero combos y ofertas; luego preguntas frecuentes, envíos y cobertura (provincias, plazos, pagos); luego el catálogo
+    const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /pregunta|faq|frecuente|envio|envío|entrega|cobertura|shipping|delivery|ayuda|help/.test(t) ? 1 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 2 : 3; };
     links.filter((l) => { try { return allowed.has(new URL(l.url).origin) && SITE_KEYS.test(l.url + ' ' + l.label); } catch { return false; } })
       .filter((l) => !seen.has(l.url) && !seen.has(pkey(l.url)) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(l.url)).slice(0, 40)
       .sort((a, b) => rank(a) - rank(b)).slice(0, 12).forEach((l) => { if (!queue.includes(l.url) && !queue.some((q) => pkey(q) === pkey(l.url))) queue.push(l.url); });
-    queue.sort((a, b) => (seeds.includes(a) ? -1 : 0) - (seeds.includes(b) ? -1 : 0) || rank({url: a, label: ''}) - rank({url: b, label: ''}));
+    // las direcciones indicadas, en su orden (la portada primero: es la que se mide); después lo encontrado, por interés
+    const ord = (u) => (seeds.includes(u) ? seeds.indexOf(u) : 100 + rank({url: u, label: ''}));
+    queue.sort((a, b) => ord(a) - ord(b));
   }
   return pages;
 }

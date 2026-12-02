@@ -21,6 +21,42 @@ const AMBIGUOUS = new Set(['colombia', 'mella', 'yara', 'guisa', 'moa', 'cueto',
 const snippet = (sentences: string[], test: (n: string) => boolean) => { const f = sentences.find((x) => test(normL(x))); return f ? f.replace(/\s+/g, ' ').trim().slice(0, 180) : '' }
 
 /** Lo que se deduce del texto del sitio, con la frase de evidencia de cada dato. */
+/**
+ * Listas de cobertura por provincia («¿A qué provincias entregan?» → «Provincia Holguín / Municipios: 1. Moa 2. Banes…»):
+ * los municipios que aparecen bajo el título de su provincia cuentan todos, también los de nombre ambiguo (Colombia, Mella…).
+ */
+/** Municipio de la provincia escrito con variantes («Cacocun», «Báguano», «II Frente», «Songo la Maya»). */
+const flatMun = (x: string) => normL(x).replace(/\biii\b/g, 'tercer').replace(/\bii\b/g, 'segundo').replace(/[^a-z]/g, '')
+const near = (a: string, b: string) => {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1 || a.length < 5) return false
+  let i = 0, j = 0, d = 0
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue } if (++d > 1) return false; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++ } }
+  return d + (a.length - i) + (b.length - j) <= 1
+}
+function munOf(p: Province, text: string) { const f = flatMun(text); return f ? MUNICIPALITIES[p].find((m) => near(flatMun(m), f)) : undefined }
+
+export function coverageLists(text: string): Map<Province, string[]> {
+  const out = new Map<Province, string[]>()
+  const lines = String(text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
+  // solo en páginas que hablan de entregas
+  if (!/(entrega|envio|enviamos|domicilio|cobertura|deliver|shipping)/.test(normL(lines.join(' ')))) return out
+  let cur: Province | null = null, gap = 0
+  for (const l of lines) {
+    const n = normL(l).replace(/^[\d.)\-•*\s]+/, '').replace(/[:.]$/, '').trim()
+    const head = n.match(/^(provincia|province|prov\.?)\s+(?:de\s+)?(.+)$/)
+    const hp = head ? PROVINCES.find((p) => PROVINCE_ALIASES[p].some((a) => normL(a) === head[2].trim())) : undefined
+    if (head) { cur = hp || null; gap = 0; continue }
+    if (!cur) continue
+    if (/^(municipios?|municipalities|municipality)\b/.test(n) && n.split(/\s+/).length <= 2) continue
+    const m = munOf(cur, n.replace(/^(municipios?|municipality)\s*:?\s*/, ''))
+    if (m) { out.set(cur, [...new Set([...(out.get(cur) || []), m])]); gap = 0; continue }
+    // la lista termina en la primera línea que no es un municipio de la provincia (tras un margen de 2)
+    if (++gap > 2) cur = null
+  }
+  return out
+}
+
 export function profileFromSite(pages: SitePage[]): Omit<BrandProfile, 'urls' | 'manual' | 'analyzedAt' | 'pages'> & { found: string[]; evidence: Record<string, string> } {
   const all = pages.map((p) => p.title + '\n' + p.text).join('\n')
   const t = normL(all)
@@ -31,11 +67,13 @@ export function profileFromSite(pages: SitePage[]): Omit<BrandProfile, 'urls' | 
   const dt = normL(deliv.join(' '))
   const evidence: Record<string, string> = {}
   const coverage: Partial<Record<Province, string>> = {}
+  const listed = new Map<Province, string[]>()
+  pages.forEach((pg) => coverageLists(pg.text).forEach((ms, p) => listed.set(p, [...new Set([...(listed.get(p) || []), ...ms])])))
   PROVINCES.forEach((p) => {
-    const muns = MUNICIPALITIES[p].filter((m) => normL(m) !== normL(p) && (AMBIGUOUS.has(normL(m)) ? has(dt, m) : has(t, m)))
+    const muns = [...new Set([...(listed.get(p) || []), ...MUNICIPALITIES[p].filter((m) => normL(m) !== normL(p) && (AMBIGUOUS.has(normL(m)) ? has(dt, m) : has(t, m)))])]
     const named = PROVINCE_ALIASES[p].some((a) => has(t, a))
     if (muns.length) coverage[p] = `${muns.length} municipio${muns.length === 1 ? '' : 's'} (${muns.slice(0, 6).join(', ')}${muns.length > 6 ? '…' : ''})`
-    else if (named) coverage[p] = PROVINCE_ALIASES[p].some((a) => has(dt, a)) ? 'Entregas en la provincia' : 'Mencionada en el sitio'
+    else if (named || listed.has(p)) coverage[p] = PROVINCE_ALIASES[p].some((a) => has(dt, a)) ? 'Entregas en la provincia' : 'Mencionada en el sitio'
   })
   if (Object.keys(coverage).length) evidence.coverage = snippet(sentences, (n) => PROVINCES.some((p) => PROVINCE_ALIASES[p].some((a) => has(n, a)) || MUNICIPALITIES[p].some((m) => has(n, m))))
   const payments = paymentsIn(all)
