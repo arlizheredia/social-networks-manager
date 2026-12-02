@@ -36,10 +36,12 @@ function useWidth<T extends HTMLElement>() {
 
 /** Información al pasar el ratón (posicionada dentro de la tarjeta). */
 function useTip() {
-  const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode } | null>(null)
+  const [tip, setTip] = useState<{ x: number; y: number; h?: number; body: ReactNode } | null>(null)
+  // en la mitad de abajo del gráfico se abre hacia arriba (si no, las últimas filas quedan cortadas por el borde)
+  const up = !!tip?.h && tip.y > tip.h * 0.5
   const box = tip && (
     <div role="tooltip" className="pointer-events-none absolute z-10 max-w-64 rounded-xl bg-[var(--viz-ink)] px-3 py-2 text-xs leading-5 text-[var(--viz-surface)] shadow-3"
-      style={{ left: Math.max(4, tip.x + 12), top: Math.max(4, tip.y - 8), transform: tip.x > 380 ? 'translateX(calc(-100% - 24px))' : undefined }}>{tip.body}</div>
+      style={{ left: Math.max(4, tip.x + 12), top: up ? tip.y - 12 : Math.max(4, tip.y - 8), transform: [tip.x > 380 ? 'translateX(calc(-100% - 24px))' : '', up ? 'translateY(-100%)' : ''].filter(Boolean).join(' ') || undefined }}>{tip.body}</div>
   )
   return [box, setTip] as const
 }
@@ -116,7 +118,7 @@ function PositionMap({ rows }: { rows: CompRow[] }) {
         {[...pts].sort((a, b) => Number(a.kind === 'marca') - Number(b.kind === 'marca')).map((p) => {
           const cx = x(p.minPrice!.value), cy = y(p.hours), rr = r(p) + (hover === p.name ? 2 : 0), right = side.get(p.name) === 'L'
           return (
-            <g key={p.name} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setHover(p.name); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, body: <><b>{p.name}</b>{p.kind === 'por confirmar' && ' · por confirmar'}<br />Combo de entrada: {usd(p.minPrice!.value)}<br />«{short(p.minPrice!.product, 34)}»<br />Entrega: {hrs(p.hours)} · {p.provinces} provincia{p.provinces === 1 ? '' : 's'}{p.threat != null ? <><br />Amenaza: {p.threat}</> : null}</> }) }}>
+            <g key={p.name} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setHover(p.name); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{p.name}</b>{p.kind === 'por confirmar' && ' · por confirmar'}<br />Combo de entrada: {usd(p.minPrice!.value)}<br />«{short(p.minPrice!.product, 34)}»<br />Entrega: {hrs(p.hours)} · {p.provinces} provincia{p.provinces === 1 ? '' : 's'}{p.threat != null ? <><br />Amenaza: {p.threat}</> : null}</> }) }}>
               <circle cx={cx} cy={cy} r={rr + 8} fill="transparent" />
               <circle cx={cx} cy={cy} r={rr} fill={fill(p.kind)} stroke={stroke(p.kind)} strokeWidth={2} strokeDasharray={p.kind === 'por confirmar' ? '3 2' : undefined} fillOpacity={p.kind === 'competidor' ? 0.85 : 1} />
               {showLabel.has(p.name) && <text x={right ? cx - rr - 4 : cx + rr + 4} y={cy + 4} textAnchor={right ? 'end' : 'start'} className={cn('text-[11px]', p.kind === 'marca' ? 'fill-[var(--viz-ink)] font-medium' : 'fill-[var(--viz-ink-2)]')}>{short(p.name)}</text>}
@@ -152,7 +154,7 @@ function PriceLadder({ ladder, median }: { ladder: NonNullable<NonNullable<CompM
               <text x={L - 10} y={cy + 4} textAnchor="end" className={cn('text-[12px]', r.kind === 'marca' ? 'fill-[var(--viz-ink)] font-medium' : 'fill-[var(--viz-ink-2)]')}>{short(r.who, W < 480 ? 13 : 20)}</text>
               <line x1={x(lo)} x2={x(hi)} y1={cy} y2={cy} stroke={r.kind === 'marca' ? 'var(--viz-1)' : 'var(--viz-rival)'} strokeWidth={2} strokeLinecap="round" opacity={0.5} />
               {r.combos.map((c, k) => (
-                <g key={k} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, body: <><b>{r.who}</b><br />«{short(c.name, 34)}»<br />{usd(c.price)}{c.weightLb ? ` · ${c.weightLb} lb` : ''}{c.perLb != null ? ` · ${c.perLb} USD/lb` : ''}</> }) }}>
+                <g key={k} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{r.who}</b><br />«{short(c.name, 34)}»<br />{usd(c.price)}{c.weightLb ? ` · ${c.weightLb} lb` : ''}{c.perLb != null ? ` · ${c.perLb} USD/lb` : ''}</> }) }}>
                   <circle cx={x(c.price)} cy={cy} r={12} fill="transparent" />
                   <circle cx={x(c.price)} cy={cy} r={5} fill={fill(r.kind)} stroke={r.kind === 'por confirmar' ? 'var(--viz-rival)' : 'var(--viz-surface)'} strokeWidth={2} strokeDasharray={r.kind === 'por confirmar' ? '2 2' : undefined} />
                 </g>
@@ -176,7 +178,7 @@ function HBars({ rows, unit, note }: { rows: { label: string; value: number; kin
     <div ref={ref} className="relative space-y-1.5" onMouseLeave={() => setTip(null)}>
       {rows.map((r) => (
         <div key={r.label} className="grid grid-cols-[minmax(80px,38%)_1fr_auto] items-center gap-2 text-[13px]"
-          onMouseMove={(e) => { const b = ref.current!.getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, body: <><b>{r.label}</b>{r.kind === 'por confirmar' && ' · por confirmar'}<br />{r.shown ?? r.value} {unit}</> }) }}>
+          onMouseMove={(e) => { const b = ref.current!.getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{r.label}</b>{r.kind === 'por confirmar' && ' · por confirmar'}<br />{r.shown ?? r.value} {unit}</> }) }}>
           <span className={cn('truncate', r.kind === 'marca' ? 'font-medium text-text' : 'text-text-2')} title={r.label}>{r.label}</span>
           <span className="anim-fill h-3 rounded-r-[4px]" style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: fill(r.kind) === 'transparent' ? 'transparent' : fill(r.kind), border: r.kind === 'por confirmar' ? '2px dashed var(--viz-rival)' : undefined }} />
           <span className="text-xs text-text-2 tabular-nums">{r.shown ?? r.value}</span>
