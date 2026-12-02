@@ -1,4 +1,5 @@
 /** HTML del informe de competencia (pantalla, Word, PDF y web) y del informe consolidado de varios informes. */
+import { isFoodCombo } from './combos'
 import { esc } from '@/lib/util'
 import type { CompModel, CompRow, Threat } from './analyze'
 import type { SavedCompReport } from './store'
@@ -99,7 +100,7 @@ function combosHtml(m: CompModel) {
   const bEntry = C.cheapest.find((x) => x.kind === 'marca')
   if (bEntry) H.push(`<p><b>Combo de entrada de ${esc(m.brand)}:</b> «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
   if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido', 'Fuente'], C.cheapest.map((x) => [
-    x.who + (x.kind === 'por confirmar' ? ' (por confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name, `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
+    x.who + (x.kind === 'por confirmar' ? ' (por confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name + (isFoodCombo(x.combo) ? '' : ' (no es de comida)'), `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
     x.combo.perLb != null ? `${x.combo.perLb} USD/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
     comboSource(x.combo.url),
   ])))

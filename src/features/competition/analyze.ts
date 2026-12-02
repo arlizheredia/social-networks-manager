@@ -18,7 +18,7 @@ import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
 import { compareSites, type SiteCompare } from './siteAudit'
 import { buildFieldDigital, buildRegionalContent, type FieldDigital, type RegionalContent } from './strategy'
-import { demandedProducts, extractCombos, isFoodCombo, topBrands, topProducts, validCombo, type Combo } from './combos'
+import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
 
 export interface Quote { author: string; text: string; reactions?: number }
 export interface Threat {
@@ -339,8 +339,8 @@ export async function buildCompetitionModel(opts: {
     ...comboOwners.filter(({ c }) => inEast(c)).map(({ c, kind }) => ({ who: c.name, kind, list: withPrices(c.combos, c.prices) })),
   ].filter((o) => o.list.length)
   const usd = (l: Combo[]) => l.filter((c) => c.currency === 'USD' && c.price >= 10)
-  // el combo de entrada y la mediana, solo con combos de comida (no los de aseo o limpieza)
-  const cheapest = owners.map((o) => ({ o, l: usd(o.list).filter(isFoodCombo) })).filter((x) => x.l.length).map(({ o, l }) => ({ who: o.who, kind: o.kind, combos: o.list.length, combo: l.reduce((a, b) => (b.price < a.price ? b : a)) })).sort((a, b) => a.combo.price - b.combo.price)
+  // el combo de entrada es el más barato de cada uno, sea de comida, de aseo o de cuidado personal (todos son combos que vende)
+  const cheapest = owners.map((o) => ({ o, l: usd(o.list) })).filter((x) => x.l.length).map(({ o, l }) => ({ who: o.who, kind: o.kind, combos: o.list.length, combo: l.reduce((a, b) => (b.price < a.price ? b : a)) })).sort((a, b) => a.combo.price - b.combo.price)
   const rivalCombos = owners.filter((o) => o.kind !== 'marca').flatMap((o) => o.list.map((c) => ({ who: o.who, combo: c })))
   const allCombos = owners.flatMap((o) => o.list)
   const floorC = cheapest.find((x) => x.kind !== 'marca') || null
