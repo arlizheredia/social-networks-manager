@@ -16,7 +16,13 @@ export interface Combo {
   perLb: number | null
   bestSeller: boolean
   url: string
+  /** De comida (los de aseo, limpieza o cuidado personal no cuentan para el combo de entrada ni la mediana). */
+  food?: boolean
 }
+/** Combos que no son de comida, por su nombre. */
+const NON_FOOD = /(aseo|limpieza|cuidado|higiene|masculin|femenin|belleza|cosmetic|perfum|ferret|electro|juguete|ropa|calzado|utiles|escolar)/
+/** ¿Cuenta como combo de comida? */
+export const isFoodCombo = (c: Pick<Combo, 'name' | 'food'>) => c.food !== false && !NON_FOOD.test(normL(c.name))
 
 /** Productos habituales en los combos (forma canónica). */
 const PRODUCTS: [string, RegExp][] = [
@@ -34,7 +40,9 @@ const FOOD_NAME = /(comida|aliment|despensa|carnic|proteina|desayun|almuerzo|cen
 const NOT_COMBO = /(^paso\s*\d|se env[ií]a|enviamos|tiempo establecido|rastre|seguimiento|aduana|tu paquete|nuestros? paquetes?|electrodom|ferret|ropa|calzado|celular|telefon|medicin|farmac|art[ií]culos de)/
 const isFood = (p: string) => p !== 'Detergente'
 const UNIT = /(\d+(?:[.,]\d+)?)\s*(lbs?|libras?|kg|kgs|kilos?|kilogramos?|g|gr|grs|gramos|ml|l|lt|litros?|oz|u|ud|uds|unidad(?:es)?|paquetes?|latas?|botellas?|pomos?|cajas?|bolsas?)\b/i
-const COMBO_WORD = /\b(combos?|paquetes?|kit|jabas?|canastas?|modulos?|bolsas?)\b/i
+const COMBO_WORD = /\b(combos?|paquetes?|kit|jabas?|canastas?|cestas?|cajas? sorpresa|modulos?|bolsas?)\b/i
+/** Línea de interfaz de una tienda (botones, monedas, filtros): nunca es el nombre de un producto. */
+const UI_LINE = /^(add|añadir|anadir|agregar|comprar|ver producto|ver m[aá]s|usd|eur|mlc|restaurar filtros|agotado|sold out|nuevo|oferta|[−+\-–×x]|\d+([.,]\d+)?)$/i
 const BEST = /(mas vendid|best ?seller|popular|top ventas|favorit|recomendad|destacad|el preferido|oferta especial)/
 /** Marcas habituales en combos para Cuba (además, palabras con mayúscula junto al producto). */
 const KNOWN_BRANDS = ['Serrano', 'Cubita', 'Ybarra', 'Carbonell', 'Goya', 'Nestlé', 'Nido', 'Tyson', 'Perdue', 'Iberia', 'Barilla', 'Gallo', 'La Fina', 'Hamby', 'Sonrisa', 'Gilda', 'Vima', 'Mazola', 'Dos Pinos', 'Pilón', 'Bustelo', 'Café Bustelo', 'La Llave', 'Kirkland', 'Del Monte', 'Hunts', "Hunt's", 'Oscar Mayer', 'Sabor de Cuba', 'Ciego Montero', 'Bucanero', 'Cristal', 'Tropical']
@@ -70,9 +78,12 @@ const SPLIT = /\s*(?:\n|·|•|;|,|\s-\s|\s–\s|(?=\s-\d)|\s\+\s|\by\b(?=\s+\d)
 export function extractCombos(text: string, url = ''): Combo[] {
   const lines = String(text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
   const out: Combo[] = []
+  // en la página de combos de una tienda todo producto es un combo: el nombre es la línea que va justo antes del precio
+  const comboPage = /combo/i.test(url)
+  const titleLike = (l: string, k: number) => comboPage && l.length >= 4 && l.length <= 70 && /\p{L}{3,}/u.test(l) && !UI_LINE.test(l) && !pricesIn(l).length && /^\s*[$€]?\s?\d/.test(lines[k + 1] || '') && !!pricesIn(lines.slice(k + 1, k + 3).join('\n')).length
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    if (!COMBO_WORD.test(line) || line.length > 220) continue
+    if ((!COMBO_WORD.test(line) && !titleLike(line, i)) || line.length > 220) continue
     // bloque: la línea del combo y las siguientes hasta el próximo combo (como mucho 14 líneas)
     const block = [line]
     for (let j = i + 1; j < lines.length && j <= i + 14 && !(COMBO_WORD.test(lines[j]) && pricesIn(lines[j]).length); j++) block.push(lines[j])
@@ -103,10 +114,11 @@ export function extractCombos(text: string, url = ''): Combo[] {
     const weightLb = Math.round(Math.max(explicit ? toLb(parseFloat(explicit[1].replace(',', '.')), explicit[2]) : 0, summed) * 10) / 10
     const perLb = weightLb >= 3 && pr.currency === 'USD' ? Math.round((pr.value / weightLb) * 100) / 100 : null
     // en la página de combos del sitio («/shop/category/combos-25») todos son combos aunque el nombre no diga de qué
-    if (!items.some((i) => isFood(i.product)) && !FOOD_NAME.test(nn) && !/combo/i.test(url)) continue
-    if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url })
+    const foodish = items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn)
+    if (!foodish && !comboPage) continue
+    if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url, food: !NON_FOOD.test(nn) })
   }
-  return out.slice(0, 20)
+  return out.slice(0, 40)
 }
 
 /** ¿Es un combo de comida válido? (para filtrar también los ya guardados en las fichas). */

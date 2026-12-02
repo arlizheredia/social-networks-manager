@@ -16,6 +16,7 @@ import { researchCompetitor, researchOnWeb } from './websearch'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
 import { pruneNonBusiness } from './discover'
+import { isFoodCombo } from './combos'
 import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
@@ -235,7 +236,7 @@ function BrandCard({ brand }: { brand: string }) {
             if (origin !== b.urls?.[0]) { setComp({ brand: { ...b, urls: [origin, ...(b.urls || []).filter((u) => u !== origin)], site: null } }); toast('Sitio guardado: se medirá en la próxima actualización con búsqueda en Internet') }
           }} />
       </Field>
-      <Field label="Páginas que se leen siempre" hint={`Opcional, separadas por espacios: las direcciones donde ${brand} muestra sus combos con precio o explica envíos y cobertura (p. ej. https://tumarca.com/shop/category/combos https://tumarca.com/preguntas-frecuentes). Se leen siempre al actualizar; si se deja vacío, se buscan desde la portada.${b.combos?.length ? ` Combos detectados: ${b.combos.length}${b.combos.length ? ` (desde ${Math.min(...b.combos.map((c) => c.price))} ${b.combos[0].currency})` : ''}.` : ''}`}>
+      <Field label="Páginas que se leen siempre" hint={`Opcional, separadas por espacios: las direcciones donde ${brand} muestra sus combos con precio o explica envíos y cobertura (p. ej. https://tumarca.com/shop/category/combos https://tumarca.com/preguntas-frecuentes). Se leen siempre al actualizar; si se deja vacío, se buscan desde la portada.${b.combos?.length ? ` Combos detectados: ${b.combos.length}${b.combos.some(isFoodCombo) ? ` (de comida desde ${Math.min(...b.combos.filter(isFoodCombo).map((c) => c.price))} ${b.combos[0].currency})` : ''}.` : ''}`}>
         <Input placeholder="https://…/combos  https://…/preguntas-frecuentes" defaultValue={(b.catalogUrls || []).join(' ')} key={(b.catalogUrls || []).join(' ')}
           onBlur={(e) => {
             const list = e.target.value.split(/[\s,]+/).filter(Boolean).map((v) => { try { return new URL(/^https?:\/\//.test(v) ? v : 'https://' + v).href } catch { return '' } })

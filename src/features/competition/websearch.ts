@@ -108,7 +108,7 @@ async function classifyAll(list: { c: WebCandidate; pages: SitePage[] }[], brand
 export function combosOf(pages: SitePage[], prev: Combo[] = []) {
   const out = [...prev]
   pages.forEach((p) => extractCombos(p.title + '\n' + p.text, p.url).forEach((c) => { if (!out.some((x) => normL(x.name) === normL(c.name) && Math.abs(x.price - c.price) < 0.01)) out.push(c) }))
-  return out.slice(0, 30)
+  return out.slice(0, 40)
 }
 
 /** Mezcla en la ficha lo encontrado en Google (resultados) y en su sitio (páginas), sin tocar lo corregido a mano. */
