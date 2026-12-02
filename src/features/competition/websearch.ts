@@ -11,7 +11,7 @@ import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
 import { combosOutsideEast, extractCombos, type Combo } from './combos'
-import { keyOf } from './discover'
+import { isSameCompetitor, keyOf } from './discover'
 import { newCompetitor, useCompetition, type BrandProfile, type Competitor } from './store'
 
 /** Provincia con la que se abren las tiendas que piden la ubicación para mostrar productos (la primera del análisis). */
@@ -304,7 +304,13 @@ export async function researchOnWeb(opts: {
   const mentions = hits.filter((h) => bq.includes(h.query) && !brandDomains.includes(rootDomain(host(h.url))) && bk.some((k) => normL(h.title + ' ' + h.snippet).replace(/[^a-z0-9 ]/g, '').replace(/ /g, '').includes(k)))
   const known = new Map(opts.competitors.map((c) => [host(c.url) && rootDomain(host(c.url)), c]))
   const cands = candidatesFrom(hits.filter((h) => cq.includes(h.query)), { brandDomains, brandKeys: opts.brandKeys, ignored: opts.ignored })
-  const fresh = cands.filter((c) => !known.has(c.domain) && !opts.competitors.some((x) => keyOf(x.name) === keyOf(c.name))).slice(0, opts.maxNew ?? 6)
+  // un sitio de un competidor que ya existe (aunque con otro nombre: «La Bodega del Chago» ↔ labodegadelchago.com) no
+  // crea otra ficha por confirmar: si a su ficha le faltaba el sitio, se le pone
+  const owner = (c: WebCandidate) => opts.competitors.find((x) => (host(x.url) && rootDomain(host(x.url)) === c.domain) || isSameCompetitor(x, c.name, c.domain))
+  const attach = new Map<string, string>()
+  cands.forEach((c) => { const o = owner(c); if (o && !/^https?:/.test(o.url || '') && !attach.has(o.id)) attach.set(o.id, c.url) })
+  if (attach.size) opts = { ...opts, competitors: opts.competitors.map((x) => (attach.has(x.id) ? { ...x, url: attach.get(x.id)! } : x)) }
+  const fresh = cands.filter((c) => !known.has(c.domain) && !owner(c)).slice(0, opts.maxNew ?? 6)
   // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
   const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
   const sites = [

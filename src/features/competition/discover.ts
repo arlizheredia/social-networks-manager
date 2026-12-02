@@ -18,6 +18,19 @@ import { deliveryHoursIn, paymentsIn, placesIn, pricesIn, PROVINCES, type Provin
 import { newCompetitor, type Competitor, type PriceRef } from './store'
 import { extractCombos } from './combos'
 
+/** Nombre o dominio reducido a letras y números, sin artículos ni terminación del dominio («La Bodega del Chago» y «labodegadelchago.com» → «bodegadelchago»). */
+const flatName = (s: string) => normL(String(s || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\.(com|net|org|shop|store|online|cu|es|us|mx|app|co)(\/.*)?$/i, '')).replace(/^(la|el|los|las|the)\s+/, '').replace(/^(la|el|los|las)(?=[a-z]{5,})/, '').replace(/[^a-z0-9ñ]/g, '')
+/** ¿Es el mismo negocio aunque esté escrito distinto? (espacios, tildes, artículo, dominio o un nombre dentro del otro) */
+export function sameBusiness(a: string, b: string) {
+  const x = flatName(a), y = flatName(b)
+  if (x.length < 4 || y.length < 4) return false
+  // un nombre dentro del otro solo si es casi todo el otro y lo que sobra no es un número («cubakilos» ↔ «cubakilosstore»; no «supermarket» ↔ «supermarket23»)
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x]
+  return x === y || (s.length >= 7 && l.includes(s) && s.length / l.length >= 0.6 && !/^\d+$/.test(l.replace(s, '')))
+}
+/** ¿Alguno de sus nombres, otros nombres o su sitio coincide con este nombre o dominio? */
+export const isSameCompetitor = (c: Pick<Competitor, 'name' | 'aliases' | 'url'>, ...names: string[]) => [c.name, ...c.aliases, c.url || ''].filter(Boolean).some((n) => names.some((m) => m && sameBusiness(n, m)))
+
 export const keyOf = (s: string) => normL(s).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9ñ ]/g, '').replace(/\s+/g, ' ').trim()
 type C = Comment & { _postAuthor?: string }
 export interface Candidate { name: string; aliases: Set<string>; comments: C[]; official: C[]; viaPost: boolean }
@@ -36,8 +49,28 @@ export function isBusinessName(name: string) {
   if (/\d/.test(raw) || /[a-z][A-Z]/.test(raw) || /^[A-Z]{2,}[a-z]*[A-Z]/.test(raw) || /^i?[A-Z]{3,}$/.test(raw.replace(/\s+/g, ''))) return true // Kanasta24, DimeCuba, iTENCEL
   return false
 }
+/**
+ * Fichas «por confirmar» que repiten a un competidor que ya existe (con otro nombre o por su sitio): se quitan y, si la
+ * ficha existente no tenía sitio, se queda con el de la repetida.
+ */
+export function dedupePending(list: Competitor[]) {
+  const keep = list.filter((c) => c.status !== 'pendiente')
+  let changed = false
+  const out = keep.map((c) => ({ ...c }))
+  list.filter((c) => c.status === 'pendiente').forEach((p) => {
+    const same = out.find((c) => c.status !== 'pendiente' && isSameCompetitor(c, p.name, ...p.aliases, p.url || ''))
+    if (!same) { out.push(p); return }
+    changed = true
+    if (!/^https?:/.test(same.url || '') && /^https?:/.test(p.url || '')) same.url = p.url
+    same.aliases = [...new Set([...same.aliases, p.name, ...p.aliases])].filter((a) => keyOf(a) !== keyOf(same.name))
+  })
+  return changed ? out : list
+}
+
 /** Quita fichas detectadas automáticamente que no son negocios (las confirmadas o corregidas se respetan). */
-export const pruneNonBusiness = (list: Competitor[]) => list.filter((c) => c.source === 'manual' || c.status === 'confirmado' || (c.manual?.length ?? 0) > 0 || !!c.url || isBusinessName(c.name) || c.aliases.some(isBusinessName))
+export const pruneNonBusiness = (list: Competitor[]) => list.filter((c) => c.source === 'manual' || c.status === 'confirmado' || (c.manual?.length ?? 0) > 0 || !!c.url || isBusinessName(c.name) || c.aliases.some(isBusinessName)
+  // con datos propios (varias menciones, su página seguida, combos o precios) se conserva: no se pierde de un análisis a otro
+  || (!phraseNotName(c.name) && ((c.mentions || 0) >= 2 || !!c.page || !!c.combos?.length || c.prices.length > 0)))
 
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 const COMMERCE = /(combo|combos|tienda|bodega|market|mercado|envio|envian|entrega|compro|compra|pido|pedido|precio|zelle|paypal|delivery|mipyme|negocio|pagina|agencia)/
@@ -73,7 +106,7 @@ export async function findCandidates(all: C[], opts: { ignored?: string[]; known
     const k = keyOf(name)
     if (k.length < 3 || ignored.has(k) || isBrand(name)) return
     // por ahora solo empresas, sitios y páginas de venta: las personas no son competidores
-    if (!knownKeys.has(k) && (!isBusinessName(name) || authors.has(k) && !BUSINESS.test(normL(name)))) return
+    if (!knownKeys.has(k) && !(opts.known || []).some((f) => isSameCompetitor(f, name)) && (!isBusinessName(name) || authors.has(k) && !BUSINESS.test(normL(name)))) return
     const cur = out.get(k) || { name, aliases: new Set<string>(), comments: [], official: [], viaPost: false }
     cur.aliases.add(name)
     if (name.length > cur.name.length && /[A-ZÁÉÍÓÚÑ]/.test(name)) cur.name = name
@@ -162,10 +195,10 @@ export async function autoFillCompetitors(all: C[], known: Competitor[], opts: {
   const top = new Set([...cands].sort((a, b) => (b.comments.length + b.official.length) - (a.comments.length + a.official.length)).slice(0, 3).map((c) => c.name))
   for (const [ci, c] of cands.entries()) {
     opts.onStep?.(`Rellenando la ficha de ${c.name}…`, 0.6 + (0.4 * ci) / Math.max(1, cands.length))
-    const known0 = next.find((f) => keyOf(f.name) === keyOf(c.name))
+    const known0 = next.find((f) => isSameCompetitor(f, c.name, ...c.aliases))
     const p = await profileOf(c, opts.provinces, opts.ai !== false && top.has(c.name) && !known0?.model)
     const ck = keyOf(c.name), aliases = [...c.aliases].filter((a) => keyOf(a) !== ck)
-    const i = next.findIndex((f) => [f.name, ...f.aliases].some((n) => keyOf(n) === ck || [...c.aliases].some((a) => keyOf(a) === keyOf(n))))
+    const i = next.findIndex((f) => [f.name, ...f.aliases].some((n) => keyOf(n) === ck || [...c.aliases].some((a) => keyOf(a) === keyOf(n))) || isSameCompetitor(f, c.name, ...c.aliases))
     const mentions = c.comments.length + c.official.length
     if (i < 0) {
       const sample = [...c.comments].filter((x) => x.text).sort((a, b) => (b.reactions || 0) - (a.reactions || 0))[0]

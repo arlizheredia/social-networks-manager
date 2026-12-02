@@ -34,3 +34,30 @@ describe('Frases de los comentarios que no son competidores', () => {
     expect(cs.map((c) => c.name)).toEqual([])
   })
 })
+
+describe('Un competidor que ya existe no se vuelve a pedir confirmar', () => {
+  it('reconoce al mismo negocio escrito distinto o por su sitio', async () => {
+    const { sameBusiness, dedupePending } = await import('@/features/competition/discover')
+    const { newCompetitor } = await import('@/features/competition/store')
+    expect(sameBusiness('La Bodega del Chago', 'labodegadelchago.com')).toBe(true)
+    expect(sameBusiness('Cuba Kilos', 'Cubakilos')).toBe(true)
+    expect(sameBusiness('Dímelo Cubano', 'https://dimelocubano.com/')).toBe(true)
+    expect(sameBusiness('Fagales Market', 'Mercazón')).toBe(false)
+    expect(sameBusiness('Combo', 'Combos Habana')).toBe(false)
+    const list = [newCompetitor('La Bodega del Chago', { id: 'a', source: 'detectado' }), newCompetitor('Labodegadelchago', { id: 'b', source: 'web', status: 'pendiente', url: 'https://labodegadelchago.com' }), newCompetitor('Mercazón', { id: 'c', source: 'web', status: 'pendiente', url: 'https://mercazon.com' })]
+    const out = dedupePending(list)
+    expect(out.map((c) => c.id)).toEqual(['a', 'c'])
+    expect(out[0].url).toBe('https://labodegadelchago.com')
+  })
+})
+
+describe('Los competidores no se pierden de un análisis a otro', () => {
+  it('se conservan los que tienen datos aunque su nombre no parezca de negocio, y no se unen negocios distintos', async () => {
+    const { pruneNonBusiness, sameBusiness } = await import('@/features/competition/discover')
+    const { newCompetitor } = await import('@/features/competition/store')
+    const l = [newCompetitor('Dímelo Cubano', { source: 'detectado', mentions: 4 }), newCompetitor('Pedro Gómez', { source: 'detectado', mentions: 1 }), newCompetitor('Mi Ahorro', { source: 'detectado', prices: [{ product: 'Combo', price: 40, currency: 'USD', note: '' }] })]
+    expect(pruneNonBusiness(l).map((c) => c.name)).toEqual(['Dímelo Cubano', 'Mi Ahorro'])
+    expect(sameBusiness('Supermarket', 'Supermarket23')).toBe(false)
+    expect(sameBusiness('Cubakilos', 'Cubakilos Store')).toBe(true)
+  })
+})
