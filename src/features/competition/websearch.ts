@@ -143,6 +143,43 @@ function siteAuditOf(pages: SitePage[], urls: (string | undefined)[]) {
   return pages.map((p) => p.audit).find((a) => a && doms.includes(rootDomain(host(a.url)))) || null
 }
 
+/**
+ * Dominios probables del sitio de un competidor a partir de su nombre («La Bodega del Chago» → labodegadelchago.com,
+ * bodegadelchago.com…). Google no siempre los devuelve; se prueban leyendo la portada y solo valen si nombran al competidor.
+ */
+export function guessDomains(c: Pick<Competitor, 'name' | 'aliases'>) {
+  const out: string[] = []
+  ;[c.name, ...c.aliases].slice(0, 3).forEach((n) => {
+    const base = normL(n).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!base) return
+    const words = base.split(' '), noArt = words[0] && /^(la|el|los|las)$/.test(words[0]) ? words.slice(1) : words
+    const slugs = [...new Set([words.join(''), noArt.join(''), noArt.join('-')])].filter((s) => s.length >= 6 && s.length <= 40)
+    slugs.forEach((s) => ['com', 'net', 'shop', 'store'].forEach((tld) => out.push(`https://${s}.${tld}/`)))
+  })
+  return [...new Set(out)].slice(0, 8)
+}
+/** ¿La página es del competidor? (su nombre, sin espacios, aparece en el título o al principio del texto) */
+const pageOf = (c: Pick<Competitor, 'name' | 'aliases'>, p: SitePage) => { const flat = (x: string) => normL(x).replace(/[^a-z0-9]/g, ''); const t = flat(p.title + ' ' + p.text.slice(0, 3000)); return [c.name, ...c.aliases].some((n) => { const f = flat(n).replace(/^(la|el|los|las)/, ''); return f.length >= 5 && t.includes(f) }) }
+/** ¿Responde el dominio? (petición sin CORS: falla si el dominio no existe o no contesta) */
+export async function reachable(url: string, ms = 6000) {
+  try { await fetch(url, { mode: 'no-cors', cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(ms) }); return true } catch { return false }
+}
+/** Prueba los dominios probables y devuelve el primero que es del competidor (con sus páginas). */
+async function findOwnSite(c: Competitor, step: (s: string, pct?: number) => void): Promise<{ url: string; pages: SitePage[] } | null> {
+  // primero se comprueba desde la app qué dominios existen (sin permisos: una petición opaca); solo esos se leen con la extensión,
+  // así no se pide permiso para dominios que no existen
+  const urls = (await Promise.all(guessDomains(c).map(async (u) => ((await reachable(u)) ? u : '')))).filter(Boolean).slice(0, 3)
+  if (!urls.length) return null
+  step(`Probando el sitio propio de ${c.name}…`)
+  const rs = await publisherCommandRetry('sites', { sites: urls.map((u) => ({ key: u, urls: [u], per: 1 })), perSite: 1 }, 3 * 60_000, (msg) => step(msg))
+  if (!rs.ok) return null
+  for (const x of (rs.sites as { key: string; pages: SitePage[] }[]) || []) {
+    const p = (x.pages || []).find((pg) => pageOf(c, pg))
+    if (p) { try { return { url: new URL(p.url).origin, pages: x.pages } } catch { /* */ } }
+  }
+  return null
+}
+
 export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct?: number) => void): Promise<{ competitor: Competitor; hits: number; pages: number; error: string }> {
   const step = onStep || (() => {})
   if (!useExtension.getState().publisher) return { competitor: c, hits: 0, pages: 0, error: 'La búsqueda en Internet necesita la extensión de Chrome.' }
@@ -163,6 +200,8 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   // sin enlace: la primera referencia que no sea una red social
   if (!url) { const ref = refs.find((u) => !NOT_BUSINESS.test(rootDomain(host(u)) + '.')); if (ref) { try { url = new URL(ref).origin } catch { /* */ } } }
   if (!url) { const own = hs.find((h) => !NOT_BUSINESS.test(rootDomain(host(h.url)) + '.') && names.some((n) => flat(host(h.url)).includes(flat(n).slice(0, 8)))); if (own) { try { url = new URL(own.url).origin } catch { /* */ } } }
+  // Google no lo devolvió: se prueban los dominios con su nombre (labodegadelchago.com…)
+  if (!url) { const own = await findOwnSite(c, step); if (own) url = own.url }
   let ps: SitePage[] = []
   // primero las referencias (tal cual, incluidas páginas de Facebook o dinámicas: se abren en una pestaña), luego su sitio
   const sites = [
@@ -193,6 +232,13 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   step(`Buscando en Google datos de ${targets.length} competidor${targets.length === 1 ? '' : 'es'}…`, 92)
   const r = await publisherCommandRetry('search', { queries: targets.map(qOf), parallel: 1, delay: [2500, 5000] }, 8 * 60_000, (msg) => step(msg))
   const hits = ((r.results as SearchHit[]) || [])
+  // sin sitio y sin resultados con su dominio: se prueban los dominios con su nombre
+  for (const [i, c] of targets.entries()) {
+    if (c.url || c.refUrls?.length) continue
+    const own = await findOwnSite(c, step).catch(() => null)
+    if (own) targets[i] = { ...c, url: own.url }
+  }
+  list = list.map((c) => targets.find((t) => t.id === c.id) || c)
   const domOf = (c: Competitor) => (c.url ? rootDomain(host(c.url)) : '')
   const mine = (c: Competitor) => hits.filter((h) => h.query === qOf(c) && ((domOf(c) && rootDomain(host(h.url)) === domOf(c)) || normL(h.title + ' ' + h.snippet).includes(normL(c.name))))
   // páginas de combos/precios de su sitio (de los resultados o la portada)

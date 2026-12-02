@@ -2,7 +2,7 @@
 import { dot, embed } from '@/features/ai/engine'
 import { normName } from './db'
 import { getPrefs } from './prefs'
-import { COMMERCE_RE, ENTITY_STOP, brandIn, brandKeys, focusName, focusSubj } from './normalize'
+import { COMMERCE_RE, ENTITY_STOP, brandIn, brandKeys, focusName, focusSubj, phraseNotName } from './normalize'
 import { norm, normL, sentiment, STOP, tokenize } from './text'
 import type { Comment, Sentiment } from './types'
 
@@ -275,7 +275,7 @@ function rivalNames(c: Comment, keys: string[]): [string, string][] {
   const t = normL(raw), ctx = COMMERCE_RE.test(t), cmp = COMPARE_RE.test(t) || c.brandStance
   if (brandIn(t, keys) && !c.brandStance && !/(^|[^\p{L}])(prefiero|mejor que|mas barat[oa] que|en cambio)(?=$|[^\p{L}])/u.test(t)) return []
   const out: [string, string][] = []
-  const ok = (name: string) => { const n = normL(name).replace(/^(en |a )?(la|el|los|las) /, ''); return n.length >= 3 && !brandIn(n, keys) && !onlyPlaces(n) && !ENTITY_STOP.has(n) && n }
+  const ok = (name: string) => { const n = normL(name).replace(/^(en |a )?(la|el|los|las) /, ''); return n.length >= 3 && !phraseNotName(n) && !brandIn(n, keys) && !onlyPlaces(n) && !ENTITY_STOP.has(n) && n }
   ;(raw.match(/[A-ZÁÉÍÓÚÑ][\p{L}\d]+(?:\s+(?:del|de|la|el|los|las|y|&)?\s*[A-ZÁÉÍÓÚÑ0-9][\p{L}\d]*)*/gu) || []).forEach((e0) => {
     let words = e0.trim().split(/\s+/)
     while (words.length > 1 && !/^(la|el|los|las)$/i.test(words[0]) && (ENTITY_STOP.has(normL(words[0])) || /^(en|a|por|con|para|desde|hasta|lo|es|y)$/i.test(words[0]))) words = words.slice(1)

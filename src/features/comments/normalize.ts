@@ -51,6 +51,10 @@ export function talksAboutBrand(text: string, opts: { rivalPage?: boolean } = {}
   return IMPLICIT_RE.test(t) && (COMMERCE_RE.test(t) || BIZ_RE.test(t))
 }
 export const COMMERCE_RE = /(^|[^\p{L}])(precios?|barat[oa]s?|car[oa]s?|calidad|entregas?|entregar|envios?|enviar|pedidos?|compras?|comprar|tiendas?|bodegas?|servicio|ofertas?|combos?|horas|domicilio|competitiv[oa]s?|economic[oa]s?|productos?|mercado)(?=$|[^\p{L}])/u
+/** Palabras de una frase, no de un nombre de negocio («EL COMBO PA CUANDO», «La tienda que me dijiste»). */
+const PHRASE_WORD = new Set('pa para cuando donde adonde como que cual cuanto cuanta cuantos porque ya no si me te se lo le les nos hay es son esta estan va van fue tiene tienen quiero quieren necesito alguien aqui ahi alla hoy manana ayer siempre nunca todo toda todos nada algo muy mas menos bien mal esto eso aquello ese esa dijiste dijo dicen pues entonces tambien solo'.split(' '))
+/** ¿Es una frase y no el nombre de un negocio? */
+export const phraseNotName = (name: string) => normL(name).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(Boolean).some((w) => PHRASE_WORD.has(w))
 export const ENTITY_STOP = new Set('la el los las lo es pues hola mira yo tu mi su ademas pero y o que si no ya me te le hoy ahi aqui eso esto este esta muy mas bueno gracias buenas buenos dias senor senora'.split(' '))
 
 /**

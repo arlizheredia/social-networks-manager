@@ -15,6 +15,7 @@ import type { CompModel } from './analyze'
 import { researchCompetitor, researchOnWeb } from './websearch'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
+import { pruneNonBusiness } from './discover'
 import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
@@ -273,6 +274,8 @@ export function CompetitorsTab({ brand }: { brand: string }) {
   const comps = useCompetition((s) => s.competitors)
   const ignored = useCompetition((s) => s.ignored)
   const [edit, setEdit] = useState<Competitor | null>(null)
+  // fichas detectadas que no son negocios («EL COMBO PA CUANDO» y otras frases de los comentarios) se quitan al abrir
+  useEffect(() => { const s = useCompetition.getState(), next = pruneNonBusiness(s.competitors); if (next.length !== s.competitors.length) setComp({ competitors: next }) }, [])
   const pending = comps.filter((c) => c.status === 'pendiente')
   const sorted = comps.filter((c) => c.status !== 'pendiente').sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || a.name.localeCompare(b.name, 'es'))
   return (

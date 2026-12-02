@@ -10,7 +10,7 @@
  */
 import { checkAI, COMMERCE_TOPIC } from '@/features/ai/guard'
 import { detectRivals } from '@/features/comments/analysis'
-import { brandIn, brandKeys } from '@/features/comments/normalize'
+import { brandIn, brandKeys, phraseNotName } from '@/features/comments/normalize'
 import { normL, sentiment } from '@/features/comments/text'
 import type { Comment } from '@/features/comments/types'
 import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
@@ -30,6 +30,7 @@ const BUSINESS = /(^|[^a-z])(tiendas?|store|shop|shopping|market|mercado|mercadi
 export function isBusinessName(name: string) {
   const raw = String(name || '').trim(), n = normL(raw)
   if (raw.length < 3) return false
+  if (phraseNotName(raw)) return false
   if (/\.(com|net|org|cu|shop|store|online|es|us)\b/i.test(raw)) return true // dominio
   if (BUSINESS.test(n)) return true
   if (/\d/.test(raw) || /[a-z][A-Z]/.test(raw) || /^[A-Z]{2,}[a-z]*[A-Z]/.test(raw) || /^i?[A-Z]{3,}$/.test(raw.replace(/\s+/g, ''))) return true // Kanasta24, DimeCuba, iTENCEL
@@ -40,6 +41,26 @@ export const pruneNonBusiness = (list: Competitor[]) => list.filter((c) => c.sou
 
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 const COMMERCE = /(combo|combos|tienda|bodega|market|mercado|envio|envian|entrega|compro|compra|pido|pedido|precio|zelle|paypal|delivery|mipyme|negocio|pagina|agencia)/
+
+/* ---------- Nombre corto de un competidor («la bodega» por «La Bodega del Chago») ---------- */
+const SHORT_NOUN = /^(la|el)\s+(bodega|bodeguita|tienda|tiendita|mercadito|mercado|agencia|shop|market|store|cafeteria|mipyme)\b/
+/** Compras y envíos (no la bodega de la libreta: «los mandados», «la cuota», «la canasta normada»). */
+const BUY_CTX = /(compro|compre|compramos|compran|pedi|pido|pedido|me envian|me mandan|mandan|envian|envio|envios|combo|combos|zelle|paypal|precio|cobran|llego|llegan|entrega|entregan|domicilio|pagina|online|en linea|whatsapp)/
+const RATION = /(libreta|normad|cuota|canasta basica|bodeguero|los mandados|el pan de la bodega|arroz de la bodega|lo de la bodega)/
+/**
+ * Nombres cortos de los competidores: «la bodega» para «La Bodega del Chago», si ningún otro competidor empieza igual.
+ * En los comentarios solo cuenta en una conversación de compras o envíos (en Cuba «la bodega» es también la de la libreta).
+ */
+export function shortNames(list: Pick<Competitor, 'id' | 'name' | 'aliases'>[]) {
+  const by = new Map<string, string[]>()
+  list.forEach((c) => [c.name, ...c.aliases].forEach((n) => { const m = normL(n).match(SHORT_NOUN); if (m && normL(n).split(/\s+/).length >= 3) { const k = m[0]; if (!(by.get(k) || []).includes(c.id)) by.set(k, [...(by.get(k) || []), c.id]) } }))
+  return new Map([...by].filter(([, ids]) => ids.length === 1).map(([k, ids]) => [k, ids[0]]))
+}
+/** ¿El comentario se refiere al competidor por su nombre corto? */
+export function mentionsShort(text: string, short: string) {
+  const t = normL(text)
+  return new RegExp('(^|[^a-z])' + short.replace(/\s+/g, '\\s+') + '($|[^a-z])').test(t) && BUY_CTX.test(t) && !RATION.test(t)
+}
 
 /** Competidores que aparecen en los comentarios, con sus comentarios de evidencia. */
 export async function findCandidates(all: C[], opts: { ignored?: string[]; known?: Competitor[]; onStep?: (s: string, frac?: number) => void; /** false = sin la IA (rápido, en segundo plano) */ ai?: boolean } = {}): Promise<Candidate[]> {
@@ -68,9 +89,11 @@ export async function findCandidates(all: C[], opts: { ignored?: string[]; known
   // 2. menciones (heurística de nombres propios y comparaciones)
   detectRivals(all).forEach((r) => add(r.name, all.filter((c) => r.ids.includes(c.id))))
   // fichas que ya existen: sus menciones por nombre o alias
+  const shorts = shortNames(opts.known || [])
   ;(opts.known || []).forEach((f) => {
     const ks = [f.name, ...f.aliases].map(keyOf).filter((k) => k.length >= 3)
-    const cs = all.filter((c) => ks.some((k) => keyOf(c.text).includes(k)))
+    const sh = [...shorts].filter(([, id]) => id === f.id).map(([k]) => k)
+    const cs = all.filter((c) => ks.some((k) => keyOf(c.text).includes(k)) || sh.some((k) => mentionsShort(c.text, k)))
     if (cs.length) add(f.name, cs)
   })
   // 3. la IA lee los comentarios sobre compras y extrae nombres de negocios

@@ -14,7 +14,7 @@ import type { Comment } from '@/features/comments/types'
 import { aiAuto, generate } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { fullCompetitor, type BrandProfile, type Competitor } from './store'
-import { autoFillCompetitors } from './discover'
+import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
 import { compareSites, type SiteCompare } from './siteAudit'
 import { buildFieldDigital, buildRegionalContent, type FieldDigital, type RegionalContent } from './strategy'
@@ -154,7 +154,9 @@ export async function buildCompetitionModel(opts: {
   const pendingWeb = auto.competitors.filter((c) => c.status === 'pendiente')
   const comps = auto.competitors.filter((c) => c.status !== 'pendiente')
   const names = (c: Competitor) => [c.name, ...c.aliases].map(keyOf).filter((k) => k.length >= 3)
-  const mentionsOf = (c: Competitor) => everyone.filter((x) => { const t = keyOf(x.text); return names(c).some((k) => t.includes(k)) || names(c).includes(keyOf(String((x as Comment & { _postAuthor?: string })._postAuthor || ''))) })
+  const shorts = shortNames(comps)
+  const shortOf = (c: Competitor) => [...shorts].filter(([, id]) => id === c.id).map(([k]) => k)
+  const mentionsOf = (c: Competitor) => everyone.filter((x) => { const t = keyOf(x.text); return names(c).some((k) => t.includes(k)) || shortOf(c).some((k) => mentionsShort(x.text, k)) || names(c).includes(keyOf(String((x as Comment & { _postAuthor?: string })._postAuthor || ''))) })
   const rivals = own.length ? detectRivals(own) : []
   const known = new Set(comps.flatMap(names))
   const detected = rivals.filter((r) => !known.has(keyOf(r.name)) && !(opts.ignored || []).some((x) => keyOf(x) === keyOf(r.name))).map((r) => ({ name: r.name, n: r.n }))
