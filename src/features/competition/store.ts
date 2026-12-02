@@ -134,18 +134,27 @@ export const useCompetition = create<CompState>()(persist(() => ({
 }))
 export const setComp = useCompetition.setState
 
+/** Nombre sin emojis ni símbolos decorativos («Envíos a Cuba ✅🇨🇺» → «Envíos a Cuba»). */
+export function cleanName(name: string) {
+  return String(name || '')
+    .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u{1F3FB}-\u{1F3FF}\uFE0E\uFE0F\u200D\u20E3\u2600-\u27BF\u2B00-\u2BFF]/gu, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s·•|,:;.\-–—]+|[\s·•|,:;\-–—]+$/g, '').trim()
+}
 export function newCompetitor(name: string, extra: Partial<Competitor> = {}): Competitor {
-  return {
+  const c: Competitor = {
     id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim(), aliases: [], provinces: [], payments: [], deliveryHours: 0,
     coverage: '', prices: [], rating: null, reputation: '', model: '', url: '', verifiedAt: null, source: 'manual', ...extra,
   }
+  return { ...c, name: cleanName(c.name) || c.name.trim(), aliases: cleanAliases(c.aliases, c.name) }
 }
+const cleanAliases = (aliases: string[], name: string) => { const n = cleanName(name).toLowerCase(); return [...new Set(aliases.map(cleanName).filter((a) => a && a.toLowerCase() !== n))] }
 /** Ficha con todos sus campos (las guardadas por versiones anteriores o incompletas no rompen el informe). */
 export function fullCompetitor(c: Partial<Competitor> & { id: string; name: string }): Competitor {
   const d = newCompetitor(String(c.name || ''), { id: c.id })
-  return { ...d, ...c, aliases: Array.isArray(c.aliases) ? c.aliases : [], provinces: Array.isArray(c.provinces) ? c.provinces : [], payments: Array.isArray(c.payments) ? c.payments : [], prices: Array.isArray(c.prices) ? c.prices : [] } as Competitor
+  return { ...d, ...c, name: cleanName(String(c.name || '')) || String(c.name || '').trim(), aliases: Array.isArray(c.aliases) ? cleanAliases(c.aliases, String(c.name || '')) : [], provinces: Array.isArray(c.provinces) ? c.provinces : [], payments: Array.isArray(c.payments) ? c.payments : [], prices: Array.isArray(c.prices) ? c.prices : [] } as Competitor
 }
-export function upsertCompetitor(c: Competitor) {
+export function upsertCompetitor(c0: Competitor) {
+  const c = { ...c0, name: cleanName(c0.name) || c0.name.trim(), aliases: cleanAliases(c0.aliases || [], c0.name) }
   setComp((s) => ({ competitors: s.competitors.some((x) => x.id === c.id) ? s.competitors.map((x) => (x.id === c.id ? c : x)) : [...s.competitors, c] }))
 }
 /** Elimina una ficha (si se vuelve a encontrar en una búsqueda, se crea de nuevo). */
