@@ -182,7 +182,7 @@ function Row({ x, onMeasure, onEdit }: { x: Influencer; onMeasure: () => void; o
         )}
       </div>
       <div className="flex w-full flex-wrap items-center gap-1 sm:ml-auto sm:w-auto">
-        <select aria-label="Estado" className="snm-select h-8 min-w-[8.5rem] flex-1 cursor-pointer rounded-lg border border-outline-2 bg-surface pr-8 pl-2 text-xs text-text [background-position:right_8px_center] [background-size:16px_16px] sm:flex-none" value={x.status}
+        <select aria-label="Estado" className="snm-select h-8 min-w-[8.5rem] flex-1 cursor-pointer rounded-lg border border-outline-2 bg-surface pr-8 pl-2 text-xs text-text sm:flex-none" style={{ backgroundPosition: 'right 8px center', backgroundSize: '16px 16px' }} value={x.status}
           onChange={(e) => { const s = e.target.value as InfStatus; updateInfluencer(x.id, { status: s, ...(s === 'contactado' && !x.code ? { code: collabCode(brand, x) } : {}) }); toast(`«${x.name}»: ${STATUS_TXT[s].toLowerCase()}`) }}>
           {STATUSES.map((s) => <option key={s} value={s}>{STATUS_TXT[s]}</option>)}
         </select>
