@@ -143,6 +143,10 @@ dialog.closing::backdrop { animation: fade-out .14s ease-in forwards; }
 .report-view h1 { font-size: 28px; line-height: 36px; color: var(--primary); margin: 0 0 4px; }
 .report-view h2 { font-size: 18px; color: var(--primary); margin: 24px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--outline-2); }
 .report-view p, .report-view li { margin: 0 0 8px; }
+/* llamadas a las referencias ([3]) y la referencia resaltada al llegar a ella */
+.report-view sup.ref a { text-decoration: none; font-weight: 500; padding: 0 1px; }
+.report-view ol.refs li { word-break: break-word; scroll-margin: 96px; border-radius: 8px; transition: background-color .3s; }
+.report-view .ref-hit { background: var(--primary-container); color: var(--on-primary-container); }
 .report-view p.meta { margin: 0 0 2px; }
 .report-view ul, .report-view ol { padding-left: 20px; list-style: revert; }
 .report-view table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 13px; }

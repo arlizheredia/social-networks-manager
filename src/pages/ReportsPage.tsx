@@ -1,5 +1,6 @@
 import { CompReportsTab } from '@/features/competition/components'
 import { checkAI } from '@/features/ai/guard'
+import { ReportArticle } from '@/components/ReportArticle'
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from 'react'
 import { useFitHeight } from '@/lib/useFitHeight'
 import { useSearchParams } from 'react-router'
@@ -109,7 +110,7 @@ function CommentsReport() {
           </>}
         </Popover>
       </div>
-      <article className="report-view rounded-3xl border border-outline-2 bg-surface p-6 sm:p-10" dangerouslySetInnerHTML={{ __html: html }} />
+      <ReportArticle html={html} />
       <WhatsAppDialog m={model} open={wa} onClose={() => setWa(false)} />
     </div>
   )

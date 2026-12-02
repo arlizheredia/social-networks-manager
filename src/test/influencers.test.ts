@@ -477,3 +477,18 @@ describe('Influencers · nombre del perfil', () => {
     expect(parseProfile('instagram', { title: 'Chats', text: '', meta: {} }).name).toBe('')
   })
 })
+
+describe('Influencers · referencias de Internet en el informe', () => {
+  it('la ficha cita su perfil y dónde se encontró, y la lista final las muestra', async () => {
+    const { influencerCardHtml } = await import('@/features/competition/influencers')
+    const { refRegistry } = await import('@/lib/refs')
+    const r = refRegistry()
+    const x = { id: 'a', name: 'Yuli Cocina', handle: 'yuli.cocina', network: 'instagram', url: 'https://www.instagram.com/yuli.cocina/', provinces: ['Holguín'], diaspora: false, followers: 20000, evidence: [{ text: 'Recetas', url: 'https://www.modash.io/es/find-influencers/cuba', source: 'directorio' }], topics: [], kind: 'creador', risk: [], rivals: [], brandMention: false, score: 70, parts: { topic: 0, province: 0, audience: 0, relation: 0, risk: 0 }, status: 'revisar', foundAt: 1, updatedAt: 1 }
+    const card = influencerCardHtml(x as never, 'Kanasta24', r)
+    expect(card).toContain('href="#ref-1">[1]')
+    expect(card).toContain('href="#ref-2">[2]')
+    const sec = r.section('Referencias', Date.now())
+    expect(sec).toContain('<li id="ref-1"><a name="ref-1"></a>Perfil de Yuli Cocina en Instagram. <a href="https://www.instagram.com/yuli.cocina/">')
+    expect(sec).toContain('Directorio de influencers')
+  })
+})

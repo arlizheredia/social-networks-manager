@@ -53,7 +53,7 @@ describe('Sección 2.4 de combos', () => {
     expect(compHtml(old)).toMatch(/<th>Fuente<\/th>/)
     expect(compHtml(old)).toMatch(/Precio guardado en la ficha/)
     const withSite = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [], brandProfile: { ...bp, combos: [{ name: 'Combo Alimenticio Rápido', price: 45.99, currency: 'USD', weightLb: 0, items: [], perLb: null, bestSeller: false, url: 'https://www.kanasta24.com/shop/category/combos-25' }] } })
-    expect(compHtml(withSite)).toMatch(/Combo de entrada de .*«Combo Alimenticio Rápido», 45.99 USD · fuente: <a href="https:\/\/www.kanasta24.com\/shop\/category\/combos-25">kanasta24.com\/shop\/category\/combos-25<\/a>/)
+    expect(compHtml(withSite)).toMatch(/Combo de entrada de .*«Combo Alimenticio Rápido», 45.99 USD · fuente: <sup class="ref"><a href="#ref-\d+">\[\d+\]<\/a><\/sup> <a href="https:\/\/www.kanasta24.com\/shop\/category\/combos-25">kanasta24.com\/shop\/category\/combos-25<\/a>/)
   })
 })
 
@@ -66,5 +66,23 @@ describe('Informe sin comentarios analizados', () => {
     expect(html).not.toMatch(/Análisis de redes sociales/)
     expect(html).toMatch(/<h2>4\. (Propuesta|Recomendaciones)/)
     expect(html).not.toMatch(/<h2>8\./)
+  })
+})
+
+describe('Referencias de Internet del informe de competencia', () => {
+  it('cada fuente tiene su llamada [n] en el texto y aparece en la sección final', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '', urls: ['https://www.kanasta24.com'], pages: [{ url: 'https://www.kanasta24.com/preguntas-frecuentes', title: 'Preguntas frecuentes' }],
+      combos: [{ name: 'Combo Alimenticio Rápido', price: 45.99, currency: 'USD', weightLb: 0, items: [], perLb: null, bestSeller: false, url: 'https://www.kanasta24.com/shop/category/combos-25' }] }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], brandProfile: bp, competitors: [
+      newCompetitor('Cubakilos', { status: 'confirmado', provinces: ['Holguín'], url: 'https://cubakilos.com/', combos: [{ name: 'Combo Económico', price: 43.89, currency: 'USD', weightLb: 0, items: [], perLb: null, bestSeller: false, url: 'https://cubakilos.com/tienda/' }] }),
+    ] })
+    const html = compHtml(m)
+    expect(html).toMatch(/<h2>\d+\. Referencias<\/h2>/)
+    expect(html).toMatch(/<li id="ref-1">/)
+    for (const u of ['https://cubakilos.com/', 'https://cubakilos.com/tienda/', 'https://www.kanasta24.com/shop/category/combos-25', 'https://www.kanasta24.com/preguntas-frecuentes']) expect(html).toContain(`<a href="${u}">${u}</a>`)
+    // en el texto, la llamada enlaza con su referencia
+    const n = html.match(/<li id="ref-(\d+)"><a name="ref-\d+"><\/a>Sitio de Cubakilos/)![1]
+    expect(html).toContain(`href="#ref-${n}">[${n}]`)
   })
 })

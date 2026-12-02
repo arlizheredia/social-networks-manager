@@ -9,6 +9,8 @@ import { computeTeam, detectRivals, semanticScores } from '@/features/comments/a
 import { buildReport, gather } from '@/features/comments/report'
 import { getPrefs } from '@/features/comments/prefs'
 import { inHistory, useTR, activeIn, trackTs } from '@/features/comments/tracking'
+import { postLabel } from '@/features/comments/db'
+import type { WebRef } from '@/lib/refs'
 import { normL } from '@/features/comments/text'
 import type { Comment } from '@/features/comments/types'
 import { aiAuto, generate } from '@/features/ai/engine'
@@ -86,6 +88,8 @@ export interface CompModel {
   siteGaps?: { brandUrl: boolean; brandMeasured: boolean; noUrl: string[]; notMeasured: string[] }
   /** Encontrados en Internet, pendientes de confirmar por el usuario. */
   webPending?: { name: string; url: string; provinces: string[]; payments: string[]; why: string }[]
+  /** Fuentes de Internet de cada dato (sección «Referencias» y llamadas [n] del informe). */
+  webRefs?: { brand: WebRef[]; competitors: { name: string; urls: WebRef[] }[]; posts: WebRef[] }
   webInfo?: { found: string[]; refreshed: string[]; blocked: boolean; error: string }
   /** Comparativa de la marca con cada competidor (para la tabla y los gráficos). */
   comparison?: CompRow[]
@@ -110,6 +114,23 @@ const hoursTxt = (h: number) => (!h ? '' : h <= 48 ? `${h} h` : `${Math.round(h 
 const keyOf = (s: string) => normL(s).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9ñ ]/g, '').trim()
 
 /** Seguimientos con actividad en el periodo (los comentarios se filtran después por su fecha). */
+/** Fuentes de Internet del informe: el sitio de la marca y sus páginas leídas, las de cada competidor y las publicaciones seguidas. */
+function webRefsOf(brand: string, bp: BrandProfile, comps: Competitor[], postIds: string[]): NonNullable<CompModel['webRefs']> {
+  const ok = (u?: string) => /^https?:\/\//.test(u || '')
+  const uniq = (l: (WebRef | false | undefined | null)[]) => { const seen = new Set<string>(); return (l.filter(Boolean) as WebRef[]).filter((r) => ok(r.url) && !seen.has(r.url) && !!seen.add(r.url)) }
+  const posts = useTR.getState().posts
+  return {
+    brand: uniq([...(bp.urls || []).map((u) => ({ url: u, title: `Sitio de ${brand}` })), ...(bp.pages || []).map((p) => ({ url: p.url, title: p.title || `Página de ${brand}` }))]).slice(0, 15),
+    competitors: comps.map((c) => ({ name: c.name, urls: uniq([
+      c.url ? { url: c.url, title: `Sitio de ${c.name}` } : null, ...(c.refUrls || []).map((u) => ({ url: u, title: c.name })),
+      ...(c.combos || []).filter((x) => x.url).map((x) => ({ url: x.url, title: `Combos de ${c.name}` })),
+      c.ads?.url ? { url: c.ads.url, title: `Biblioteca de anuncios de Meta: ${c.name}` } : null,
+      c.telegram?.url ? { url: c.telegram.url, title: `Canal de Telegram de ${c.name}: ${c.telegram.title}` } : null,
+    ]).slice(0, 8) })).filter((x) => x.urls.length),
+    posts: uniq([...new Set(postIds)].map((id) => posts.find((p) => p.id === id)).filter(Boolean).map((p) => ({ url: p!.url, title: `Publicación seguida: ${postLabel(p!)}` }))).slice(0, 30),
+  }
+}
+
 export const tracksInRange = (from: string, to: string) => useTR.getState().tracks.filter((t) => inHistory(t) && activeIn(t, from, to))
 
 export async function buildCompetitionModel(opts: {
@@ -438,6 +459,7 @@ export async function buildCompetitionModel(opts: {
     siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
+    webRefs: webRefsOf(brand, bp, [...comps, ...pendingWeb], tracks.flatMap((t) => t.postIds)),
     aiUsed: false,
   }
 

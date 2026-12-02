@@ -5,6 +5,7 @@ import { collapseRows } from '@/lib/motion'
 import { Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, Switch, Textarea, confirmBox, toast, SkeletonList } from '@/components/ui'
 import { copyRich } from '@/lib/util'
 import { cn } from '@/lib/cn'
+import { ReportArticle } from '@/components/ReportArticle'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
@@ -60,7 +61,7 @@ export function CompReportView({ html, file, back, dashboard }: { html: string; 
           </Popover>
         </div>
       </div>
-      {dashboard && view === 'panel' ? dashboard : <article className="report-view rounded-3xl border border-outline-2 bg-surface p-6 sm:p-10" dangerouslySetInnerHTML={{ __html: html }} />}
+      {dashboard && view === 'panel' ? dashboard : <ReportArticle html={html} />}
     </div>
   )
 }
