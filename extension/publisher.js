@@ -244,6 +244,16 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     // enlaces a perfiles de redes que hay en la página (directorios de influencers como Modash o Heepsy)
     const hrefs = html ? [...html.matchAll(/href=["'](https?:\/\/(?:www\.)?(?:instagram\.com|tiktok\.com|youtube\.com|t\.me)\/[^"'?#\s]+)/gi)].map((m) => ({url: m[1]})) : [];
     const social = [...new Set([...(links || []), ...hrefs].map((l) => l.url).filter((h) => /^https?:\/\/(www\.)?(instagram\.com\/[\w.]{2,30}\/?$|tiktok\.com\/@[\w.]{2,30}\/?$|youtube\.com\/@[\w.-]{2,40}\/?$|t\.me\/[\w]{3,40}\/?$)/i.test(h.split('?')[0])))].slice(0, 150);
+    // logotipos de formas de pago (imágenes sin texto): se leen de su nombre de archivo, texto alternativo o clase
+    if (text && html) {
+      // cada marca como palabra (no «visa» dentro de «revisar»): vale con guiones, guiones bajos o números alrededor
+      const w = (r) => new RegExp('(?<![a-z])(' + r + ')(?![a-z])');
+      const PAY = [['Visa', w('visa')], ['Mastercard', w('master[-_ ]?card')], ['Maestro', w('maestro')], ['American Express', w('amex|american[-_ ]?express')], ['JCB', w('jcb')], ['Discover', w('discover')], ['PayPal', w('pay[-_ ]?pal')], ['Zelle', w('zelle')], ['Tropipay', w('tropi[-_ ]?pay')], ['Bizum', w('bizum')]];
+      const marks = [...html.matchAll(/<(?:img|svg|i|span|li|div|a)\b[^>]*>/gi)].map((m) => m[0].toLowerCase()).filter((t) => /(visa|master[-_ ]?card|maestro|amex|american[-_ ]?express|jcb|discover|pay[-_ ]?pal|zelle|tropi[-_ ]?pay|bizum)/.test(t))
+        .map((t) => [...t.matchAll(/(?:alt|title|src|class|aria-label|data-[\w-]+)=["']([^"']*)["']/g)].map((m) => m[1]).join(' ')).join(' ');
+      const found = PAY.filter(([, re]) => re.test(marks)).map(([n]) => n);
+      if (found.length) text += '\nFormas de pago aceptadas: ' + found.join(', ') + '.';
+    }
     if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {})});
     // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
     const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 1 : 2; };
