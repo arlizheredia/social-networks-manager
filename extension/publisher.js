@@ -98,7 +98,8 @@ function pageText(html) {
   const desc = meta(html, 'description') || meta(html, 'og:description');
   const body = html.replace(/<(script|style|noscript|svg|template|title)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section|article)>/gi, '\n').replace(/<[^>]+>/g, ' ');
   const text = ent(body).replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim();
-  return {title, text: ((desc ? desc + '\n' : '') + text).slice(0, 20000)};
+  // hasta 80 000 caracteres: en tiendas con muchos productos los combos del final quedaban fuera
+  return {title, text: ((desc ? desc + '\n' : '') + text).slice(0, 80000)};
 }
 /* Señales de diseño, confianza y venta de la portada de un sitio (para comparar el sitio de la marca con los de la
    competencia): se calculan del HTML, sin datos personales. */
@@ -151,15 +152,46 @@ async function askSitePermission(origins) {
   });
 }
 /* Páginas que se generan con JavaScript: se abren en segundo plano y se lee el texto ya cargado. */
-async function renderedText(url, wait = 1200) {
+/* Tiendas que piden elegir provincia y municipio antes de mostrar productos («Selecciona tu ubicación»): se elige la
+   provincia del análisis y un municipio (el de su mismo nombre o el primero) y se guarda. Devuelve true si lo hizo. */
+function chooseLocation(prov, step) {
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const fire = (el) => { ['input', 'change'].forEach((t) => el.dispatchEvent(new Event(t, {bubbles: true}))); try { if (window.jQuery) window.jQuery(el).trigger('change'); } catch (e) {} };
+  const sels = [...document.querySelectorAll('select')];
+  const ps = sels.find((s) => [...s.options].some((o) => norm(o.text) === norm(prov)));
+  if (!ps) return false;
+  if (step === 1) { const o = [...ps.options].find((x) => norm(x.text) === norm(prov)); if (ps.value !== o.value) { ps.value = o.value; fire(ps); } return true; }
+  if (step === 2) {
+    // municipio: el select siguiente con opciones (tras elegir provincia)
+    const ms = sels.slice(sels.indexOf(ps) + 1).find((s) => [...s.options].filter((o) => o.value).length > 0 && s !== ps);
+    if (ms) { const opts = [...ms.options].filter((o) => o.value); const o = opts.find((x) => norm(x.text) === norm(prov)) || opts[0]; if (o && ms.value !== o.value) { ms.value = o.value; fire(ms); } }
+    return true;
+  }
+  // guardar: el botón del mismo formulario o ventana
+  // (textContent y no innerText: la ventana de ubicación puede estar oculta y entonces innerText viene vacío)
+  const label = (b) => String(b.textContent || b.value || '').replace(/\s+/g, ' ').trim();
+  const box = ps.closest('form, [role=dialog], [class*=modal], [class*=popup]') || document.body;
+  const btn = [...box.querySelectorAll('button, input[type=submit], a')].find((b) => /^(guardar|aplicar|confirmar|continuar|aceptar|ver productos|save|apply|ok)$/i.test(label(b)))
+    || [...document.querySelectorAll('button, input[type=submit]')].find((b) => /^(guardar|aplicar|confirmar|continuar|aceptar)\b/i.test(label(b)));
+  if (btn) { btn.click(); return true; }
+  const f = ps.closest('form'); if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); return true; }
+  return false;
+}
+async function renderedText(url, wait = 1200, province = '') {
   let tab;
   try {
     tab = await chrome.tabs.create({url, active: false});
-    await new Promise((res) => { const t = setTimeout(res, 12000); const l = (id, info) => { if (id === tab.id && info.status === 'complete') { clearTimeout(t); chrome.tabs.onUpdated.removeListener(l); res(); } }; chrome.tabs.onUpdated.addListener(l); });
+    const loaded = () => new Promise((res) => { const t = setTimeout(res, 12000); const l = (id, info) => { if (id === tab.id && info.status === 'complete') { clearTimeout(t); chrome.tabs.onUpdated.removeListener(l); res(); } }; chrome.tabs.onUpdated.addListener(l); });
+    await loaded();
     await sleep(wait);
+    // la tienda pide la ubicación para mostrar productos: provincia, municipio y guardar (la página suele recargarse)
+    if (province) {
+      const run = async (step) => { try { const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: chooseLocation, args: [province, step]}); return !!(r && r.result); } catch { return false; } };
+      if (await run(1)) { await sleep(2000); await run(2); await sleep(1500); if (await run(3)) { await Promise.race([loaded(), sleep(6000)]); await sleep(Math.max(2500, wait)); } }
+    }
     // páginas que cargan más al desplazarse (p. ej. la Biblioteca de anuncios): dos desplazamientos antes de leer
     if (wait > 1200) for (let i = 0; i < 2; i++) { await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => window.scrollTo(0, document.body ? document.body.scrollHeight : 0)}).catch(() => {}); await sleep(1500); }
-    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 20000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''})), html: document.documentElement.outerHTML.slice(0, 3e6),
+    const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 80000), links: [...document.querySelectorAll('a[href]')].slice(0, 400).map((a) => ({url: a.href, label: a.textContent || ''})), html: document.documentElement.outerHTML.slice(0, 3e6),
       // datos del perfil (nombre, descripción e imagen) para las fichas de influencers
       meta: (() => {
         const m = (k) => (document.querySelector(`meta[property="${k}"], meta[name="${k}"]`) || {}).content || '';
@@ -218,8 +250,9 @@ async function renderedText(url, wait = 1200) {
   } catch { return null; } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
 }
 /* Lee hasta `limit` páginas a partir de `seeds`, siguiendo solo enlaces internos relevantes de los orígenes permitidos. */
-async function crawl(seeds, allowed, limit, label, render = true, force = false, wait = 1200) {
+async function crawl(seeds, allowed, limit, label, render = true, force = false, wait = 1200, province = '') {
   const queue = [...seeds], seen = new Set(), pages = [];
+  let dynamic = 0;
   // la misma página en otro idioma (/en/shop… y /es/shop…) cuenta una sola vez
   const pkey = (u) => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + x.pathname.replace(/^\/(en|es|en_US|es_ES|fr|pt)(?=\/|$)/i, '').replace(/\/$/, '') + x.search; } catch { return u; } };
   while (queue.length && pages.length < limit) {
@@ -238,7 +271,11 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
         // foto del perfil en los datos de la página (TikTok: avatarLarger/avatarMedium; Instagram: profile_pic_url_hd)
         avatar: (((html.match(/"(?:avatarLarger|avatarMedium|profile_pic_url_hd|profile_pic_url)"\s*:\s*"([^"]+)"/) || [])[1] || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/\\u0026/gi, '&'))}; }
     } catch {}
-    if (render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) { const got = await renderedText(url, wait); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; if (got.meta) pmeta = {...(pmeta || {}), ...Object.fromEntries(Object.entries(got.meta).filter(([, v]) => v))}; } }
+    // página de combos sin ningún precio (los productos se cargan después o piden la ubicación): se abre en una pestaña
+    const PRICE = /(\$|€|usd|eur)\s?[1-9]\d*[.,]?\d*|[1-9]\d*[.,]\d{2}\s?(\$|€|usd|eur)/i;
+    const dyn = !!province && dynamic < 2 && /combo/i.test(url) && !!text && !PRICE.test(text);
+    if (dyn) dynamic++;
+    if ((render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) || dyn) { const got = await renderedText(url, dyn ? Math.max(wait, 3000) : wait, province); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; if (got.meta) pmeta = {...(pmeta || {}), ...Object.fromEntries(Object.entries(got.meta).filter(([, v]) => v))}; } }
     // la portada de cada sitio lleva sus señales de diseño y venta (para la comparativa con la competencia)
     let audit;
     if (html && !pages.length) { try { audit = auditHtml(html, finalUrl, ms); } catch {} }
@@ -311,7 +348,7 @@ async function readSites(job) {
     while (next < sites.length) {
       const s = sites[next++];
       const allowed = new Set(s.urls.map((u) => new URL(u).origin));
-      const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait);
+      const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait, String((job && job.province) || ''));
       // perfiles de influencers: la foto se descarga en miniatura
       if (job && job.avatars && pages[0] && pages[0].meta) { const m = pages[0].meta; m.avatarData = await avatarData(m.avatar || m.ogImage); }
       out.push({key: s.key, pages});

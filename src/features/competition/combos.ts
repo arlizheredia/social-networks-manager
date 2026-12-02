@@ -96,15 +96,29 @@ export function extractCombos(text: string, url = ''): Combo[] {
   // en la página de combos de una tienda todo producto es un combo: el nombre es la línea que va justo antes del precio
   const comboPage = /combo/i.test(url)
   const outside = combosOutsideEast(text)
+  // secciones «Combos de comida» de una portada: sus combos son de comida aunque el nombre no lo diga («Combo Amanecer Feliz»)
+  const foodSec: boolean[] = []
+  let sec = false
+  lines.forEach((l, k) => {
+    const n = normL(l)
+    if (l.length <= 40 && /^(combos?|paquetes?|cajas?|jabas?)\s+(de\s+)?(comida|alimentos?|viveres|cocina)\b/.test(n)) sec = true
+    else if (l.length <= 30 && (/^(ofertas|ver mas|electrodomesticos|aseo|higiene|limpieza|bebidas|mas vendidos|novedades|categorias|tecnologia|ferreteria)\b/.test(n) || /^(combos?|paquetes?)\s+(de\s+)?(aseo|higiene|limpieza|electro|ferreteria)/.test(n))) sec = false
+    foodSec[k] = sec
+  })
   const titleLike = (l: string, k: number) => comboPage && l.length >= 4 && l.length <= 70 && /\p{L}{3,}/u.test(l) && !UI_LINE.test(l) && !pricesIn(l).length && /^\s*[$€]?\s?\d/.test(lines[k + 1] || '') && !!pricesIn(lines.slice(k + 1, k + 3).join('\n')).length
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if ((!COMBO_WORD.test(line) && !titleLike(line, i)) || line.length > 220) continue
+    // etiqueta del campo de cantidad de la tienda («Combo Económico cantidad»), no otro combo
+    if (/\s(cantidad|quantity)$/i.test(line)) continue
+    // «4 Bolsas de 10 lb», «2 paquetes de…»: una cantidad dentro de un producto, no un combo
+    if (!titleLike(line, i) && !/(^|[^\d\s]\s*)\b(combos?|paquetes?|kit|jabas?|canastas?|cestas?|cajas? sorpresa|modulos?|bolsas?)\b/i.test(line.replace(/\d+\s*(combos?|paquetes?|kit|jabas?|canastas?|cestas?|modulos?|bolsas?)\b/gi, ''))) continue
     // «Combos de comida…», «Ver combos»: títulos y enlaces de sección, no un combo (salvo que lleven su precio al lado)
     if (/\bcombos\b/i.test(line) && !titleLike(line, i) && !pricesIn(line + '\n' + (lines[i + 1] || '')).length) continue
     // bloque: la línea del combo y las siguientes hasta el próximo combo (como mucho 14 líneas)
     const block = [line]
-    for (let j = i + 1; j < lines.length && j <= i + 14 && !(COMBO_WORD.test(lines[j]) && pricesIn(lines[j]).length); j++) block.push(lines[j])
+    // (hasta 24 líneas: hay combos con más de 15 productos; termina en el título del combo siguiente)
+    for (let j = i + 1; j < lines.length && j <= i + 24 && !(COMBO_WORD.test(lines[j]) && pricesIn(lines[j]).length) && !(/^(combo|paquete|caja sorpresa|cesta)\b/i.test(lines[j]) && lines[j].length <= 90 && !/\s(cantidad|quantity)$/i.test(lines[j])); j++) block.push(lines[j])
     const btxt = block.join('\n')
     // el primer precio del bloque que no sea un descuento, un código, un envío o un importe mínimo
     // (cada línea con la siguiente: en las tiendas el importe y la moneda suelen ir en líneas separadas, «54.99» / «USD»)
@@ -118,7 +132,7 @@ export function extractCombos(text: string, url = ''): Combo[] {
     // nombre: la oración del combo, sin el precio, el contenido ni las palabras de enlace («El combo cárnico sale a $117» → «Combo cárnico»)
     const sent = line.split(/(?<=[.!?])\s+/).find((x) => COMBO_WORD.test(x)) || line
     const at = sent.search(COMBO_WORD)
-    let name = (at > 25 ? sent.slice(at) : sent).split(/(?:\s[-–|·:]\s|\$|\d+(?:[.,]\d+)?\s*(?:usd|eur|mlc|dolares|dólares)|este combo|contiene|incluye)/i)[0]
+    let name = (at > 25 ? sent.slice(at) : sent).split(/(?:\s[-–|·:]\s|:\s|\$|\d+(?:[.,]\d+)?\s*(?:usd|eur|mlc|dolares|dólares)|este combo|contiene|incluye)/i)[0]
     let prev = ''
     while (prev !== name) { prev = name; name = name.replace(/(?:^|\s+)(precio|desde|solo|a|en|por|de|sale|salen|cuesta|cuestan|vale|valen|el|la|los|las|un|una|y|es|son|con|al)\s*$/i, '').replace(/[\s,:;(–—-]+$/, '').trim() }
     name = name.replace(/^(el|la|los|las|un|una|nuestro|nuestra)\s+/i, '')
@@ -139,7 +153,7 @@ export function extractCombos(text: string, url = ''): Combo[] {
     const weightLb = Math.round(Math.max(explicit ? toLb(parseFloat(explicit[1].replace(',', '.')), explicit[2]) : 0, summed) * 10) / 10
     const perLb = weightLb >= 3 && pr.currency === 'USD' ? Math.round((pr.value / weightLb) * 100) / 100 : null
     // en la página de combos del sitio («/shop/category/combos-25») todos son combos aunque el nombre no diga de qué
-    const foodish = items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn)
+    const foodish = items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn) || !!foodSec[i]
     if (!foodish && !comboPage) continue
     if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url, food: !NON_FOOD.test(nn), ...(outside ? { area: 'fuera' as const } : {}) })
   }

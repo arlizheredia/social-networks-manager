@@ -12,7 +12,10 @@ import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
 import { combosOutsideEast, extractCombos, type Combo } from './combos'
 import { keyOf } from './discover'
-import { newCompetitor, type BrandProfile, type Competitor } from './store'
+import { newCompetitor, useCompetition, type BrandProfile, type Competitor } from './store'
+
+/** Provincia con la que se abren las tiendas que piden la ubicación para mostrar productos (la primera del análisis). */
+const region = () => useCompetition.getState().provinces[0] || 'Holguín'
 
 export interface SearchHit { query: string; pos: number; title: string; url: string; snippet: string }
 export interface WebCandidate { domain: string; url: string; name: string; hits: SearchHit[]; provinces: Province[] }
@@ -214,7 +217,7 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   ]
   if (sites.length) {
     step(refs.length ? `Leyendo las direcciones de referencia de ${c.name}…` : `Leyendo el sitio de ${c.name}…`, 60)
-    const rs = await publisherCommandRetry('sites', { sites, perSite: 5 }, 6 * 60_000, (msg) => step(msg))
+    const rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 5 }, 6 * 60_000, (msg) => step(msg))
     if (rs.ok) ps = ((rs.sites as { key: string; pages: SitePage[] }[]) || []).flatMap((x) => x.pages || [])
   }
   step('Actualizando la ficha…', 95)
@@ -250,7 +253,7 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   let pages = new Map<string, SitePage[]>()
   if (sites.length) {
     step('Leyendo las páginas de combos y precios de la competencia…', 95)
-    const rs = await publisherCommandRetry('sites', { sites, perSite: 5 }, 8 * 60_000, (msg) => step(msg))
+    const rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 5 }, 8 * 60_000, (msg) => step(msg))
     if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
   }
   const deepened: string[] = []
@@ -316,7 +319,7 @@ export async function researchOnWeb(opts: {
     let readN = 0
     const offS = onPublisherProgress((t) => { if (/^Leyendo /.test(t)) { readN++; step(t, 55 + Math.min(23, (23 * readN) / Math.max(1, sites.length * 1.5))) } })
     let rs: Awaited<ReturnType<typeof publisherCommand>>
-    try { rs = await publisherCommandRetry('sites', { sites, perSite: 2 }, 8 * 60_000, (msg) => step(msg)) } finally { offS() }
+    try { rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 2 }, 8 * 60_000, (msg) => step(msg)) } finally { offS() }
     if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
   }
   /* ---- ficha de la marca ---- */

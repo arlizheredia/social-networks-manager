@@ -66,10 +66,12 @@ export function placesIn(text: string): { place: string; province: Province }[] 
 /** Precios en el texto: «$74.25», «80 USD», «35 EUR», «150 dólares». */
 export function pricesIn(text: string): { value: number; currency: string; raw: string }[] {
   const out: { value: number; currency: string; raw: string }[] = []
-  const re = /(\$\s?(\d{1,4}(?:[.,]\d{1,2})?)|(\d{1,4}(?:[.,]\d{1,2})?)\s?(usd|dolares|dólares|eur|euros|€|mlc))/gi
+  // «$74.25», «US$ 45», «€ 77,69» o «EUR 56,73» (moneda delante, como en WooCommerce); «80 USD», «35 €», «150 dólares» (detrás)
+  const re = /((?<![A-Za-z])(US\$|\$|€|EUR|USD)\s?(\d{1,4}(?:[.,]\d{1,2})?)(?![\d.,]*\d)|(\d{1,4}(?:[.,]\d{1,2})?)\s?(usd|dolares|dólares|eur|euros|€|mlc))/gi
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
-    const num = parseFloat((m[2] || m[3]).replace(',', '.')), cur = m[4] ? (/eur|€/i.test(m[4]) ? 'EUR' : /mlc/i.test(m[4]) ? 'MLC' : 'USD') : 'USD'
+    const unit = m[2] || m[5] || ''
+    const num = parseFloat((m[3] || m[4]).replace(',', '.')), cur = /eur|€/i.test(unit) ? 'EUR' : /mlc/i.test(unit) ? 'MLC' : 'USD'
     if (num >= 5 && num <= 2000) out.push({ value: num, currency: cur, raw: m[0].trim() })
   }
   return out

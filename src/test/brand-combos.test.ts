@@ -51,3 +51,24 @@ describe('Combos de un competidor que solo entrega fuera del oriente', () => {
     expect(m.combos?.reading.join(' ')).toMatch(/solo se entregan fuera del oriente/)
   })
 })
+
+describe('Precios en euros con la moneda delante (WooCommerce)', () => {
+  it('«€ 77,69» es un precio y los combos de la sección «Combos de Comida» cuentan', async () => {
+    const { pricesIn } = await import('@/features/competition/data')
+    expect(pricesIn('€ 77,69')).toEqual([{ value: 77.69, currency: 'EUR', raw: '€ 77,69' }])
+    expect(pricesIn('US$ 45')).toEqual([{ value: 45, currency: 'USD', raw: 'US$ 45' }])
+    const text = ['Combos de Comida', 'Ver todo', '-4%', 'Combo Rutina Completa', '€ 77,69', '€ 81,05', '−', '+', 'Añadir', '-10%', 'Combo De todo un poco', '€ 56,73', '€ 63,06', 'Añadir',
+      'Ofertas', 'Ver más →', '-26%', 'Caja de Cuartos Traseros de Pollo GOLD LEAF 4 Bolsas de 10Lb', '€ 35,25', '€ 47,80', 'Añadir'].join('\n')
+    expect(extractCombos(text, 'https://esencialpack.com/').map((c) => [c.name, c.price, c.currency])).toEqual([['Combo Rutina Completa', 77.69, 'EUR'], ['Combo De todo un poco', 56.73, 'EUR']])
+  })
+})
+
+describe('Tienda con el contenido de cada combo antes del precio (Cubakilos)', () => {
+  it('no toma la etiqueta «cantidad» como combo y llega al precio aunque el combo tenga muchos productos', () => {
+    const many = Array.from({ length: 16 }, (_, i) => `${i + 1} Lb de Producto ${i + 1}`)
+    const text = ['Combos de comida para Cuba', 'Combos de alimentos', 'Combo Económico', '¿Qué lleva? Ocultar (2) 5 Lb de Pollo', '5 Lb de Arroz', '$ 43,89', 'Combo Económico cantidad', 'Añadir al carrito',
+      'Combos de Comida · Combos mixtos', 'Combo Mixto 2', '¿Qué lleva? Ocultar (16) 1 Cartón de Huevos 30u', ...many, '$ 115,50', 'Combo Mixto 2 cantidad', 'Añadir al carrito',
+      'Combo Despensa Familiar: Leche, 30 Huevos, Aceite, Frijoles, Pan, Salsa y Café', '¿Qué lleva? Ocultar (1) Leche en polvo 1 kg, 30 huevos', '$ 36,34', 'Combo Despensa Familiar: Leche, 30 Huevos, Aceite, Frijoles, Pan, Salsa y Café cantidad'].join('\n')
+    expect(extractCombos(text, 'https://cubakilos.com/tienda/').map((c) => [c.name, c.price])).toEqual([['Combo Económico', 43.89], ['Combo Mixto 2', 115.5], ['Combo Despensa Familiar', 36.34]])
+  })
+})

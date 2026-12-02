@@ -343,12 +343,15 @@ export async function buildCompetitionModel(opts: {
   ].filter((o) => o.list.length)
   const usd = (l: Combo[]) => l.filter((c) => c.currency === 'USD' && c.price >= 10)
   // el combo de entrada es el más barato de cada uno, sea de comida, de aseo o de cuidado personal (todos son combos que vende)
-  const cheapest = owners.map((o) => ({ o, l: usd(o.list) })).filter((x) => x.l.length).map(({ o, l }) => ({ who: o.who, kind: o.kind, combos: o.list.length, combo: l.reduce((a, b) => (b.price < a.price ? b : a)) })).sort((a, b) => a.combo.price - b.combo.price)
+  // sin precios en dólares (p. ej. una tienda que muestra euros), su combo de entrada se da en su moneda;
+  // el combo más barato del mercado y la mediana se calculan solo en dólares para no mezclar monedas
+  const priced = (l: Combo[]) => (usd(l).length ? usd(l) : l.filter((c) => c.currency === 'EUR' && c.price >= 10))
+  const cheapest = owners.map((o) => ({ o, l: priced(o.list) })).filter((x) => x.l.length).map(({ o, l }) => ({ who: o.who, kind: o.kind, combos: o.list.length, combo: l.reduce((a, b) => (b.price < a.price ? b : a)) })).sort((a, b) => a.combo.price - b.combo.price)
   const rivalCombos = owners.filter((o) => o.kind !== 'marca').flatMap((o) => o.list.map((c) => ({ who: o.who, combo: c })))
   const allCombos = owners.flatMap((o) => o.list)
-  const floorC = cheapest.find((x) => x.kind !== 'marca') || null
+  const floorC = cheapest.find((x) => x.kind !== 'marca' && x.combo.currency === 'USD') || null
   const perLb = rivalCombos.filter((x) => x.combo.perLb != null).sort((a, b) => a.combo.perLb! - b.combo.perLb!)
-  const mins = cheapest.filter((x) => x.kind !== 'marca').map((x) => x.combo.price).sort((a, b) => a - b)
+  const mins = cheapest.filter((x) => x.kind !== 'marca' && x.combo.currency === 'USD').map((x) => x.combo.price).sort((a, b) => a - b)
   const medianMin = mins.length ? mins[Math.floor(mins.length / 2)] : null
   const weights = allCombos.map((c) => c.weightLb).filter((w) => w >= 3)
   const demanded = demandedProducts(people.map((c) => c.text))
@@ -358,13 +361,13 @@ export async function buildCompetitionModel(opts: {
   if (floorC) CR.push(`El combo más barato de la competencia es «${floorC.combo.name}» de ${floorC.who}, a ${floorC.combo.price} ${floorC.combo.currency}${floorC.combo.weightLb ? ` (${floorC.combo.weightLb} lb${floorC.combo.perLb ? `, ${floorC.combo.perLb} USD/lb` : ''})` : ''}.`)
   if (medianMin != null && mins.length > 1) CR.push(`El combo de entrada de la competencia está entre ${mins[0]} y ${mins[mins.length - 1]} USD (mediana ${medianMin} USD).`)
   if (perLb.length > 1) CR.push(`El precio por libra va de ${perLb[0].combo.perLb} USD (${perLb[0].who}) a ${perLb[perLb.length - 1].combo.perLb} USD (${perLb[perLb.length - 1].who}).`)
-  if (bMinC && medianMin != null) CR.push(bMinC.combo.price <= medianMin ? `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por debajo o en la mediana de la competencia: es un argumento a comunicar.` : `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por encima de la mediana de la competencia (${medianMin} USD): conviene un combo de entrada más económico o explicar su valor (peso, contenido, rapidez).`)
+  if (bMinC && bMinC.combo.currency === 'USD' && medianMin != null) CR.push(bMinC.combo.price <= medianMin ? `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por debajo o en la mediana de la competencia: es un argumento a comunicar.` : `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por encima de la mediana de la competencia (${medianMin} USD): conviene un combo de entrada más económico o explicar su valor (peso, contenido, rapidez).`)
   else if (!bMinC && rivalCombos.length) CR.push(`${brand} no muestra combos con precio en su sitio: el cliente que compara no encuentra una referencia frente a ${list([...new Set(rivalCombos.map((x) => x.who))].slice(0, 3))}.`)
   const topP = topProducts(allCombos)
   if (topP.length) CR.push(`Los combos se construyen sobre todo con ${list(topP.slice(0, 5).map((t) => t.product.toLowerCase()))}.`)
   if (demanded.length) CR.push(`Lo que más piden los clientes en los comentarios: ${list(demanded.slice(0, 4).map((d) => d.product.toLowerCase()))}.`)
   // recomendaciones sobre combos (precio de entrada y contenido)
-  if (bMinC && medianMin != null && bMinC.combo.price > medianMin) R.push(`Revisar el combo de entrada: «${bMinC.combo.name}» cuesta ${bMinC.combo.price} USD frente a una mediana de ${medianMin} USD en la competencia${floorC ? ` (el más barato: ${floorC.combo.price} USD en ${floorC.who})` : ''}.`)
+  if (bMinC && bMinC.combo.currency === 'USD' && medianMin != null && bMinC.combo.price > medianMin) R.push(`Revisar el combo de entrada: «${bMinC.combo.name}» cuesta ${bMinC.combo.price} USD frente a una mediana de ${medianMin} USD en la competencia${floorC ? ` (el más barato: ${floorC.combo.price} USD en ${floorC.who})` : ''}.`)
   if (!bMinC && floorC) R.push(`Publicar un combo de entrada con precio, peso y contenido para competir con «${floorC.combo.name}» de ${floorC.who} (${floorC.combo.price} USD).`)
   if (demanded.length && topP.length) { const miss = demanded.filter((d) => !(bp.combos || []).some((c) => c.items.some((i) => i.product === d.product))).slice(0, 3); if (miss.length && (bp.combos || []).length) R.push(`Incluir en los combos de ${brand} lo que más piden los clientes: ${list(miss.map((d) => d.product.toLowerCase()))}.`) }
   // la sección se muestra siempre: sin combos, explica por qué
