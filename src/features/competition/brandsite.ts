@@ -36,9 +36,12 @@ const near = (a: string, b: string) => {
 }
 function munOf(p: Province, text: string) { const f = flatMun(text); return f ? MUNICIPALITIES[p].find((m) => near(flatMun(m), f)) : undefined }
 
+/** Entidades HTML que quedan en el texto («Antilla&nbsp;», «Municipios:&nbsp;»). */
+export const decodeEntities = (t: string) => String(t || '').replace(/&(nbsp|#160|#xa0);/gi, ' ').replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+  .replace(/&([aeiou])acute;/gi, (_, v: string) => ({ a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' } as Record<string, string>)[v] || v).replace(/&ntilde;/g, 'ñ').replace(/&Ntilde;/g, 'Ñ').replace(/\u00a0/g, ' ')
 export function coverageLists(text: string): Map<Province, string[]> {
   const out = new Map<Province, string[]>()
-  const lines = String(text || '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
+  const lines = decodeEntities(text).split(/\n+/).map((l) => l.trim()).filter(Boolean)
   // solo en páginas que hablan de entregas
   if (!/(entrega|envio|enviamos|domicilio|cobertura|deliver|shipping)/.test(normL(lines.join(' ')))) return out
   let cur: Province | null = null, gap = 0
@@ -58,7 +61,7 @@ export function coverageLists(text: string): Map<Province, string[]> {
 }
 
 export function profileFromSite(pages: SitePage[]): Omit<BrandProfile, 'urls' | 'manual' | 'analyzedAt' | 'pages'> & { found: string[]; evidence: Record<string, string> } {
-  const all = pages.map((p) => p.title + '\n' + p.text).join('\n')
+  const all = decodeEntities(pages.map((p) => p.title + '\n' + p.text).join('\n'))
   const t = normL(all)
   const sentences = all.split(/(?<=[.!?…])\s+|\n+/).filter((x) => x.trim().length > 3)
   // frases que hablan de entregas: para plazos y para municipios ambiguos

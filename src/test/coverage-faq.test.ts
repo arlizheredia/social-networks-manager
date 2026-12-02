@@ -71,6 +71,10 @@ describe('Cobertura por provincia desde las preguntas frecuentes', () => {
     expect(l.get('Santiago de Cuba')).toHaveLength(9)
     expect(l.get('Guantánamo')).toHaveLength(5)
   })
+  it('con espacios de la página (&nbsp;) también', () => {
+    const l = coverageLists(faq.replace(/Antilla/, 'Antilla&nbsp;').replace(/Municipios:/g, 'Municipios:&nbsp;').replace(/Holguín\n13/, 'Holguín&nbsp;\n13'))
+    expect(l.get('Holguín')).toHaveLength(14)
+  })
   it('la ficha de la marca tiene las cinco provincias del oriente y el plazo', () => {
     const p = profileFromSite([{ url: 'https://tienda.com/preguntas-frecuentes', title: 'Preguntas frecuentes', text: faq }])
     expect(Object.keys(p.coverage).sort()).toEqual(['Granma', 'Guantánamo', 'Holguín', 'Las Tunas', 'Santiago de Cuba'])

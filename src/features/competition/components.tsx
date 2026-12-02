@@ -158,7 +158,8 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   // las provincias del análisis que se actualiza (o las elegidas en Competidores)
   const st = opts.provinces?.length ? { ...st0, provinces: opts.provinces } : st0
   // si se buscó hace poco (p. ej. hoy) para las mismas provincias, se reutiliza: no se repite la búsqueda en Google
-  const key = 'v4|' + st.provinces.join('|') + (st.adLibrary ? '|ads' : '') + (st.telegram ? '|tg' : '') // v4: anuncios y Telegram
+  // cambiar el sitio o las páginas que se leen siempre obliga a buscar de nuevo
+  const key = 'v5|' + st.provinces.join('|') + (st.adLibrary ? '|ads' : '') + (st.telegram ? '|tg' : '') + '|' + [...(st.brand.urls || []), ...(st.brand.catalogUrls || [])].join(' ')
   // con la extensión que mide sitios, si falta medir el de la marca o el de algún competidor con dirección web, se busca de nuevo
   const canMeasure = versionAtLeast(useExtension.getState().publisher)
   const unmeasured = canMeasure && ((!st.brand.site && !!st.brand.urls?.length) || st.competitors.some((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || '') && !c.site))
