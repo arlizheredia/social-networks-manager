@@ -79,7 +79,7 @@ function combosBody(m: CompModel) {
   const H: string[] = [C.total ? `<p>${C.total} combo${C.total === 1 ? '' : 's'} con precio publicados en los sitios de ${esc(m.brand)} y de la competencia que entrega en el oriente${C.scope ? ` (${esc(join(C.scope.provinces))})` : ''}.${C.avgWeight ? ` Peso medio de los que lo indican: <b>${C.avgWeight} lb</b>.` : ''}</p>`
     : '<p>No se encontraron combos con precio en los sitios leídos (algunos los muestran en imágenes o solo al pagar). Activa «Buscar en Internet» al actualizar el análisis y confirma los competidores principales para leer sus páginas de combos.</p>']
   const bEntry = C.cheapest.find((x) => x.kind === 'marca')
-  if (bEntry) H.push(`<p>${badge('Combo de entrada de ' + m.brand, 'info')} <b> «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
+  if (bEntry) H.push(`<p>${badge('Combo de entrada de ' + m.brand, 'info')} «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
   if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido', 'Fuente'], C.cheapest.map((x) => [
     x.who + (x.kind === 'por confirmar' ? ' (sin confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name + (isFoodCombo(x.combo) ? '' : ' (no es de comida)'), `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
     x.combo.perLb != null ? `${x.combo.perLb} USD/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
@@ -159,9 +159,11 @@ function dynamicsBody(m: CompModel) {
     const all = [...S.byCompetitor.flatMap((c) => (c.content.top || []).map((p) => ({ ...p, who: c.name }))), ...S.top.map((p) => ({ ...p, postedAt: null as number | null }))]
     const seen = new Set<string>()
     const pool = all.filter((p) => !seen.has(p.url) && !!seen.add(p.url))
-    pool.forEach((p) => best.set(p.who, Math.max(best.get(p.who) || 0, p.reach)))
-    const rows = pool.sort((a, b) => (best.get(b.who)! - best.get(a.who)!) || a.who.localeCompare(b.who) || ORDER.indexOf(a.network) - ORDER.indexOf(b.network) || b.reach - a.reach)
-    H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
+    // impacto: interacción (reacciones + comentarios + compartidos); los informes guardados antes, por alcance
+    const eng = (p: { engagement?: number; reach: number }) => p.engagement ?? p.reach
+    pool.forEach((p) => best.set(p.who, Math.max(best.get(p.who) || 0, eng(p))))
+    const rows = pool.sort((a, b) => (best.get(b.who)! - best.get(a.who)!) || a.who.localeCompare(b.who) || ORDER.indexOf(a.network) - ORDER.indexOf(b.network) || eng(b) - eng(a))
+    H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red: primero las que combinan más reacciones y comentarios</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
       i && rows[i - 1].who === p.who ? '' : { html: `${esc(p.who)}${pendTag((m.socialStudy?.byCompetitor || []).some((c) => c.name === p.who && c.pending))}` },
       i && rows[i - 1].who === p.who && rows[i - 1].network === p.network ? '' : NET[p.network], p.postedAt ? new Date(p.postedAt).toLocaleDateString('es', { timeZone: 'UTC' }) : '—', p.metrics, p.dynamics.join(', ') || '—',
       { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}${R.cite(p.url, `Publicación de ${p.who} en ${NET[p.network]}`)}<br>${postLink(p.url)}` }])))

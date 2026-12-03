@@ -13,7 +13,7 @@ import { analysisName, runsOf, clearCompetitors, commitBrand, commitCompetitors,
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
-import { researchCompetitor, researchOnWeb, researchSocial } from './websearch'
+import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similarQueries } from './websearch'
 import { byNet, isSocialNet, metricsTxt, SOCIAL_TXT, SOCIAL_V } from './social'
 import { fmtFollowers } from './influencers'
 import { researchMoreSources } from './adsTelegram'
@@ -172,7 +172,9 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   // con la extensión que mide sitios, si falta medir el de la marca o el de algún competidor con dirección web, se busca de nuevo
   const canMeasure = versionAtLeast(useExtension.getState().publisher)
   const unmeasured = canMeasure && ((!st.brand.site && !!st.brand.urls?.length) || st.competitors.some((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || '') && !c.site))
-  if (opts.maxAgeMs && !unmeasured && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
+  // quedan búsquedas de tiendas parecidas a la marca sin hacer: la búsqueda sigue ampliándose
+  const morePending = pickQueries(similarQueries(prefs.client || prefs.terms.split(',')[0]?.trim() || 'tu marca', st.brand, st.provinces), st.webQueries || {}, 0).pending > 0
+  if (opts.maxAgeMs && !unmeasured && !morePending && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
     // la búsqueda en Google se reutiliza, pero las redes sociales tienen su propia frecuencia
     // (y se vuelven a leer si cambió la forma de leerlas, aunque fuera hace poco)
     if (Date.now() - (st.socialPosts?.at || 0) > opts.maxAgeMs || st.socialPosts?.v !== SOCIAL_V) await runSocialResearch(onStep).catch(() => {})

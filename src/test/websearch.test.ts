@@ -113,7 +113,7 @@ describe('Investigación en Internet de la marca y la competencia', () => {
     expect(r.competitors.some((c) => /Jabalina/.test(c.name))).toBe(false)
     expect(r.competitors.some((c) => /cibercuba/i.test(c.url))).toBe(false)
     const { buildQueries, buildBrandQueries } = await import('@/features/competition/websearch')
-    expect(buildQueries(['Las Tunas', 'Granma', 'Holguín', 'Santiago de Cuba', 'Guantánamo']).length + buildBrandQueries('Kanasta24', []).length).toBe(4) // búsqueda rápida: 2 de la marca + 2 con las provincias agrupadas
+    expect(buildQueries(['Las Tunas', 'Granma', 'Holguín', 'Santiago de Cuba', 'Guantánamo']).length + buildBrandQueries('Kanasta24', []).length).toBe(4) // 2 de la marca + 2 con las provincias agrupadas
     expect(candidatesFrom([hit('x', 'https://www.facebook.com/x', 'x', '')], { brandDomains: [], brandKeys: [], ignored: [] })).toEqual([])
   })
 })

@@ -188,7 +188,7 @@ export interface SocialStudy {
   /** Dinámicas ordenadas por alcance medio (las que más alcance generan primero). */
   dynamics: { key: DynamicKey; label: string; posts: number; avgReach: number; maxReach: number; idea: string; examples: { who: string; network: SocialNet; url: string; reach: number; text: string }[] }[]
   /** Publicaciones del sector con más alcance. */
-  top: { who: string; network: SocialNet; url: string; reach: number; metrics: string; dynamics: string[]; text: string }[]
+  top: { who: string; network: SocialNet; url: string; reach: number; engagement?: number; metrics: string; dynamics: string[]; text: string }[]
   byCompetitor: {
     name: string
     /** Sin confirmar por el usuario. */
@@ -196,7 +196,7 @@ export interface SocialStudy {
     profiles: { network: SocialNet; url: string; followers: number | null }[]
     content: { posts: number; networks: string[]; dynamics: { label: string; n: number }[]; best?: { url: string; reach: number; text: string }
       /** Sus publicaciones y reels con más actividad (de sus cuentas). */
-      top: { url: string; network: SocialNet; reach: number; metrics: string; dynamics: string[]; text: string; postedAt: number | null }[]
+      top: { url: string; network: SocialNet; reach: number; engagement?: number; metrics: string; dynamics: string[]; text: string; postedAt: number | null }[]
       /** La dinámica que más actividad le da (alcance medio). */
       bestDynamic?: { label: string; avgReach: number; posts: number } }
     offers: { combos: number; entry: string; promos: string[]; ads: number; telegram: string }
@@ -210,6 +210,16 @@ export interface SocialStudy {
   recs: string[]
 }
 const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.0', '')} M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace('.0', '')} K` : String(Math.round(n)))
+/** Interacción de una publicación: reacciones (me gusta) + 2 × comentarios + 3 × compartidos (sin reproducciones). */
+export const engagementOf = (p: Pick<SocialPost, 'reactions' | 'comments' | 'shares'>) => (p.reactions || 0) + 2 * (p.comments || 0) + 3 * (p.shares || 0)
+const bothOf = (p: Pick<SocialPost, 'reactions' | 'comments'>) => (p.reactions || 0) > 0 && (p.comments || 0) > 0
+/**
+ * Orden de las publicaciones con más impacto: primero las que combinan reacciones y comentarios, después las de más
+ * interacción y, a igualdad, las de más alcance (reproducciones).
+ */
+export const byEngagement = (a: SocialPost, b: SocialPost) => Number(bothOf(b)) - Number(bothOf(a)) || engagementOf(b) - engagementOf(a) || b.reach - a.reach
+/** Actividad para las tablas de impacto: reacciones y comentarios primero, luego compartidos y reproducciones. */
+export const engagementTxt = (p: Pick<SocialPost, 'reactions' | 'comments' | 'shares' | 'views'>) => [p.reactions != null && `${fmt(p.reactions)} reacciones`, p.comments != null && `${fmt(p.comments)} comentarios`, p.shares != null && `${fmt(p.shares)} compartidos`, p.views != null && `${fmt(p.views)} reproducciones`].filter(Boolean).join(' · ')
 export const metricsTxt = (p: Pick<SocialPost, 'reactions' | 'comments' | 'shares' | 'views'>) => [p.views != null && `${fmt(p.views)} reproducciones`, p.reactions != null && `${fmt(p.reactions)} reacciones`, p.comments != null && `${fmt(p.comments)} comentarios`, p.shares != null && `${fmt(p.shares)} compartidos`].filter(Boolean).join(' · ')
 const NET_OF: Record<string, SocialNet> = { facebook: 'facebook', instagram: 'instagram', tiktok: 'tiktok' }
 const flat = (s: string) => normL(s).replace(/[^a-z0-9]/g, '')
@@ -237,7 +247,7 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
     return { key: d.key, label: d.label, posts: ps.length, avgReach: ps.length ? Math.round(ps.reduce((a, p) => a + p.reach, 0) / ps.length) : 0, maxReach: ps[0]?.reach || 0, idea: d.idea, examples: ps.slice(0, 2).map((p) => ({ who: p.who, network: p.network, url: p.url, reach: p.reach, text: p.text })) }
   }).filter((d) => d.posts > 0).sort((a, b) => b.avgReach - a.avgReach || b.posts - a.posts)
   // hasta 10 por red (Facebook, Instagram y TikTok), los de más actividad
-  const top = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => sector.filter((p) => p.network === net).sort((a, b) => b.reach - a.reach).slice(0, 10)).map((p) => ({ who: p.who, network: p.network, url: p.url, reach: p.reach, metrics: metricsTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text }))
+  const top = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => sector.filter((p) => p.network === net).sort(byEngagement).slice(0, 10)).map((p) => ({ who: p.who, network: p.network, url: p.url, reach: p.reach, engagement: engagementOf(p), metrics: engagementTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text }))
   // la competencia, una por una
   // confirmados primero; los sin confirmar también se estudian (el informe lo aclara)
   const main = [...I.comps].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || (b.mentions || 0) - (a.mentions || 0)).slice(0, 12)
@@ -265,7 +275,7 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
       offers.ads ? `Invierte en publicidad (${offers.ads} anuncio${offers.ads === 1 ? '' : 's'} activo${offers.ads === 1 ? '' : 's'}).` : '',
       onPage.length ? `En sus publicaciones seguidas: ${people.length} comentarios de clientes (${pos} a favor, ${neg} en contra)${replies ? ` y ${replies} respuesta${replies === 1 ? '' : 's'} de la página` : ', sin respuestas de la página'}.` : '',
     ].filter(Boolean).join(' ')
-    const top = [...mine].filter((p) => p.reach > 0).sort((a, b) => b.reach - a.reach).slice(0, 5).map((p) => ({ url: p.url, network: p.network, reach: p.reach, metrics: metricsTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text, postedAt: p.postedAt ?? null }))
+    const top = [...mine].filter((p) => p.reach > 0).sort(byEngagement).slice(0, 5).map((p) => ({ url: p.url, network: p.network, reach: p.reach, engagement: engagementOf(p), metrics: engagementTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text, postedAt: p.postedAt ?? null }))
     const byDyn = DYNAMICS.map((d) => { const ps = mine.filter((p) => p.reach > 0 && p.dynamics.includes(d.key)); return { label: d.label, posts: ps.length, avgReach: ps.length ? Math.round(ps.reduce((a, p) => a + p.reach, 0) / ps.length) : 0 } }).filter((x) => x.posts).sort((a, b) => b.avgReach - a.avgReach)
     const bestDynamic = byDyn[0]
     const reading2 = reading + (bestDynamic && byDyn.length > 1 ? ` Lo que más actividad le da: ${bestDynamic.label.toLowerCase()} (${fmt(bestDynamic.avgReach)} de alcance medio).` : '')

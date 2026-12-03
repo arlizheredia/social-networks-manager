@@ -29,21 +29,23 @@ const CSS = (mono: boolean) => `
   .muted { color: #5f6368; font-size: 9.5pt; }
   p.meta { margin-top: 0; margin-right: 0; margin-bottom: 2pt; margin-left: 0; }
   .pos { color: ${mono ? '#000' : '#146c2e'}; } .neg { color: ${mono ? '#000' : '#b3261e'}; }
-  /* todos los informes: portada, cifras clave, recuadros y etiquetas (tablas y párrafos: también en Word); sobrio */
-  table.cover { border: 0; margin: 0 0 10pt; } .cover td { border: 0; border-bottom: 2pt solid ${mono ? '#000' : '#0b57d0'}; padding: 0 0 6pt; }
-  .cover h1, .cover p.h1 { font-size: 17pt; margin: 0 0 4pt; border: 0; }
-  .cover p.meta { color: ${mono ? '#000' : '#444746'}; margin: 0 0 1pt; } .cover p.small { font-size: 9.5pt; color: ${mono ? '#000' : '#5f6368'}; }
-  table.kpis { border: 0; margin: 0 0 12pt; } .kpis td { border: 1px solid ${mono ? '#000' : '#dde3ea'}; background: ${mono ? '#fff' : '#f6f8fc'}; padding: 6pt 8pt; vertical-align: top; }
-  p.kpi-v { font-size: 15pt; font-weight: bold; line-height: 1.15; margin: 0; color: ${mono ? '#000' : '#0b57d0'}; } p.kpi-v.good { color: ${mono ? '#000' : '#146c2e'}; } p.kpi-v.bad { color: ${mono ? '#000' : '#b3261e'}; }
-  p.kpi-l { font-size: 9pt; color: ${mono ? '#000' : '#5f6368'}; margin: 2pt 0 0; }
-  table.callout { border: 0; margin: 6pt 0 10pt; } .callout td { border: 0; border-left: 3pt solid ${mono ? '#000' : '#a8c7fa'}; background: ${mono ? '#fff' : '#f6f8fc'}; padding: 6pt 10pt; }
-  .callout.good td { border-left-color: ${mono ? '#000' : '#6dd58c'}; background: ${mono ? '#fff' : '#f3faf5'}; } .callout.bad td { border-left-color: ${mono ? '#000' : '#f2b8b5'}; background: ${mono ? '#fff' : '#fdf5f4'}; }
+  /* todos los informes: portada, cifras clave, recuadros y etiquetas (tablas y párrafos: también en Word); con
+     impacto visual por el color y el tamaño, no por las negritas */
+  table.cover { border: 0; margin: 0 0 10pt; } .cover td { border: 0; background: ${mono ? '#fff' : '#0b57d0'}; color: ${mono ? '#000' : '#fff'}; padding: 14pt 16pt; ${mono ? 'border: 1.5pt solid #000;' : ''} }
+  .cover h1, .cover p.h1 { color: ${mono ? '#000' : '#fff'}; font-size: 19pt; margin: 0 0 6pt; border: 0; }
+  .cover p.meta { color: ${mono ? '#000' : '#e8eefc'}; margin: 0 0 2pt; } .cover p.small { font-size: 9.5pt; }
+  table.kpis { border: 0; margin: 0 0 12pt; } .kpis td { border: 0; border-top: 3pt solid ${mono ? '#000' : '#0b57d0'}; background: ${mono ? '#fff' : '#f0f4f9'}; padding: 6pt 8pt; vertical-align: top; }
+  p.kpi-v { font-size: 18pt; font-weight: bold; line-height: 1.1; margin: 0; color: ${mono ? '#000' : '#0b57d0'}; } p.kpi-v.good { color: ${mono ? '#000' : '#146c2e'}; } p.kpi-v.bad { color: ${mono ? '#000' : '#b3261e'}; }
+  p.kpi-l { font-size: 9pt; color: ${mono ? '#000' : '#444746'}; margin: 2pt 0 0; }
+  table.callout { border: 0; margin: 6pt 0 10pt; } .callout td { border: 0; border-left: 4pt solid ${mono ? '#000' : '#0b57d0'}; background: ${mono ? '#fff' : '#eef3fd'}; padding: 8pt 12pt; }
+  .callout.good td { border-left-color: ${mono ? '#000' : '#146c2e'}; background: ${mono ? '#fff' : '#e9f6ed'}; } .callout.bad td { border-left-color: ${mono ? '#000' : '#b3261e'}; background: ${mono ? '#fff' : '#fcedeb'}; }
   .callout ul { margin-bottom: 0; } .callout blockquote { background: transparent; }
-  p.kicker { font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 2pt; color: ${mono ? '#000' : '#5f6368'}; }
-  p.big { font-size: 12pt; margin: 0; } p.lead { margin-top: 10pt; }
-  span.badge { font-size: 9pt; padding: 0 5pt; border-radius: 8pt; white-space: nowrap; background: ${mono ? '#fff' : '#e8eefc'}; color: ${mono ? '#000' : '#041e49'}; ${mono ? 'border: 1px solid #000;' : ''} }
-  span.badge.bad { background: ${mono ? '#fff' : '#fbe9e7'}; color: ${mono ? '#000' : '#8c1d18'}; } span.badge.warn { background: ${mono ? '#fff' : '#fff4d6'}; color: ${mono ? '#000' : '#5c4300'}; } span.badge.good { background: ${mono ? '#fff' : '#e3f4e8'}; color: ${mono ? '#000' : '#0a3818'}; }
-  .rep th { background: ${mono ? '#fff' : '#e8eefc'}; color: ${mono ? '#000' : '#041e49'}; } .rep tr.hl td { background: ${mono ? '#fff' : '#f6f8fc'}; }
+  p.kicker { font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 2pt; color: ${mono ? '#000' : '#0b57d0'}; }
+  p.big { font-size: 13pt; margin: 0; } p.lead { margin-top: 10pt; font-size: 13pt; }
+  span.badge { font-size: 9pt; padding: 1pt 6pt; border-radius: 8pt; white-space: nowrap; background: ${mono ? '#fff' : '#d3e3fd'}; color: ${mono ? '#000' : '#041e49'}; ${mono ? 'border: 1px solid #000;' : ''} }
+  span.badge.bad { background: ${mono ? '#fff' : '#f9dedc'}; color: ${mono ? '#000' : '#8c1d18'}; } span.badge.warn { background: ${mono ? '#fff' : '#ffefc2'}; color: ${mono ? '#000' : '#5c4300'}; } span.badge.good { background: ${mono ? '#fff' : '#c4eed0'}; color: ${mono ? '#000' : '#0a3818'}; }
+  .rep th { background: ${mono ? '#fff' : '#0b57d0'}; color: ${mono ? '#000' : '#fff'}; } .rep tr.hl td { background: ${mono ? '#fff' : '#eef3fd'}; }
+  .rep h2, .rep p.h2 { border-bottom: 2pt solid ${mono ? '#000' : '#0b57d0'}; }
   blockquote { margin-top: 4pt; margin-right: 0; margin-bottom: 8pt; margin-left: 0; padding-top: 4pt; padding-bottom: 4pt; padding-left: 10pt; padding-right: 10pt; border-left: 3px solid #c4c7c5; }
 `
 

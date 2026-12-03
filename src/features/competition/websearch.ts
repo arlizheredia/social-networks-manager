@@ -10,7 +10,7 @@ import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
-import { combosOutsideEast, extractCombos, type Combo } from './combos'
+import { combosOutsideEast, extractCombos, isFoodCombo, topProducts, type Combo } from './combos'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
 import { accountMatches, countOf, isSocialNet, SOCIAL_EXT_VERSION, feedUrl, pickActive, postFromPage, postNetwork, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
@@ -30,13 +30,45 @@ export function buildQueries(provinces: readonly Province[]) {
   return groups.map((g) => `tienda online combos a domicilio ${g.join(' OR ')} Cuba`)
 }
 
+/**
+ * Búsquedas de sitios web de tiendas online parecidas a la marca: lo que vende (sus productos más frecuentes en los
+ * combos), dónde entrega (cada provincia) y «tiendas como <marca>». Van de lo más general a lo más concreto.
+ */
+export function similarQueries(brand: string, bp: Pick<BrandProfile, 'combos' | 'coverage'>, provinces: readonly Province[]) {
+  const ps = provinces.length ? provinces : PROVINCES
+  const covered = ps.filter((p) => bp.coverage?.[p])
+  const target = covered.length ? covered : ps
+  const prods = topProducts((bp.combos || []).filter((c) => isFoodCombo(c)), 6).map((x) => x.product.toLowerCase()).filter((x) => x.length >= 4)
+  const q = [
+    ...buildQueries(ps),
+    `tiendas online como ${brand} combos Cuba`,
+    ...target.map((p) => `tienda online combos de comida a domicilio ${p} Cuba`),
+    `${brand} alternativas tienda online envíos a Cuba`,
+    ...prods.slice(0, 3).map((x, i) => `comprar ${x} online con entrega a domicilio en ${target[i % target.length]} Cuba`),
+    `supermercado online con entrega en ${target.join(' OR ')} Cuba`,
+    `enviar combos de alimentos a ${target.join(' OR ')} desde el exterior tienda online`,
+  ]
+  return [...new Set(q)]
+}
+/**
+ * Qué búsquedas se hacen en esta actualización: las ya hechas en los últimos 7 días (la extensión las tiene guardadas:
+ * no consultan Google y vuelven a dar sus resultados) y, como mucho, «nuevas» búsquedas no hechas o caducadas. Así cada
+ * actualización amplía la búsqueda sin disparar la verificación de Google.
+ */
+export function pickQueries(all: string[], done: Record<string, number>, nuevas = 5, now = Date.now()) {
+  const fresh = (q: string) => !!done[q] && now - done[q] < 7 * 864e5
+  const pending = all.filter((q) => !fresh(q)).sort((a, b) => (done[a] || 0) - (done[b] || 0))
+  const run = new Set([...all.filter(fresh), ...pending.slice(0, nuevas)])
+  return { queries: all.filter((q) => run.has(q)), pending: Math.max(0, pending.length - nuevas) }
+}
+
 /** Sitios que no son negocios de la competencia: redes, buscadores, noticias, directorios, marketplaces, gobierno. */
 const NOT_BUSINESS = /(^|\.)(facebook|fb|instagram|tiktok|youtube|twitter|x|linkedin|pinterest|reddit|quora|whatsapp|telegram|t|wikipedia|wikiwand|ecured|google|bing|duckduckgo|yahoo|amazon|ebay|mercadolibre|aliexpress|temu|revolico|tripadvisor|booking|trustpilot|scamadviser|yelp|cibercuba|14ymedio|diariodecuba|cubadebate|granma|juventudrebelde|cubanet|martinoticias|eltoque|adncuba|periodicocubano|cubaencuentro|cubahora|radiorebelde|elnuevoherald|cnn|bbc|elpais|infobae|scribd|medium|blogspot|wordpress|gob|gov|onei|minrex|mincin)\./i
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase() } catch { return '' } }
 const rootDomain = (h: string) => h.split('.').slice(-3).join('.').replace(/^(m|shop|tienda|store)\./, '')
 
 /** Agrupa los resultados por sitio y descarta lo que no es un negocio, tu marca y lo ya descartado. */
-export function candidatesFrom(hits: SearchHit[], opts: { brandDomains: string[]; brandKeys: string[]; ignored: string[] }): WebCandidate[] {
+export function candidatesFrom(hits: SearchHit[], opts: { brandDomains: string[]; brandKeys: string[]; ignored: string[]; terms?: string[] }): WebCandidate[] {
   const ign = new Set(opts.ignored.map(keyOf))
   const by = new Map<string, WebCandidate>()
   hits.forEach((h) => {
@@ -52,8 +84,9 @@ export function candidatesFrom(hits: SearchHit[], opts: { brandDomains: string[]
     PROVINCES.forEach((p) => { if ((normL(h.snippet + ' ' + h.title).includes(normL(p)) || (qp.length === 1 && qp[0] === p)) && !c.provinces.includes(p)) c.provinces.push(p) })
     by.set(d, c)
   })
-  // más relevantes: aparecen en más búsquedas y más arriba
-  return [...by.values()].sort((a, b) => b.hits.length - a.hits.length || Math.min(...a.hits.map((x) => x.pos)) - Math.min(...b.hits.map((x) => x.pos)))
+  // más parecidos a la marca: aparecen en más búsquedas (distintas), sus resultados nombran lo que ella vende y salen más arriba
+  const like = (c: WebCandidate) => new Set(c.hits.map((h) => h.query)).size * 3 + (opts.terms || []).filter((t) => t && c.hits.some((h) => normL(h.title + ' ' + h.snippet).includes(t))).length
+  return [...by.values()].sort((a, b) => like(b) - like(a) || b.hits.length - a.hits.length || Math.min(...a.hits.map((x) => x.pos)) - Math.min(...b.hits.map((x) => x.pos)))
 }
 
 /**
@@ -323,13 +356,19 @@ export async function researchOnWeb(opts: {
   const step = opts.onStep || (() => {})
   const none = { brandProfile: opts.brandProfile, brandFound: [], competitors: opts.competitors, found: [], refreshed: [], blocked: false }
   if (!useExtension.getState().publisher) return { ...none, error: 'La búsqueda en Internet necesita la extensión de Chrome.' }
-  const bq = buildBrandQueries(opts.brand, opts.provinces), cq = buildQueries(opts.provinces)
+  // tiendas online parecidas a la marca (unas pocas búsquedas nuevas en cada actualización)
+  const done = useCompetition.getState().webQueries || {}
+  const pick = pickQueries(similarQueries(opts.brand, opts.brandProfile, opts.provinces), done)
+  const bq = buildBrandQueries(opts.brand, opts.provinces), cq = pick.queries
   step('Buscando en Internet tu marca y la competencia…', 2)
   // la extensión avisa «Buscando en Google (2 de 4)…»: de ahí sale el porcentaje de la búsqueda
   const offP = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 2 + (50 * (+m[1] - 1)) / +m[2] : undefined) })
   let r: Awaited<ReturnType<typeof publisherCommand>>
   try { r = await publisherCommandRetry('search', { queries: [...bq, ...cq], parallel: 1, delay: [2500, 5000] }, 12 * 60_000, (msg) => step(msg)) } finally { offP() }
   const hits = (r.results as SearchHit[]) || []
+  // las búsquedas que dieron resultados quedan anotadas (las demás se repiten en la próxima actualización)
+  const ran = new Set(hits.map((h) => h.query))
+  if (ran.size) useCompetition.setState((s) => ({ webQueries: Object.fromEntries(Object.entries({ ...(s.webQueries || {}), ...Object.fromEntries(cq.filter((q) => ran.has(q) && !(done[q] && Date.now() - done[q] < 7 * 864e5)).map((q) => [q, Date.now()])) }).filter(([, t]) => Date.now() - t < 60 * 864e5)) }))
   if (!hits.length) return { ...none, blocked: !!r.blocked, error: String(r.error || 'Google no devolvió resultados.') }
   const bk = opts.brandKeys.map((k) => k.replace(/[^a-z0-9]/g, '')).filter((k) => k.length >= 4)
   const isBrandDomain = (d: string) => bk.some((k) => d.replace(/[^a-z0-9]/g, '').includes(k))
@@ -341,14 +380,16 @@ export async function researchOnWeb(opts: {
   // lo que otros sitios dicen de la marca (reseñas, directorios, noticias)
   const mentions = hits.filter((h) => bq.includes(h.query) && !brandDomains.includes(rootDomain(host(h.url))) && bk.some((k) => normL(h.title + ' ' + h.snippet).replace(/[^a-z0-9 ]/g, '').replace(/ /g, '').includes(k)))
   const known = new Map(opts.competitors.map((c) => [host(c.url) && rootDomain(host(c.url)), c]))
-  const cands = candidatesFrom(hits.filter((h) => cq.includes(h.query)), { brandDomains, brandKeys: opts.brandKeys, ignored: opts.ignored })
+  // las más parecidas a la marca primero: aparecen en más búsquedas y sus resultados hablan de lo que ella vende
+  const terms = ['combo', 'domicilio', 'cuba', ...topProducts((opts.brandProfile.combos || []).filter((c) => isFoodCombo(c)), 8).map((x) => normL(x.product))]
+  const cands = candidatesFrom(hits.filter((h) => cq.includes(h.query)), { brandDomains, brandKeys: opts.brandKeys, ignored: opts.ignored, terms })
   // un sitio de un competidor que ya existe (aunque con otro nombre: «La Bodega del Chago» ↔ labodegadelchago.com) no
   // crea otra ficha por confirmar: si a su ficha le faltaba el sitio, se le pone
   const owner = (c: WebCandidate) => opts.competitors.find((x) => (host(x.url) && rootDomain(host(x.url)) === c.domain) || isSameCompetitor(x, c.name, c.domain))
   const attach = new Map<string, string>()
   cands.forEach((c) => { const o = owner(c); if (o && !/^https?:/.test(o.url || '') && !attach.has(o.id)) attach.set(o.id, c.url) })
   if (attach.size) opts = { ...opts, competitors: opts.competitors.map((x) => (attach.has(x.id) ? { ...x, url: attach.get(x.id)! } : x)) }
-  const fresh = cands.filter((c) => !known.has(c.domain) && !owner(c)).slice(0, opts.maxNew ?? 6)
+  const fresh = cands.filter((c) => !known.has(c.domain) && !owner(c)).slice(0, opts.maxNew ?? 15)
   // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
   const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
   const sites = [
