@@ -5,7 +5,7 @@ import { loadTR } from '@/features/comments/tracking'
 import { cleanGroups, cleanHistory, cleanSettings, cleanTemplates, getPub, setPub } from '@/features/publisher/store'
 import { groupKey } from '@/features/publisher/fb'
 import { download } from '@/lib/util'
-import { loadCompHistory, saveCompReport, setComp, useCompHistory, useCompetition, type SavedCompReport } from '@/features/competition/store'
+import { allCompReports, saveCompReport, setComp, useCompetition, type SavedCompReport } from '@/features/competition/store'
 
 export async function exportBackup() {
   const p = getPub()
@@ -13,7 +13,7 @@ export async function exportBackup() {
     app: 'social-networks-manager', kind: 'backup', version: 1, exportedAt: new Date().toISOString(),
     publisher: { groups: p.groups, history: p.history, templates: p.templates, settings: p.settings },
     comments: { prefs: getPrefs(), db: await DB.exportAll() },
-    competition: await (async () => { if (!useCompHistory.getState().loaded) await loadCompHistory(); const c = useCompetition.getState(); return { competitors: c.competitors, brand: c.brand, provinces: c.provinces, reports: useCompHistory.getState().list } })(),
+    competition: await (async () => { const reports = await allCompReports(); const c = useCompetition.getState(); return { competitors: c.competitors, brand: c.brand, provinces: c.provinces, reports } })(),
   }
   download(`social-networks-manager-copia-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`, JSON.stringify(data), 'application/json')
 }

@@ -54,7 +54,7 @@ export function Preview() {
         <div className={`grid gap-0.5 ${media.length > 1 ? 'grid-cols-2' : ''}`}>
           {media.slice(0, 4).map((m, i) => (
             <div key={m.id} className="relative">
-              {m.type === 'image' ? <img src={m.url} alt="" className="aspect-square w-full object-cover" /> : <video src={m.url} muted className="aspect-square w-full object-cover" />}
+              {m.type === 'image' ? <img src={m.url} alt="" decoding="async" className="aspect-square w-full object-cover" /> : <video src={m.url} muted className="aspect-square w-full object-cover" />}
               {i === 3 && media.length > 4 && <div className="absolute inset-0 grid place-items-center bg-scrim text-2xl text-white">+{media.length - 4}</div>}
             </div>
           ))}

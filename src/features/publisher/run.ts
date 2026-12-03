@@ -364,7 +364,9 @@ export async function runAuto(id = S().front ?? '') {
   const media = snaps.get(me) ?? useMedia.getState().items.filter((m) => m.type === 'image' || m.type === 'video')
   const total = media.reduce((a, m) => a + (m.file.size || 0), 0)
   if (total > 60 * 1024 * 1024) set({ stop: true, stopMsg: 'Los archivos superan 60 MB: reduce su tamaño o usa el modo asistido.' })
-  const files = cur().stop ? [] : await Promise.all(media.map(async (m) => ({ name: m.name, type: m.file.type || (m.type === 'image' ? 'image/png' : 'video/mp4'), data: await fileToDataUrl(m.file) })))
+  // memoria: los archivos se convierten justo antes de publicar en cada grupo y se sueltan después (no se guardan
+  // convertidos durante toda la difusión, incluidas las pausas de varios minutos entre grupos)
+  const toFiles = () => Promise.all(media.map(async (m) => ({ name: m.name, type: m.file.type || (m.type === 'image' ? 'image/png' : 'video/mp4'), data: await fileToDataUrl(m.file) })))
   // el progreso de la extensión es de la publicación que tiene el turno
   const off = onPublisherProgress((step) => { const r = RR(me); if (r && poster === me) set({ step, log: [...r.log, step].slice(-20) }) })
   let blockAlert: { g: string; e: string } | null = null
@@ -412,7 +414,7 @@ export async function runAuto(id = S().front ?? '') {
       set({ step: 'Preparando…' })
       if (!test) mutateHistory((hs) => { hs.find((h) => h.id === me)!.items[idx].inflight = Date.now() })
       const res = await publisherCommand('post', {
-        url: it.url, text: runText(e, it, true), link: autoJobLink(e), files, test, groupName: it.name, win: st.autoWin, notify: st.sysNotify,
+        url: it.url, text: runText(e, it, true), link: autoJobLink(e), files: media.length ? await toFiles() : [], test, groupName: it.name, win: st.autoWin, notify: st.sysNotify,
       }, 300000)
       mutateHistory((hs) => { delete hs.find((h) => h.id === me)!.items[idx].inflight })
       const msgs = Array.isArray(res.messages) ? (res.messages as unknown[]).map((m) => String(m).slice(0, 400)).filter((m) => m && !TRANSIENT.test(m.trim())).slice(0, 5) : []

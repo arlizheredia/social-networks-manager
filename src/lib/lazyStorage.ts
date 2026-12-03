@@ -87,7 +87,8 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
     setItem: (name, value) => {
       if (!loaded.has(name) || failed.has(name)) return
       pending.set(name, value as StorageValue<unknown>)
-      if (!timer) timer = setTimeout(flush, delay)
+      // en equipos de pocas prestaciones se agrupan más cambios: cada escritura convierte a texto todo el estado
+      if (!timer) timer = setTimeout(flush, typeof document !== 'undefined' && document.documentElement.classList.contains('lite') ? Math.max(delay, 4000) : delay)
     },
     removeItem: (name) => {
       pending.delete(name)

@@ -22,7 +22,7 @@ function CommentCard({ c, depth, onReply, score }: { c: Comment; depth: number; 
   const long = c.text.length > 360 || c.text.split('\n').length > 5
   return (
     <div ref={ref} className={cn('flex gap-2.5 transition-shadow', flash && 'rounded-2xl ring-2 ring-primary ring-offset-2 ring-offset-surface', depth > 0 && 'ml-6 sm:ml-12', c.needsTeam && 'rounded-2xl border-l-4 border-warn bg-warn-container/45 py-2 pr-2 pl-2')}>
-      {c.authorAvatar ? <img src={c.authorAvatar} alt="" className="size-8 shrink-0 rounded-full object-cover" referrerPolicy="no-referrer" /> : <div className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-3 text-xs font-medium">{(c.authorName || '?').replace(/^@/, '').slice(0, 1).toUpperCase()}</div>}
+      {c.authorAvatar ? <img src={c.authorAvatar} alt="" loading="lazy" decoding="async" className="size-8 shrink-0 rounded-full object-cover" referrerPolicy="no-referrer" /> : <div className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-3 text-xs font-medium">{(c.authorName || '?').replace(/^@/, '').slice(0, 1).toUpperCase()}</div>}
       <div className="min-w-0 flex-1">
         <div className={cn('inline-block max-w-full rounded-2xl px-3 py-2', c.isTeam ? 'bg-primary-container text-on-primary-container' : 'bg-surface-2')}>
           <div className="text-[13px] font-medium">{c.authorName || '(sin nombre)'}{c.isTeam && <span className="ml-1 text-xs">· equipo</span>}</div>

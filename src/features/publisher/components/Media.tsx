@@ -52,7 +52,7 @@ export function Media() {
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
           {items.map((m) => (
             <div key={m.id} data-row-id={m.id} className="relative overflow-hidden rounded-xl border border-outline-2 bg-surface-2">
-              {m.type === 'image' && <img src={m.url} alt={m.name} className="aspect-square w-full object-cover" />}
+              {m.type === 'image' && <img src={m.url} alt={m.name} decoding="async" className="aspect-square w-full object-cover" />}
               {m.type === 'video' && <video src={m.url} muted className="aspect-square w-full object-cover" />}
               {m.type === 'audio' && (
                 <div className="flex aspect-square flex-col items-center justify-center gap-2 p-2 text-center">

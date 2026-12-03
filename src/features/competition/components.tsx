@@ -9,7 +9,7 @@ import { ReportArticle } from '@/components/ReportArticle'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
-import { analysisName, runsOf, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
+import { analysisName, fullReport, fullReports, runsOf, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
@@ -450,8 +450,8 @@ export function useLiveView(view: CompView | null, setView: (v: CompView | null)
   // solo cuando cambia el historial; la vista y los análisis se leen en su valor actual
   const follow = useEffectEvent(() => {
     if (!view) return
-    if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model !== view.model) setView(reportView(r)) }
-    else if (view.aid) { const a = analyses.find((x) => x.id === view.aid); if (a) { const v = evolutionView(a.id, a.provinces, runsOf(list, a)); if (v.html !== view.html) setView(v) } }
+    if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model != null && r.model !== view.model) setView(reportView(r)) }
+    else if (view.aid) { const a = analyses.find((x) => x.id === view.aid); if (a) void fullReports(runsOf(list, a)).then((rs) => { const v = evolutionView(a.id, a.provinces, rs); if (v.html !== view.html) setView(v) }) }
   })
   useEffect(() => { follow() }, [list])
 }
@@ -467,9 +467,10 @@ export function CompHistoryTab() {
   useLiveView(view, setView)
   const shown = list.filter((r) => (!from || r.to >= from) && (!to || r.from <= to))
   const ids = [...sel].filter((id) => shown.some((r) => r.id === id))
-  const open = (r: SavedCompReport) => setView(reportView(r))
-  const consolidate = (rs: SavedCompReport[]) => {
-    if (!rs.length) { toast('Elige informes o un rango de fechas con informes'); return }
+  const open = async (r: SavedCompReport) => setView(reportView(await fullReport(r)))
+  const consolidate = async (rs0: SavedCompReport[]) => {
+    if (!rs0.length) { toast('Elige informes o un rango de fechas con informes'); return }
+    const rs = await fullReports(rs0)
     const brand = (rs[0].model as CompModel).brand
     setView({ html: consolidatedHtml(rs), title: `Informe consolidado de la competencia y redes sociales - ${brand}`, file: `Informe consolidado de la competencia y redes sociales - ${brand}-${stamp(Date.now())}` })
   }
@@ -548,8 +549,8 @@ export function CompReportsTab() {
               </div>
               {/* en pantallas estrechas los botones ocupan todo el ancho */}
               <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:gap-1 [&>button]:grow sm:[&>button]:grow-0">
-                <Button size="sm" icon="description" onClick={() => setView(reportView(last))}>Ver informe</Button>
-                {rs.length > 1 && <Button size="sm" variant="tonal" icon="timeline" onClick={() => setView(evolutionView(a.id, a.provinces, rs))}>Evolución</Button>}
+                <Button size="sm" icon="description" onClick={async () => setView(reportView(await fullReport(last)))}>Ver informe</Button>
+                {rs.length > 1 && <Button size="sm" variant="tonal" icon="timeline" onClick={async () => setView(evolutionView(a.id, a.provinces, await fullReports(rs)))}>Evolución</Button>}
                 <Button size="sm" variant="text" icon="refresh" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Actualizar</Button>
               </div>
             </div>

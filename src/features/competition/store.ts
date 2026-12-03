@@ -287,7 +287,10 @@ export interface SavedCompReport {
   author: string
   /** Resumen para la lista del historial. */
   headline: string
-  /** Modelo completo (datos planos) para volver a verlo y para los consolidados. */
+  /**
+   * Modelo completo (datos planos) para volver a verlo y para los consolidados. En memoria solo lo lleva el último
+   * informe de cada análisis (null en los demás: se leen al abrirlos con `fullReport`/`fullReports`).
+   */
   model: unknown
 }
 let store_: ReturnType<typeof createStore> | null = null
@@ -295,15 +298,40 @@ const st = () => (store_ ||= createStore('snm-comp', 'reports'))
 export const useCompHistory = create<{ list: SavedCompReport[]; loaded: boolean }>(() => ({ list: [], loaded: false }))
 export async function loadCompHistory() {
   try {
+    // de uno en uno: en memoria solo se queda el modelo del último informe de cada análisis (no todos a la vez)
     const ks = await keys(st())
-    const all = (await Promise.all(ks.map((k) => get<SavedCompReport>(k, st())))).filter(Boolean) as SavedCompReport[]
-    useCompHistory.setState({ list: all.sort((a, b) => b.createdAt - a.createdAt), loaded: true })
+    const all: SavedCompReport[] = [], newest = new Map<string, number>()
+    for (const k of ks) {
+      const r = await get<SavedCompReport>(k, st())
+      if (!r) continue
+      const g = groupOf(r), i = newest.get(g)
+      if (i == null || r.createdAt > all[i].createdAt) { if (i != null) all[i] = { ...all[i], model: null }; newest.set(g, all.length); all.push(r) }
+      else all.push({ ...r, model: null })
+    }
     syncAnalyses(all)
+    useCompHistory.setState({ list: slim(all.sort((a, b) => b.createdAt - a.createdAt)), loaded: true })
   } catch { useCompHistory.setState({ loaded: true }) }
 }
+/**
+ * Memoria: cada informe guarda su modelo completo (cientos de KB). En memoria solo se queda el del último informe de
+ * cada análisis (el que se abre y se rehace); los demás se leen de IndexedDB cuando se abren o se comparan.
+ */
+const groupOf = (r: SavedCompReport) => r.analysisId || provKey(r.provinces)
+function slim(list: SavedCompReport[]) {
+  const seen = new Set<string>()
+  return list.map((r) => { const g = groupOf(r); if (seen.has(g)) return r.model == null ? r : { ...r, model: null }; seen.add(g); return r })
+}
+/** El informe con su modelo completo (de memoria o, si no está, de IndexedDB). */
+export async function fullReport(r: SavedCompReport): Promise<SavedCompReport> {
+  if (r.model != null) return r
+  try { return (await get<SavedCompReport>(r.id, st())) || r } catch { return r }
+}
+export const fullReports = (rs: SavedCompReport[]) => Promise.all(rs.map(fullReport))
+/** Todos los informes completos (copia de seguridad). */
+export async function allCompReports() { await loadCompHistory(); return fullReports(useCompHistory.getState().list) }
 export async function saveCompReport(r: SavedCompReport) {
   await set(r.id, r, st())
-  useCompHistory.setState((s) => ({ list: [r, ...s.list.filter((x) => x.id !== r.id)] }))
+  useCompHistory.setState((s) => ({ list: slim([r, ...s.list.filter((x) => x.id !== r.id)].sort((a, b) => b.createdAt - a.createdAt)) }))
 }
 export async function deleteCompReports(ids: string[]) {
   await Promise.all(ids.map((id) => del(id, st())))

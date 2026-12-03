@@ -8,7 +8,7 @@ import { NeedsAI } from '@/features/ai/AIDialog'
 import { type CompModel } from '@/features/competition/analyze'
 import { compHtml, compTitle } from '@/features/competition/html'
 import { CompDashboard } from '@/features/competition/Dashboard'
-import { EVERY_TXT, analysisName, createAnalysis, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
+import { EVERY_TXT, analysisName, createAnalysis, fullReport, fullReports, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
 import { updateAnalysis } from '@/features/competition/runAnalysis'
 import { PROVINCES, type Province } from '@/features/competition/data'
 import { collapseRows } from '@/lib/motion'
@@ -59,13 +59,14 @@ function Analyses({ brand }: { brand: string }) {
     setCreating(false)
     run(analysis)
   }
-  const openLatest = (a: Analysis) => {
+  const openLatest = async (a: Analysis) => {
     const r = runsOf(hist.list, a)[0]
     if (!r) return
-    setView(reportView(r))
+    setView(reportView(await fullReport(r)))
   }
-  const openEvolution = (a: Analysis) => {
-    setView(evolutionView(a.id, a.provinces, runsOf(hist.list, a)))
+  // la evolución compara todas sus actualizaciones: sus informes se leen al abrirla (en memoria solo está el último)
+  const openEvolution = async (a: Analysis) => {
+    setView(evolutionView(a.id, a.provinces, await fullReports(runsOf(hist.list, a))))
   }
 
   if (model) return <CompReportView html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />

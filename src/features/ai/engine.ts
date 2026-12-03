@@ -92,9 +92,27 @@ function worker() {
   return W.w
 }
 
+/**
+ * Memoria: el modelo de IA ocupa cientos de MB mientras el motor está abierto. Cuando lleva un rato sin trabajo (3 min;
+ * 40 s en modo ligero) se cierra y la memoria se libera; la siguiente tarea lo vuelve a abrir desde la caché del
+ * navegador (unos segundos, sin descargar nada).
+ */
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+function releaseWhenIdle() {
+  clearTimeout(idleTimer)
+  idleTimer = setTimeout(() => {
+    if (W.pend.size || !W.w) return
+    try { W.w.terminate() } catch { /* */ }
+    W.w = null; loaded.llm = loaded.sem = false
+  }, isLite() ? 40_000 : 180_000)
+}
+
 function call<T>(msg: Record<string, unknown>, opts: { onProgress?: Pending['onProgress']; onStep?: Pending['onStep']; signal?: AbortSignal } = {}) {
+  clearTimeout(idleTimer)
   const w = worker()
-  return new Promise<T>((res, rej) => {
+  return new Promise<T>((res0, rej0) => {
+    const res = (v: T) => { res0(v); if (!W.pend.size) releaseWhenIdle() }
+    const rej = (e: unknown) => { rej0(e); if (!W.pend.size) releaseWhenIdle() }
     const id = ++W.seq
     W.pend.set(id, { res: res as (v: unknown) => void, rej, onProgress: opts.onProgress, onStep: opts.onStep })
     opts.signal?.addEventListener('abort', () => { if (W.pend.delete(id)) { w.postMessage({ type: 'skip', id }); rej(Object.assign(new Error('Cancelado'), { name: 'AbortError' })) } }, { once: true })
@@ -358,6 +376,12 @@ export async function generate(system: string, user: string, opts: { signal?: Ab
 let embStore_: ReturnType<typeof createStore> | null = null
 const embStore = () => (embStore_ ||= createStore('snm-emb', 'v'))
 const memo = new Map<string, Float32Array>()
+/** Vectores en memoria: como mucho unos pocos miles (los más recientes); el resto sigue en la caché del navegador. */
+const memoSet = (k: string, v: Float32Array) => {
+  memo.set(k, v)
+  const max = isLite() ? 800 : 4000
+  if (memo.size > max) { let n = memo.size - max; for (const key of memo.keys()) { memo.delete(key); if (--n <= 0) break } }
+}
 
 /** Vectores normalizados (e5: «query:» para la consulta, «passage:» para los textos). */
 export async function embed(texts: string[], kind: 'query' | 'passage', onProg?: (a: number, b: number) => void): Promise<Float32Array[]> {
@@ -368,14 +392,14 @@ export async function embed(texts: string[], kind: 'query' | 'passage', onProg?:
   if (todo.length) {
     const pk = (j: number) => SEM_MODEL + '|' + kind + '|' + texts[j].slice(0, 512)
     const got = await getMany<Float32Array | undefined>(todo.map(pk), embStore()).catch(() => [])
-    todo = todo.filter((j, n) => { const v = got[n]; if (v?.length) { out[j] = v; memo.set(kind + '|' + texts[j], v); return false } return true })
+    todo = todo.filter((j, n) => { const v = got[n]; if (v?.length) { out[j] = v; memoSet(kind + '|' + texts[j], v); return false } return true })
   }
   if (!todo.length) { onProg?.(texts.length, texts.length); return out }
   const done = texts.length - todo.length
   const vs = await run<number[][]>({ type: 'embed', model: SEM_MODEL, tries: semTries(), texts: todo.map((j) => kind + ': ' + texts[j].slice(0, 512)) },
     { onStep: (a) => onProg?.(done + a, texts.length) }, 2)
   const save: [string, Float32Array][] = []
-  todo.forEach((j, n) => { const f = Float32Array.from(vs[n]); out[j] = f; memo.set(kind + '|' + texts[j], f); save.push([SEM_MODEL + '|' + kind + '|' + texts[j].slice(0, 512), f]) })
+  todo.forEach((j, n) => { const f = Float32Array.from(vs[n]); out[j] = f; memoSet(kind + '|' + texts[j], f); save.push([SEM_MODEL + '|' + kind + '|' + texts[j].slice(0, 512), f]) })
   setMany(save, embStore()).catch(() => {})
   return out
 }
