@@ -62,6 +62,10 @@ export interface Competitor {
   logoFrom?: 'red' | 'sitio'
   /** Sus perfiles en redes sociales (enlazados desde su sitio o su ficha), con seguidores si se leyeron. */
   socials?: SocialProfile[]
+  /** Cuentas descartadas (privadas o casi sin seguidores: no son las del negocio): no se vuelven a asociar. */
+  socialsRejected?: string[]
+  /** Cuándo se buscaron sus redes en su sitio (iconos y enlaces de la portada). */
+  socialSiteAt?: number
 }
 export interface AdsInfo { at: number; url: string; active: number; since: string; samples: string[]; prices: PriceRef[] }
 export interface TelegramInfo { at: number; url: string; title: string; samples: string[]; prices: PriceRef[]; combos: number }
@@ -88,6 +92,8 @@ export interface BrandProfile {
   sig?: string
   /** Precios de combos publicados en su sitio. */
   prices?: PriceRef[]
+  /** Logo de la marca: el icono de su sitio (apple-touch-icon o favicon). */
+  logo?: string
   /** Combos de comida de su sitio. */
   combos?: Combo[]
   /** Señales de diseño y venta de la portada de su sitio (comparativa con la competencia). */

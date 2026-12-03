@@ -26,6 +26,7 @@ import { MUNICIPALITIES, PROVINCES, type Province } from './data'
 import { download, esc } from '@/lib/util'
 import { downloadWord, printPdf } from '@/lib/docexport'
 import { refRegistry } from '@/lib/refs'
+import { badge, cover, kpiRow, rep } from '@/lib/reportUi'
 import type { SearchHit } from './websearch'
 import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
@@ -852,7 +853,7 @@ export function influencerCardHtml(x: Influencer, brand: string, cite?: ReturnTy
   // llamadas a las fuentes: su perfil (y sus otras redes) y dónde se encontró (Google, directorios, comentarios)
   const src = cite ? cite.citeAll([...profilesOf(x).map((y) => ({ url: y.url, title: `Perfil de ${displayName(y)} en ${NET_TXT[y.network]}` })),
     ...x.evidence.filter((e) => e.url && !profilesOf(x).some((y) => y.url === e.url)).map((e) => ({ url: e.url, title: e.source === 'directorio' ? `Directorio de influencers: ${displayName(x)}` : e.source === 'comentarios' ? `Publicación donde comenta ${displayName(x)}` : `Resultado de búsqueda sobre ${displayName(x)}` }))].slice(0, 5)) : ''
-  return `<p><b>${esc(displayName(x))}</b>${src} · ${esc(NET_TXT[x.network])} · <a href="${esc(x.url)}">@${esc(x.handle)}</a> · <b>${x.score} pts</b><br>`
+  return `<p><b>${esc(displayName(x))}</b>${src} · ${esc(NET_TXT[x.network])} · <a href="${esc(x.url)}">@${esc(x.handle)}</a> ${badge(`${x.score} pts`, x.score >= 70 ? 'good' : x.score >= 40 ? 'info' : 'warn')}<br>`
     + `${esc(profileLine(x))}<br>`
     + (x.alts?.length ? `<b>Otras redes:</b> ${x.alts.map((y) => `${esc(NET_TXT[y.network])} <a href="${esc(y.url)}">@${esc(y.handle)}</a>${y.followers != null ? ` (${esc(fmtFollowers(y.followers))})` : ''}`).join(' · ')}<br>` : '')
     + (descriptionOf(x) ? `<i>${esc(descriptionOf(x))}</i><br>` : '')
@@ -872,11 +873,20 @@ export function exportInfluencers(kind: 'csv' | 'word' | 'pdf' | 'json', list: I
   const byProv = new Map<string, Influencer[]>()
   list.forEach((x) => (x.provinces.length ? x.provinces : ['Sin provincia']).forEach((p) => byProv.set(p, [...(byProv.get(p) || []), x])))
   const refs = refRegistry()
-  const body = [`<h1>${esc(title)}</h1>`, `<p>${list.length} perfiles · ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}. Puntuación de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo.</p>`,
+  const reach = list.reduce((a, x) => a + (x.followers || 0), 0)
+  const body = [cover(title, [`${list.length} perfiles · ${byProv.size} provincia${byProv.size === 1 ? '' : 's'}`, `Generado el ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}`]),
+    kpiRow([
+      { v: String(list.length), l: 'perfiles' },
+      ...(reach ? [{ v: fmtFollowers(reach), l: 'seguidores en total' }] : []),
+      { v: String(list.filter((x) => x.score >= 70).length), l: 'con 70 puntos o más', tone: 'good' as const },
+      ...(list.some((x) => x.status === 'colaborando' || x.status === 'contactado') ? [{ v: String(list.filter((x) => x.status === 'colaborando').length), l: `colaborando · ${list.filter((x) => x.status === 'contactado').length} contactados` }] : []),
+      ...(list.some((x) => x.rivals.length) ? [{ v: String(list.filter((x) => x.rivals.length).length), l: 'vinculados a la competencia', tone: 'bad' as const }] : []),
+    ]),
+    `<p class="muted">Puntuación de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo.</p>`,
     ...[...byProv].map(([p, xs]) => `<h2>${esc(p)}</h2>` + xs.map((x) => influencerCardHtml(x, brand, refs)).join(''))]
   // al final, las fuentes de Internet de cada perfil (las llamadas [n] del texto remiten a ellas)
   body.push(refs.section('Referencias', Date.now()))
-  const html = body.join('\n')
+  const html = rep(body.join('\n'))
   if (kind === 'word') downloadWord(file, title, html)
   else printPdf(title, html)
 }

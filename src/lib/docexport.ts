@@ -3,6 +3,7 @@
  * PDF (impresión del navegador → «Guardar como PDF», con acentos y emojis) y página web (.html).
  */
 import { download, esc } from './util'
+import { cover, rep } from './reportUi'
 
 /** Todos los informes: hoja Carta, Arial (o Liberation Sans) a 12 pt y alineados a la izquierda. */
 const FONT = 'Arial, "Liberation Sans", sans-serif'
@@ -28,6 +29,21 @@ const CSS = (mono: boolean) => `
   .muted { color: #5f6368; font-size: 9.5pt; }
   p.meta { margin-top: 0; margin-right: 0; margin-bottom: 2pt; margin-left: 0; }
   .pos { color: ${mono ? '#000' : '#146c2e'}; } .neg { color: ${mono ? '#000' : '#b3261e'}; }
+  /* todos los informes: portada, cifras clave, recuadros y etiquetas (tablas y párrafos: también en Word); sobrio */
+  table.cover { border: 0; margin: 0 0 10pt; } .cover td { border: 0; border-bottom: 2pt solid ${mono ? '#000' : '#0b57d0'}; padding: 0 0 6pt; }
+  .cover h1, .cover p.h1 { font-size: 17pt; margin: 0 0 4pt; border: 0; }
+  .cover p.meta { color: ${mono ? '#000' : '#444746'}; margin: 0 0 1pt; } .cover p.small { font-size: 9.5pt; color: ${mono ? '#000' : '#5f6368'}; }
+  table.kpis { border: 0; margin: 0 0 12pt; } .kpis td { border: 1px solid ${mono ? '#000' : '#dde3ea'}; background: ${mono ? '#fff' : '#f6f8fc'}; padding: 6pt 8pt; vertical-align: top; }
+  p.kpi-v { font-size: 15pt; font-weight: bold; line-height: 1.15; margin: 0; color: ${mono ? '#000' : '#0b57d0'}; } p.kpi-v.good { color: ${mono ? '#000' : '#146c2e'}; } p.kpi-v.bad { color: ${mono ? '#000' : '#b3261e'}; }
+  p.kpi-l { font-size: 9pt; color: ${mono ? '#000' : '#5f6368'}; margin: 2pt 0 0; }
+  table.callout { border: 0; margin: 6pt 0 10pt; } .callout td { border: 0; border-left: 3pt solid ${mono ? '#000' : '#a8c7fa'}; background: ${mono ? '#fff' : '#f6f8fc'}; padding: 6pt 10pt; }
+  .callout.good td { border-left-color: ${mono ? '#000' : '#6dd58c'}; background: ${mono ? '#fff' : '#f3faf5'}; } .callout.bad td { border-left-color: ${mono ? '#000' : '#f2b8b5'}; background: ${mono ? '#fff' : '#fdf5f4'}; }
+  .callout ul { margin-bottom: 0; } .callout blockquote { background: transparent; }
+  p.kicker { font-size: 9pt; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 2pt; color: ${mono ? '#000' : '#5f6368'}; }
+  p.big { font-size: 12pt; margin: 0; } p.lead { margin-top: 10pt; }
+  span.badge { font-size: 9pt; padding: 0 5pt; border-radius: 8pt; white-space: nowrap; background: ${mono ? '#fff' : '#e8eefc'}; color: ${mono ? '#000' : '#041e49'}; ${mono ? 'border: 1px solid #000;' : ''} }
+  span.badge.bad { background: ${mono ? '#fff' : '#fbe9e7'}; color: ${mono ? '#000' : '#8c1d18'}; } span.badge.warn { background: ${mono ? '#fff' : '#fff4d6'}; color: ${mono ? '#000' : '#5c4300'}; } span.badge.good { background: ${mono ? '#fff' : '#e3f4e8'}; color: ${mono ? '#000' : '#0a3818'}; }
+  .rep th { background: ${mono ? '#fff' : '#e8eefc'}; color: ${mono ? '#000' : '#041e49'}; } .rep tr.hl td { background: ${mono ? '#fff' : '#f6f8fc'}; }
   blockquote { margin-top: 4pt; margin-right: 0; margin-bottom: 8pt; margin-left: 0; padding-top: 4pt; padding-bottom: 4pt; padding-left: 10pt; padding-right: 10pt; border-left: 3px solid #c4c7c5; }
 `
 
@@ -75,7 +91,7 @@ export function reportTextToHtml(t: string) {
   String(t).replace(/\r/g, '').split('\n').forEach((raw) => {
     const x = raw.trim()
     if (!x) { close(); return }
-    if (first) { html += `<h1>${esc(x)}</h1>`; first = false; return }
+    if (first) { html += cover(x, []); first = false; return }
     if (H2.test(x) || /^[^:]{1,60} · \d+ grupos?$/.test(x)) { close(); html += `<h2>${esc(x.replace(/:$/, ''))}</h2>` }
     else if (/^\d+\.\s+/.test(x)) { close(); html += `<h3>${lk(x)}</h3>` }
     else if (/^[-•·]\s+/.test(x)) { if (!inList) { html += '<ul>'; inList = true } html += `<li>${lk(x.replace(/^[-•·]\s+/, ''))}</li>` }
@@ -83,5 +99,5 @@ export function reportTextToHtml(t: string) {
     else { close(); html += `<p>${esc(x)}</p>` }
   })
   close()
-  return html
+  return rep(html)
 }

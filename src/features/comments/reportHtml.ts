@@ -3,6 +3,7 @@ import { platName } from './text'
 import type { ReportModel } from './report'
 import type { Comment } from './types'
 import { ASPECTS } from './aspects'
+import { badge, callout, cover, kicker, kpiRow, pctOf, rep } from '@/lib/reportUi'
 
 const n = (x: number) => (x ?? 0).toLocaleString('es')
 /** Publicación o reel del comentario, como referencia (con enlace si se conoce). */
@@ -32,11 +33,18 @@ const quote = (c: Comment, ref = true) => `<blockquote>«${esc(c.text.length > 2
 /** HTML del informe (se usa igual en pantalla, Word, PDF y página web). */
 export function reportHtml(m: ReportModel) {
   const H: string[] = []
-  H.push(`<h1>Informe de comentarios${m.focus ? ` sobre ${esc(m.focus.name)}` : ''}</h1>`)
-  // cabecera: cada dato en su propia línea
-  H.push(`<p class="muted meta">${esc(m.period)}${m.client ? ` · ${esc(m.client)}` : ''}</p>`)
-  if (m.author) H.push(`<p class="muted meta">Elaborado por ${esc(m.author)}</p>`)
-  H.push(`<p class="muted meta">Generado el ${new Date(m.generatedAt).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' })}</p>`)
+  // portada: título, periodo y cliente, autor y fecha; después, las cifras clave
+  H.push(cover(`Informe de comentarios${m.focus ? ` sobre ${m.focus.name}` : ''}`, [`${m.period}${m.client ? ` · ${m.client}` : ''}`, m.author ? `Elaborado por ${m.author}` : '',
+    `Generado el ${new Date(m.generatedAt).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' })}`]))
+  const S = m.cur.s, others = m.cur.list.filter((c) => !c.isTeam).length || S.total
+  const cmpN = m.rivals.reduce((a, r) => a + r.n, 0)
+  H.push(kpiRow([
+    { v: n(m.cur.list.length), l: `comentarios de ${n(m.cur.authorsN)} persona${m.cur.authorsN === 1 ? '' : 's'}` },
+    { v: `${pctOf(S.pos, others)} %`, l: 'a favor', tone: S.pos >= S.neg ? 'good' : undefined },
+    { v: `${pctOf(S.neg, others)} %`, l: 'en contra', tone: S.neg > S.pos ? 'bad' : undefined },
+    ...(m.questions.length ? [{ v: n(m.questions.length), l: 'preguntas sin responder', tone: 'bad' as const }] : []),
+    ...(cmpN ? [{ v: n(cmpN), l: 'comparan con la competencia', tone: 'bad' as const }] : []),
+  ]))
   H.push('<h2>Resumen</h2>', ...m.summary.map((s) => `<p>${esc(s)}</p>`))
   H.push('<h2>Indicadores</h2><table><thead><tr><th>Indicador</th><th>Actual</th>' + (m.prev ? `<th>Anterior</th><th>Cambio</th>` : '') + '</tr></thead><tbody>' +
     m.cmp.map((r) => `<tr><td>${esc(r.k)}</td><td><b>${r.a == null ? '—' : n(r.a)}</b></td>${m.prev ? `<td>${r.b == null ? '—' : n(r.b)}</td><td class="${r.tone === 'up' ? 'pos' : r.tone === 'down' ? 'neg' : ''}">${esc(r.D)}</td>` : ''}</tr>`).join('') + '</tbody></table>')
@@ -46,7 +54,7 @@ export function reportHtml(m: ReportModel) {
   if (m.aspects.brand.length) {
     H.push(`<h2>Evaluación de ${esc(m.brand)} por aspecto</h2>` +
       '<table><thead><tr><th>Aspecto</th><th>Menciones</th><th>Positivas</th><th>Negativas</th><th>Valoración</th></tr></thead><tbody>' +
-      m.aspects.brand.map((a) => `<tr><td>${esc(a.name)}</td><td>${n(a.n)}</td><td class="pos">${n(a.pos)}</td><td class="neg">${n(a.neg)}</td><td class="${VERD[a.verdict][2]}"><b>${VERD[a.verdict][0]}</b> ${VERD[a.verdict][1]}</td></tr>`).join('') + '</tbody></table>')
+      m.aspects.brand.map((a) => `<tr><td>${esc(a.name)}</td><td>${n(a.n)}</td><td class="pos">${n(a.pos)}</td><td class="neg">${n(a.neg)}</td><td>${badge(VERD[a.verdict][1], a.verdict === 'fortaleza' ? 'good' : a.verdict === 'debil' ? 'bad' : 'warn')}</td></tr>`).join('') + '</tbody></table>')
     m.aspects.brand.filter((a) => a.negEx.length || a.posEx.length).forEach((a) => {
       H.push(`<h3>${esc(a.name)}</h3>` + [...a.negEx.slice(0, 2), ...a.posEx.slice(0, 1)].map((c) => quote(c)).join(''))
     })
@@ -74,14 +82,15 @@ export function reportHtml(m: ReportModel) {
     const ops = [...m.opinions].sort((a, b) => RANK[a.s] - RANK[b.s])
     H.push('<h2>Qué se dice</h2>' + ops.map((o) => `<p class="${o.s === 'positivo' ? 'pos' : o.s === 'negativo' ? 'neg' : ''}"><b>${SIGN[o.s]}</b>&nbsp; «${esc(o.t)}»${o.n > 1 ? ` <span class="muted">(${o.n} personas)</span>` : ''}</p>`).join(''))
   }
-  if (m.fans.length) H.push('<h2>Quiénes hablan bien</h2><p>' + m.fans.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>')
-  if (m.critics.length) H.push('<h2>Quiénes más critican</h2><p>' + m.critics.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>')
+  if (m.fans.length || m.critics.length) H.push('<h2>Quiénes hablan bien y quiénes critican</h2>' +
+    (m.fans.length ? callout(kicker('Hablan bien') + '<p>' + m.fans.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>', 'good') : '') +
+    (m.critics.length ? callout(kicker('Critican') + '<p>' + m.critics.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>', 'bad') : ''))
   if (m.highlightsPos.length) H.push('<h2>Comentarios positivos destacados</h2>' + byPost(m.highlightsPos))
   if (m.highlightsNeg.length) H.push('<h2>Comentarios negativos destacados</h2>' + byPost(m.highlightsNeg))
   if (m.questions.length) H.push('<h2>Preguntas sin responder</h2>' + m.questions.map((c) => quote(c)).join(''))
   H.push('<h2>Conclusiones</h2><ul>' + m.conclusions.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>')
-  H.push('<h2>Recomendaciones</h2><ul>' + m.recommendations.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>')
-  return H.join('\n')
+  H.push('<h2>Recomendaciones</h2>' + callout('<ol>' + m.recommendations.map((x) => `<li>${esc(x)}</li>`).join('') + '</ol>'))
+  return rep(H.join('\n'))
 }
 
 export const reportPlainText = (html: string) => {

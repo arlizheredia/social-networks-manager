@@ -194,7 +194,7 @@ describe('Informe de competencia', () => {
     const rep = (id: string, from: string, to: string, model: object) => ({ id, createdAt: Date.now(), from, to, provinces: m.provinces, brand: 'Kanasta24', author: '', headline: '', model })
     const ch = consolidatedHtml([rep('b', '2026-11-16', '2026-11-22', newer), rep('a', '2026-11-09', '2026-11-15', older)])
     expect(ch).toContain('Informe consolidado de la competencia y redes sociales - Kanasta24')
-    expect(ch).toMatch(/Informe de referencia \(el más reciente\):<\/b> del 14 al 20 de noviembre de 2026/)
+    expect(ch).toMatch(/Informe de referencia \(el más reciente\): del 14 al 20 de noviembre de 2026/)
     expect(ch).toMatch(/La opinión sobre Kanasta24 mejora: .*\(\+10 pp\)/)
     expect(ch).toMatch(/Aparece un competidor nuevo: Sibucán/)
     expect(ch).toMatch(/El combo más barato del mercado pasa de 117.65 USD \(Fagales Market\) a 69.9 USD \(Sibucán\)/)

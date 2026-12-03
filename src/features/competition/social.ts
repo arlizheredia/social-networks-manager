@@ -21,7 +21,7 @@ import { isFoodCombo } from './combos'
 /** Versión de la extensión que lee los reels de Facebook, Instagram y TikTok con su actividad. */
 export const SOCIAL_EXT_VERSION = '2.6.3'
 /** Versión de la lectura de redes: si cambia, las redes de la competencia se vuelven a leer aunque se leyeran hace poco. */
-export const SOCIAL_V = 3
+export const SOCIAL_V = 4
 /** Redes que se estudian: Facebook, Instagram y TikTok. */
 export type SocialNet = 'facebook' | 'instagram' | 'tiktok'
 export const SOCIAL_TXT: Record<SocialNet, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
@@ -154,7 +154,7 @@ export function profileLink(url: string): { network: SocialNet; handle: string; 
   if (m) return { network: 'facebook', handle: m[1], url: `https://www.facebook.com/${m[1]}` }
   m = u.match(/^https?:\/\/(?:[\w-]+\.)?instagram\.com\/([\w.]{2,30})$/i)
   if (m && !/^(p|reel|explore|accounts)$/i.test(m[1])) return { network: 'instagram', handle: m[1], url: `https://www.instagram.com/${m[1]}/` }
-  m = u.match(/^https?:\/\/(?:www\.)?tiktok\.com\/@([\w.]{2,30})$/i)
+  m = u.match(/^https?:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.]{2,30})$/i)
   if (m) return { network: 'tiktok', handle: m[1], url: `https://www.tiktok.com/@${m[1]}` }
   return null
 }
@@ -163,6 +163,22 @@ export function profilesFrom(urls: string[], prev: SocialProfile[] = []): Social
   const out = prev.filter((p) => isSocialNet(p.network))
   urls.forEach((u) => { const p = profileLink(u); if (p && !out.some((x) => x.network === p.network)) out.push({ ...p, followers: null }) })
   return out.slice(0, 5)
+}
+
+/**
+ * Perfiles de un competidor a partir de los enlaces de su sitio (iconos de redes, «sameAs»…): uno por red, el que
+ * lleva su nombre si hay varios (el sitio puede enlazar también a socios o a quien lo hizo); los descartados no.
+ */
+export function siteProfiles(c: Pick<Competitor, 'name' | 'aliases' | 'url' | 'socials' | 'socialsRejected'>, urls: string[]): SocialProfile[] {
+  const out = (c.socials || []).filter((p) => isSocialNet(p.network))
+  const found = [...new Map(urls.map(profileLink).filter((p): p is NonNullable<typeof p> => !!p && isSocialNet(p.network) && !(c.socialsRejected || []).includes(p.url)).map((p) => [p.url.toLowerCase(), p])).values()]
+  ;(['facebook', 'instagram', 'tiktok'] as const).forEach((net) => {
+    if (out.some((p) => p.network === net)) return
+    const l = found.filter((p) => p.network === net)
+    const best = l.find((p) => accountMatches(c, p.handle)) || (l.length === 1 ? l[0] : undefined)
+    if (best) out.push({ ...best, followers: null })
+  })
+  return out
 }
 
 /* ---------- Estudio: dinámicas con más alcance y competencia en contenidos, ofertas y comunidad ---------- */

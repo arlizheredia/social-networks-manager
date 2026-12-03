@@ -274,6 +274,18 @@ function SocialRow({ c }: { c: Competitor }) {
   )
 }
 
+/**
+ * Logo de la marca: el icono que se leyó de su sitio o, si aún no se leyó, el de su sitio oficial (apple-touch-icon
+ * o favicon); si ninguno carga, el icono genérico.
+ */
+function BrandLogo({ b }: { b: { logo?: string; urls?: string[] } }) {
+  const origin = (() => { try { return b.urls?.[0] ? new URL(b.urls[0]).origin : '' } catch { return '' } })()
+  const srcs = [b.logo, origin && `${origin}/apple-touch-icon.png`, origin && `${origin}/favicon.ico`].filter((x): x is string => !!x)
+  const [i, setI] = useState(0)
+  if (i >= srcs.length) return <span className="grid size-11 shrink-0 place-items-center rounded-full bg-primary-container text-on-primary-container"><Icon name="storefront" className="!text-[22px]" /></span>
+  return <img key={srcs[i]} src={srcs[i]} alt="" referrerPolicy="no-referrer" onError={() => setI(i + 1)} className="size-11 shrink-0 rounded-full bg-white object-contain p-1 ring-1 ring-outline-2" />
+}
+
 /** Ficha de la marca: se detecta del sitio online; se puede corregir (lo corregido no se sobrescribe). */
 function BrandCard({ brand }: { brand: string }) {
   const b = useCompetition((s) => s.brand)
@@ -288,7 +300,7 @@ function BrandCard({ brand }: { brand: string }) {
   const proof = (k: string) => (!man.has(k) && ev[k] ? <p className="-mt-1 mb-3 text-xs text-text-2"><Icon name="format_quote" className="!text-[14px] align-[-2px]" /> {ev[k]}</p> : null)
   return (
     <Card>
-      <CardHead title={`Tu marca: ${brand}`} sub={`La ficha se completa buscando ${brand} en Internet: su sitio, sus formas de pago, entregas y lo que dicen de ella otros sitios. Se compara con la competencia en cada provincia. Puedes corregir cualquier dato: lo corregido no se sobrescribe.`} />
+      <CardHead title={<span className="flex items-center gap-3"><BrandLogo key={b.urls?.[0] || ''} b={b} />Tu marca: {brand}</span>} sub={`La ficha se completa buscando ${brand} en Internet: su sitio, sus formas de pago, entregas y lo que dicen de ella otros sitios. Se compara con la competencia en cada provincia. Puedes corregir cualquier dato: lo corregido no se sobrescribe.`} />
       <Field label="Sitio oficial" hint="Su portada se mide y se compara con los sitios de la competencia (apartado «Presencia digital» del informe). Si se deja vacío, se usa el que encuentre la búsqueda en Internet.">
         <Input type="url" placeholder="https://…" defaultValue={b.urls?.[0] || ''} key={b.urls?.[0] || ''}
           onBlur={(e) => {
