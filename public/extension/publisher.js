@@ -305,8 +305,18 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     // enlaces a perfiles de redes que hay en la página (directorios de influencers como Modash o Heepsy)
     // (también Facebook: la página, «profile.php?id=…» o «people/Nombre/123…»)
     const hrefs = html ? [...html.matchAll(/href=["'](https?:\/\/(?:[\w-]+\.)?(?:instagram\.com|tiktok\.com|t\.me|facebook\.com|fb\.com)\/[^"'#\s]+)/gi)].map((m) => ({url: ent(m[1])})) : [];
+    // iconos de redes que el sitio pinta con JavaScript o declara en sus datos («sameAs» de schema.org): las direcciones
+    // están en el código de la página, a veces con «\/» en lugar de «/»
+    if (html) {
+      const flat = html.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
+      for (const m of flat.matchAll(/https?:\/\/(?:www\.|m\.)?(?:instagram\.com\/[\w.]{2,30}|tiktok\.com\/@[\w.]{2,30}|(?:facebook|fb)\.com\/[\w.-]{3,60})\/?(?=["'\s,\]<?])/gi)) hrefs.push({url: m[0]});
+      // enlaces cortos de TikTok (vm.tiktok.com/…): se sigue la redirección hasta el perfil
+      for (const m of [...new Set([...flat.matchAll(/https?:\/\/v[mt]\.tiktok\.com\/[\w]+\/?/gi)].map((x) => x[0]))].slice(0, 2)) {
+        try { const r = await fetch(m, {credentials: 'omit', redirect: 'follow', signal: AbortSignal.timeout(5000)}); const u = (r.url || '').split('?')[0]; const h = u.match(/tiktok\.com\/@[\w.]{2,30}/); if (h) hrefs.push({url: 'https://www.' + h[0]}); } catch {}
+      }
+    }
     const FB_PAGE = /^https?:\/\/(?:[\w-]+\.)?(?:facebook|fb)\.com\/(?:profile\.php\?id=\d+|people\/[^/]+\/\d+\/?|(?!sharer|share|dialog|plugins|groups|events|watch|login|tr\b|policies|help|privacy|business|ads|pages\/create|hashtag|photo|story)[\w.-]{3,60}\/?)$/i;
-    const social = [...new Set([...(links || []), ...hrefs].map((l) => l.url).filter((h) => FB_PAGE.test(h.replace(/[?&](ref|__tn__|mibextid|locale|_rdr)=[^&]*/g, '').replace(/\?$/, '')) || /^https?:\/\/(www\.)?(instagram\.com\/[\w.]{2,30}\/?$|tiktok\.com\/@[\w.]{2,30}\/?$|t\.me\/[\w]{3,40}\/?$)/i.test(h.split('?')[0])))].slice(0, 150);
+    const social = [...new Set([...(links || []), ...hrefs].map((l) => l.url).filter((h) => FB_PAGE.test(h.replace(/[?&](ref|__tn__|mibextid|locale|_rdr)=[^&]*/g, '').replace(/\?$/, '')) || /^https?:\/\/(www\.|m\.)?(instagram\.com\/[\w.]{2,30}\/?$|tiktok\.com\/@[\w.]{2,30}\/?$|t\.me\/[\w]{3,40}\/?$)/i.test(h.split('?')[0])))].slice(0, 150);
     // logotipos de formas de pago (imágenes sin texto): se leen de su nombre de archivo, texto alternativo o clase
     if (text && html) {
       // cada marca como palabra (no «visa» dentro de «revisar»): vale con guiones, guiones bajos o números alrededor
