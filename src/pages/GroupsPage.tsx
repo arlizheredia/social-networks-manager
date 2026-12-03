@@ -11,6 +11,7 @@ import { allTags, computeSel, saveSel } from '@/features/publisher/logic'
 import { analyzeImport, applyImport, deleteGroups, groupsByTag, NO_TAG, normTag, setGroupTag, upsertGroup } from '@/features/publisher/groups'
 import { buildGroupsReport, type GroupScope } from '@/features/publisher/report'
 import { GROUPS_BOOKMARKLET } from '@/features/publisher/bookmarklet'
+import { BookmarkletLink } from '@/components/BookmarkletLink'
 import type { Group } from '@/features/publisher/types'
 
 function GroupDialog({ open, onClose, group }: { open: boolean; onClose: () => void; group: Group | null }) {
@@ -243,10 +244,10 @@ export default function GroupsPage() {
             <h2 className="text-lg">Captura tus grupos desde Facebook con un clic</h2>
             <p className="text-text-2">Arrastra el botón azul a tu barra de marcadores. Luego abre <a href="https://www.facebook.com/groups/joins/" target="_blank" rel="noopener">Tus grupos</a> en Facebook, desplázate hasta el final y pulsa el marcador. Después vuelve aquí y usa <b className="font-medium">Importar → Pegar</b>.</p>
           </div>
-          <a href={GROUPS_BOOKMARKLET} onClick={(e) => { e.preventDefault(); toast('Arrastra este botón a tu barra de marcadores; se usa dentro de Facebook.') }}
+          <BookmarkletLink code={GROUPS_BOOKMARKLET} title="Arrástralo a la barra de marcadores" onClick={() => toast('Arrastra este botón a tu barra de marcadores (Ctrl+Shift+B la muestra); se usa dentro de Facebook.')}
             className="inline-flex h-10 items-center gap-2 rounded-full bg-fb px-5 font-medium text-white no-underline shadow-1">
             <Icon name="bookmark_add" />SNM · Capturar grupos
-          </a>
+          </BookmarkletLink>
         </div>
       </Card>
 

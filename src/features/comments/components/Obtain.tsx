@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Banner, Button, Card, CardHead, Icon, Textarea, toast } from '@/components/ui'
 import { copyText } from '@/lib/util'
 import { EXTRACTOR_BOOKMARKLET, EXTRACTOR_CONSOLE } from '../bookmarklet'
+import { BookmarkletLink } from '@/components/BookmarkletLink'
 import { demoParsed, loadParsed } from '../explore'
 import { KNOWN_COLUMNS, parseAny } from '../normalize'
 
@@ -23,9 +24,9 @@ export function Obtain() {
           <li>Copia el resultado y pégalo aquí.</li>
         </ol>
         <div className="flex flex-wrap gap-2">
-          <a href={EXTRACTOR_BOOKMARKLET} onClick={(e) => { e.preventDefault(); toast('Arrastra el botón a la barra de marcadores (Ctrl+Shift+B la muestra)') }} className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 font-medium text-on-primary no-underline shadow-1">
+          <BookmarkletLink code={EXTRACTOR_BOOKMARKLET} title="Arrástralo a la barra de marcadores" onClick={() => toast('Arrastra el botón a la barra de marcadores (Ctrl+Shift+B la muestra)')} className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 font-medium text-on-primary no-underline shadow-1">
             <Icon name="bookmark_add" />SNM · Extraer comentarios
-          </a>
+          </BookmarkletLink>
           <Button variant="text" icon="terminal" onClick={async () => toast((await copyText(EXTRACTOR_CONSOLE)) ? 'Código copiado: pégalo en la consola (F12) de la publicación' : 'No se pudo copiar')}>Copiar código para la consola</Button>
         </div>
       </Card>
