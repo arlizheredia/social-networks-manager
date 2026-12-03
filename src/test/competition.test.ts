@@ -165,11 +165,15 @@ describe('Informe de competencia', () => {
     // comparativa: la marca primero, luego los competidores; con tabla y gráficos
     expect(m.comparison?.[0]).toMatchObject({ name: 'Kanasta24', kind: 'marca', provinces: 1, hours: 48 })
     expect(m.comparison?.some((r) => r.name === 'Fagales Market' && r.zelle && r.hours === 24)).toBe(true)
-    expect(html).toContain('<h3>2.3 Comparativa</h3>')
+    expect(html).toMatch(/<h3>2\.\d Comparativa con la competencia<\/h3>/)
+    // la voz del cliente: referencias a la competencia, lo que gusta y amenazas (cada cita una sola vez)
+    expect(m.voice?.rivals[0]).toMatchObject({ name: 'La Bodega del Chago', favor: 1 })
+    for (const t of ['Referencias a la competencia', 'Lo que les gusta de Kanasta24', 'Amenazas para Kanasta24', 'Clientes que prefieren o recomiendan a la competencia']) expect(html).toContain(t)
+    expect(html.split('Pues a mí me envían todo con La Bodega').length).toBe(2)
     expect(html).not.toMatch(/class="chart|bgcolor=/) // sin gráficos: solo la tabla comparativa
     // combos: el de la página de Fagales («El combo cárnico sale a $117.65»)
     expect(m.combos?.floor).toMatchObject({ who: 'Fagales Market', combo: { name: 'Combo cárnico', price: 117.65 } })
-    expect(html).toContain('<h3>2.4 Combos de comida</h3>')
+    expect(html).toContain('<h3>3.1 Combos de comida</h3>')
     expect(html).not.toContain('Gestión de la marca')
     expect(html).not.toContain('Pendientes para el próximo informe')
     expect(m.summary.join(' ')).toMatch(/El combo más barato del mercado está en 117.65 USD/)
@@ -178,7 +182,7 @@ describe('Informe de competencia', () => {
     expect(m.summary.join(' ')).toMatch(/la conversación sobre Kanasta24 en Facebook/)
     expect(m.summary.join(' ')).toMatch(/Fagales Market \(acepta Zelle, entrega en 24 h/)
     expect(m.summary.join(' ')).toMatch(/Kanasta24 tiene .*pero .*no publica combos con precio y contenido/)
-    for (const h of ['1. Resumen del periodo', '2. Análisis de la competencia', '3. Consolidación por provincia', '4. Análisis de redes sociales', '2.7 Comparativo en terreno y digital', 'Oportunidades y acciones propuestas', '5. Propuesta de contenidos para el posicionamiento regional', '5.1 Mensaje central', 'Instagram', 'TikTok', 'WhatsApp', 'Telegram', '5.3 Calendario de la semana', '6. Recomendaciones', '7. Conclusiones', '8. Anexos']) expect(html).toContain(h)
+    for (const h of ['1. Resumen ejecutivo', '2. Panorama competitivo', '3. Oferta y precios', 'Consolidación por provincia', 'La voz del cliente', 'Oportunidades priorizadas', 'Anexo B. Comparativo en terreno y digital', 'Propuesta de contenidos para el posicionamiento regional', 'Mensaje central', 'Instagram', 'TikTok', 'WhatsApp', 'Telegram', 'Calendario de la semana', 'Recomendaciones y próximos pasos', 'Conclusiones', 'Anexos']) expect(html).toContain(h)
     expect(html).toContain('<h1>Informe de la competencia y redes sociales - Kanasta24</h1>')
     // consolidado: el más reciente es la referencia y se compara con el anterior
     const older = structuredClone(m), newer = structuredClone(m)

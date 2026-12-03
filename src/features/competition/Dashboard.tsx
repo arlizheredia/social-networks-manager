@@ -6,11 +6,12 @@
  */
 import { SITE_DIMS, type SiteDim, type SiteRow } from './siteAudit'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Icon } from '@/components/ui'
+import { BrandIcon, Icon } from '@/components/ui'
 import { DataTable, SegmentedBar, ViewToggle } from '@/components/charts/Charts'
 import { cn } from '@/lib/cn'
 import { PROVINCES } from './data'
 import type { CompModel, CompRow } from './analyze'
+import { SOCIAL_TXT, type SocialStudy } from './social'
 
 type Kind = CompRow['kind']
 const fill = (k: Kind) => (k === 'marca' ? 'var(--viz-1)' : k === 'competidor' ? 'var(--viz-rival)' : 'transparent')
@@ -118,7 +119,7 @@ function PositionMap({ rows }: { rows: CompRow[] }) {
         {[...pts].sort((a, b) => Number(a.kind === 'marca') - Number(b.kind === 'marca')).map((p) => {
           const cx = x(p.minPrice!.value), cy = y(p.hours), rr = r(p) + (hover === p.name ? 2 : 0), right = side.get(p.name) === 'L'
           return (
-            <g key={p.name} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setHover(p.name); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{p.name}</b>{p.kind === 'por confirmar' && ' · por confirmar'}<br />Combo de entrada: {usd(p.minPrice!.value)}<br />«{short(p.minPrice!.product, 34)}»<br />Entrega: {hrs(p.hours)} · {p.provinces} provincia{p.provinces === 1 ? '' : 's'}{p.threat != null ? <><br />Amenaza: {p.threat}</> : null}</> }) }}>
+            <g key={p.name} onMouseMove={(e) => { const b = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect(); setHover(p.name); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{p.name}</b>{p.kind === 'por confirmar' && ' · sin confirmar'}<br />Combo de entrada: {usd(p.minPrice!.value)}<br />«{short(p.minPrice!.product, 34)}»<br />Entrega: {hrs(p.hours)} · {p.provinces} provincia{p.provinces === 1 ? '' : 's'}{p.threat != null ? <><br />Amenaza: {p.threat}</> : null}</> }) }}>
               <circle cx={cx} cy={cy} r={rr + 8} fill="transparent" />
               <circle cx={cx} cy={cy} r={rr} fill={fill(p.kind)} stroke={stroke(p.kind)} strokeWidth={2} strokeDasharray={p.kind === 'por confirmar' ? '3 2' : undefined} fillOpacity={p.kind === 'competidor' ? 0.85 : 1} />
               {showLabel.has(p.name) && <text x={right ? cx - rr - 4 : cx + rr + 4} y={cy + 4} textAnchor={right ? 'end' : 'start'} className={cn('text-[11px]', p.kind === 'marca' ? 'fill-[var(--viz-ink)] font-medium' : 'fill-[var(--viz-ink-2)]')}>{short(p.name)}</text>}
@@ -178,7 +179,7 @@ function HBars({ rows, unit, note }: { rows: { label: string; value: number; kin
     <div ref={ref} className="relative space-y-1.5" onMouseLeave={() => setTip(null)}>
       {rows.map((r) => (
         <div key={r.label} className="grid grid-cols-[minmax(80px,38%)_1fr_auto] items-center gap-2 text-[13px]"
-          onMouseMove={(e) => { const b = ref.current!.getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{r.label}</b>{r.kind === 'por confirmar' && ' · por confirmar'}<br />{r.shown ?? r.value} {unit}</> }) }}>
+          onMouseMove={(e) => { const b = ref.current!.getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{r.label}</b>{r.kind === 'por confirmar' && ' · sin confirmar'}<br />{r.shown ?? r.value} {unit}</> }) }}>
           <span className={cn('truncate', r.kind === 'marca' ? 'font-medium text-text' : 'text-text-2')} title={r.label}>{r.label}</span>
           <span className="anim-fill h-3 rounded-r-[4px]" style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: fill(r.kind) === 'transparent' ? 'transparent' : fill(r.kind), border: r.kind === 'por confirmar' ? '2px dashed var(--viz-rival)' : undefined }} />
           <span className="text-xs text-text-2 tabular-nums">{r.shown ?? r.value}</span>
@@ -241,6 +242,54 @@ function CapMatrix({ rows }: { rows: CompRow[] }) {
   )
 }
 
+/* ---------- Redes sociales: seguidores de cada competidor por red (escala de un solo tono, logarítmica) ---------- */
+const NETS = ['facebook', 'instagram', 'tiktok'] as const
+const kfmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.0', '')} M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace('.0', '')} K` : String(Math.round(n)))
+function FollowersMatrix({ rows }: { rows: SocialStudy['byCompetitor'] }) {
+  const val = (r: SocialStudy['byCompetitor'][number], n: string) => { const ps = r.profiles.filter((p) => p.network === n); return ps.length ? Math.max(...ps.map((p) => p.followers ?? 0)) : null }
+  const max = Math.max(1, ...rows.flatMap((r) => NETS.map((n) => val(r, n) || 0)))
+  const pct = (v: number) => (v <= 0 ? 0 : Math.log10(v + 1) / Math.log10(max + 1))
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-separate border-spacing-[2px] text-[13px]">
+        <thead><tr><th />{NETS.map((n) => <th key={n} className="px-1 pb-1 text-center text-xs font-medium text-text-2"><span className="inline-flex items-center gap-1"><BrandIcon brand={n} size={12} />{SOCIAL_TXT[n]}</span></th>)}</tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.name}>
+            <td className="max-w-40 truncate pr-2 text-text-2" title={r.name}>{r.name}{r.pending && <span className="text-text-3"> ·?</span>}</td>
+            {NETS.map((n) => { const v = val(r, n), k = v ? pct(v) : 0; return (
+              <td key={n} title={`${r.name} · ${SOCIAL_TXT[n]}: ${v == null ? 'sin perfil' : v ? `${v.toLocaleString('es')} seguidores` : 'seguidores sin leer'}`} className="h-8 min-w-20 rounded-[4px] text-center tabular-nums"
+                style={v ? { background: `color-mix(in oklab, var(--viz-1) ${Math.round(8 + k * 70)}%, var(--viz-surface))`, color: k >= 0.75 ? 'var(--viz-on-fill)' : 'var(--viz-ink)' } : undefined}>
+                {v == null ? <span className="text-text-3">—</span> : v ? kfmt(v) : <span className="text-text-3">perfil</span>}
+              </td>) })}
+          </tr>
+        ))}</tbody>
+      </table>
+      <p className="mt-1 text-xs text-text-2">Más intenso es más seguidores (escala logarítmica) · «—»: sin perfil en esa red.</p>
+    </div>
+  )
+}
+
+/* ---------- Publicaciones y reels con más impacto, por red ---------- */
+function TopPosts({ top }: { top: SocialStudy['top'] }) {
+  const [net, setNet] = useState<(typeof NETS)[number]>(() => NETS.find((n) => top.some((t) => t.network === n)) || 'facebook')
+  const rows = top.filter((t) => t.network === net).slice(0, 10)
+  const max = Math.max(1, ...rows.map((r) => r.reach))
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap gap-1">{NETS.filter((n) => top.some((t) => t.network === n)).map((n) => (
+        <button key={n} type="button" onClick={() => setNet(n)} aria-pressed={net === n}
+          className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs', net === n ? 'bg-secondary-container text-on-secondary-container' : 'text-text-2 hover:bg-text/8')}>
+          <BrandIcon brand={n} size={12} />{SOCIAL_TXT[n]} · {top.filter((t) => t.network === n).length}
+        </button>))}</div>
+      <ol className="space-y-1.5">{rows.map((r) => (
+        <li key={r.url} className="grid grid-cols-[minmax(80px,34%)_1fr] items-center gap-2 text-[13px]" title={`${r.who}${r.dynamics.length ? ` · ${r.dynamics.join(', ')}` : ''}\n${r.text}`}>
+          <a href={r.url} target="_blank" rel="noopener" className="truncate text-text-2 no-underline hover:underline">{r.who}</a>
+          <span className="flex min-w-0 items-center gap-2"><span className="anim-fill h-3 shrink-0 rounded-r-[4px] bg-[var(--viz-rival)]" style={{ width: `${Math.max(2, (r.reach / max) * 60)}%` }} /><span className="truncate text-xs text-text-2">{r.metrics || kfmt(r.reach)}</span></span>
+        </li>))}</ol>
+    </div>
+  )
+}
+
 /** Panel completo. */
 export function CompDashboard({ m }: { m: CompModel }) {
   const rows = m.comparison || [], C = m.combos, brandRow = rows.find((r) => r.kind === 'marca')
@@ -251,9 +300,13 @@ export function CompDashboard({ m }: { m: CompModel }) {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
       <span className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-full bg-[var(--viz-1)]" />{m.brand}</span>
       <span className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-full bg-[var(--viz-rival)]" />Competencia</span>
-      {rows.some((r) => r.kind === 'por confirmar') && <span className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-full border-2 border-dashed border-[var(--viz-rival)]" />Por confirmar</span>}
+      {rows.some((r) => r.kind === 'por confirmar') && <span className="inline-flex items-center gap-1.5"><i className="size-2.5 rounded-full border-2 border-dashed border-[var(--viz-rival)]" />Sin confirmar</span>}
     </div>
   )
+  const S = m.socialStudy
+  const socialComps = (S?.byCompetitor || []).filter((b) => b.profiles.length)
+  const bestByComp = (S?.byCompetitor || []).filter((b) => b.content.best).sort((a, z) => z.content.best!.reach - a.content.best!.reach)
+  const offers = (S?.byCompetitor || []).filter((b) => b.offers.combos > 0).sort((a, z) => z.offers.combos - a.offers.combos)
   const perLb = (C?.ladder || []).map((l) => ({ who: l.who, kind: l.kind, v: Math.min(...l.combos.map((c) => c.perLb ?? Infinity)) })).filter((x) => isFinite(x.v)).sort((a, b) => a.v - b.v)
   return (
     <div className="mb-6 min-w-0 space-y-4">
@@ -263,7 +316,7 @@ export function CompDashboard({ m }: { m: CompModel }) {
       </div>
       {/* indicadores */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Competidores analizados" value={String(rivals.length)} sub={rivals.some((r) => r.kind === 'por confirmar') ? `${rivals.filter((r) => r.kind === 'por confirmar').length} por confirmar` : undefined} />
+        <Kpi label="Competidores analizados" value={String(rivals.length)} sub={rivals.some((r) => r.kind === 'por confirmar') ? `${rivals.filter((r) => r.kind === 'por confirmar').length} sin confirmar` : undefined} />
         <Kpi label="Combo más barato en el oriente" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
         <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
         <Kpi label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
@@ -320,6 +373,36 @@ export function CompDashboard({ m }: { m: CompModel }) {
             <SiteMatrix rows={m.siteCompare.rows} />
             {!!m.siteCompare.improve.length && <div className="mt-3 text-[13px]"><div className="mb-1 font-medium">Qué mejorar primero en el sitio de {m.brand}</div>
               <ol className="list-decimal space-y-0.5 pl-5 text-text-2">{m.siteCompare.improve.slice(0, 3).map((x) => <li key={x}>{x}</li>)}</ol></div>}
+          </Panel>
+        )}
+        {!!S?.dynamics.length && (
+          <Panel title="Dinámicas que más actividad generan" sub="Actividad media de las publicaciones de la competencia según su tipo (reacciones, comentarios, compartidos y reproducciones)"
+            table={{ head: ['Dinámica', 'Publicaciones', 'Actividad media', 'Máxima'], rows: S.dynamics.map((d) => [d.label, d.posts, Math.round(d.avgReach), Math.round(d.maxReach)]) }}>
+            <HBars unit="de actividad media" rows={S.dynamics.slice(0, 8).map((d) => ({ label: d.label, value: d.avgReach, kind: 'competidor' as Kind, shown: `${kfmt(d.avgReach)} · ${d.posts} publ.` }))} />
+          </Panel>
+        )}
+        {!!S?.top.length && (
+          <Panel title="Publicaciones y reels con más impacto" sub="Las de más actividad de cada red (hasta 10) · el nombre abre la publicación"
+            table={{ head: ['Red', 'Competidor', 'Actividad', 'Dinámicas', 'Enlace'], rows: S.top.map((t) => [SOCIAL_TXT[t.network], t.who, t.metrics || kfmt(t.reach), t.dynamics.join(', '), t.url]) }}>
+            <TopPosts top={S.top} />
+          </Panel>
+        )}
+        {!!socialComps.length && (
+          <Panel title="Seguidores en redes sociales" sub="Seguidores de cada competidor en Facebook, Instagram y TikTok"
+            table={{ head: ['Competidor', ...NETS.map((n) => SOCIAL_TXT[n])], rows: socialComps.map((r) => [r.name, ...NETS.map((n) => { const ps = r.profiles.filter((p) => p.network === n); return ps.length ? (ps.map((p) => p.followers).find((f) => f != null) ?? 'sí') : '—' })]) }}>
+            <FollowersMatrix rows={socialComps.slice(0, 10)} />
+          </Panel>
+        )}
+        {!!bestByComp.length && (
+          <Panel title="Su publicación con más impacto" sub="La publicación o reel de más actividad de cada competidor y la dinámica que mejor le funciona"
+            table={{ head: ['Competidor', 'Actividad', 'Publicaciones leídas', 'Mejor dinámica', 'Enlace'], rows: bestByComp.map((b) => [b.name, Math.round(b.content.best!.reach), b.content.posts, b.content.bestDynamic?.label || '—', b.content.best!.url]) }}>
+            <HBars unit="de actividad" rows={bestByComp.slice(0, 8).map((b) => ({ label: b.name, value: b.content.best!.reach, kind: (b.pending ? 'por confirmar' : 'competidor') as Kind, shown: `${kfmt(b.content.best!.reach)}${b.content.bestDynamic ? ` · ${b.content.bestDynamic.label.toLowerCase()}` : ''}` }))} />
+          </Panel>
+        )}
+        {!!offers.length && (
+          <Panel title="Ofertas publicadas" sub="Combos leídos en el sitio de cada competidor y promociones que anuncia"
+            table={{ head: ['Competidor', 'Combos', 'Combo de entrada', 'Promociones', 'Anuncios activos'], rows: offers.map((b) => [b.name, b.offers.combos, b.offers.entry || '—', b.offers.promos.join('; ') || '—', b.offers.ads]) }}>
+            <HBars unit="combos" rows={offers.slice(0, 8).map((b) => ({ label: b.name, value: b.offers.combos, kind: (b.pending ? 'por confirmar' : 'competidor') as Kind, shown: `${b.offers.combos}${b.offers.promos.length ? ` · ${b.offers.promos.length} promo.` : ''}` }))} />
           </Panel>
         )}
       </div>

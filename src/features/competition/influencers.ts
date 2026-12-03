@@ -2,7 +2,7 @@
  * Influencers por provincia como posibles colaboradores de la marca.
  *
  *  Fase 1 · candidatos: quienes ya recomiendan la marca en los comentarios de los seguimientos, las páginas que
- *           publican en ellos y búsquedas en Google por provincia y red (Instagram, TikTok, Facebook, YouTube,
+ *           publican en ellos y búsquedas en Google por provincia y red (Instagram, TikTok, Facebook,
  *           Telegram y la diáspora con raíces en la provincia), con los seguidores que muestra Google.
  *  Fase 2 · se lee el perfil público con la extensión (biografía y seguidores) y la IA de la app los clasifica (tipo,
  *           tema y riesgo) con una respuesta JSON validada; los filtros de riesgo marcan lo político o polémico.
@@ -32,10 +32,10 @@ import { getPrefs } from '@/features/comments/prefs'
 import { useCompetition } from './store'
 import { brandSummary } from './brandsite'
 
-export type Net = 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'telegram'
+export type Net = 'instagram' | 'tiktok' | 'facebook' | 'telegram'
 export type InfStatus = 'revisar' | 'contactado' | 'colaborando' | 'descartado'
 export type InfKind = 'creador' | 'medio' | 'negocio' | 'persona' | 'embajador' | 'cuenta'
-export const NET_TXT: Record<Net, string> = { instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', youtube: 'YouTube', telegram: 'Telegram' }
+export const NET_TXT: Record<Net, string> = { instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', telegram: 'Telegram' }
 export const STATUS_TXT: Record<InfStatus, string> = { revisar: 'Por revisar', contactado: 'Contactado', colaborando: 'Colaborando', descartado: 'Descartado' }
 export const KIND_TXT: Record<InfKind, string> = { creador: 'Creador de contenido', medio: 'Medio o página local', negocio: 'Negocio', persona: 'Persona', embajador: 'Cliente embajador', cuenta: 'Cuenta (no es una persona)' }
 /** Personas (lo que se busca como colaborador) frente a medios y negocios. */
@@ -80,7 +80,7 @@ export const relevant = (x: Pick<Influencer, 'goal' | 'brandMention' | 'kind' | 
 export const MIN_FOLLOWERS = 1000
 /** Audiencia y provincia: con pocos seguidores (o sin el dato) o sin provincia, no se propone. */
 export const enoughReach = (x: Pick<Influencer, 'followers' | 'provinces'>) => (x.followers ?? 0) >= MIN_FOLLOWERS && x.provinces.length > 0
-const keepPerson = (x: Influencer) => !x.gone && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || !!x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
+const keepPerson = (x: Influencer) => !x.gone && x.network in NET_TXT && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || !!x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
 
 export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' }
 export interface InfParts { topic: number; province: number; audience: number; relation: number; risk: number }
@@ -136,8 +136,8 @@ function keepEdited(x: Pick<Influencer, 'edited'> & Partial<Influencer>, y: Infl
   x.edited.forEach((k) => { o[k] = x[k] })
   return o as unknown as Influencer
 }
-export interface Contact { type: 'whatsapp' | 'telefono' | 'correo' | 'instagram' | 'tiktok' | 'facebook' | 'youtube' | 'telegram' | 'web'; value: string; url: string }
-export const CONTACT_TXT: Record<Contact['type'], string> = { whatsapp: 'WhatsApp', telefono: 'Teléfono', correo: 'Correo', instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', youtube: 'YouTube', telegram: 'Telegram', web: 'Web' }
+export interface Contact { type: 'whatsapp' | 'telefono' | 'correo' | 'instagram' | 'tiktok' | 'facebook' | 'telegram' | 'web'; value: string; url: string }
+export const CONTACT_TXT: Record<Contact['type'], string> = { whatsapp: 'WhatsApp', telefono: 'Teléfono', correo: 'Correo', instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', telegram: 'Telegram', web: 'Web' }
 /** Contactos de un texto (biografía) y de los enlaces del perfil. */
 export function contactsFrom(text: string, links: string[] = [], self?: { network: Net; handle: string }): Contact[] {
   const out: Contact[] = []
@@ -168,10 +168,10 @@ export function contactsFrom(text: string, links: string[] = [], self?: { networ
   for (const m of t.matchAll(/\bwa\.(link|me)\/[\w+]+/gi)) add({ type: 'whatsapp', value: m[0], url: 'https://' + m[0] })
   // @usuario de otra red citado en la biografía («IG: @x», «Instagram @x»)
   // solo la palabra suelta seguida de «:» o «@» («IG: @x», «Instagram @x»), no «ig» dentro de «digital»
-  for (const m of t.matchAll(/(?<![\p{L}\d])(instagram|ig|tiktok|tik tok|telegram|youtube)(?![\p{L}\d])\s*(?::\s*@?|@)\s*([\w.]{3,30})/giu)) {
-    const net = /^(ig|instagram)$/i.test(m[1]) ? 'instagram' : /tik/i.test(m[1]) ? 'tiktok' : /telegram/i.test(m[1]) ? 'telegram' : 'youtube'
+  for (const m of t.matchAll(/(?<![\p{L}\d])(instagram|ig|tiktok|tik tok|telegram)(?![\p{L}\d])\s*(?::\s*@?|@)\s*([\w.]{3,30})/giu)) {
+    const net = /^(ig|instagram)$/i.test(m[1]) ? 'instagram' : /tik/i.test(m[1]) ? 'tiktok' : 'telegram'
     const h = m[2].replace(/\.$/, '')
-    if (!(self && self.network === net && self.handle.toLowerCase() === h.toLowerCase())) add({ type: net, value: '@' + h, url: net === 'instagram' ? `https://www.instagram.com/${h}/` : net === 'tiktok' ? `https://www.tiktok.com/@${h}` : net === 'telegram' ? `https://t.me/${h}` : `https://www.youtube.com/@${h}` })
+    if (!(self && self.network === net && self.handle.toLowerCase() === h.toLowerCase())) add({ type: net, value: '@' + h, url: net === 'instagram' ? `https://www.instagram.com/${h}/` : net === 'tiktok' ? `https://www.tiktok.com/@${h}` : `https://t.me/${h}` })
   }
   return out.slice(0, 8)
 }
@@ -241,10 +241,6 @@ export function profileOf(url: string, title = ''): { network: Net; handle: stri
   if (host === 'tiktok.com') {
     const h = (seg.find((x) => x.startsWith('@')) || '').slice(1) || fromTitle
     return h ? { network: 'tiktok', handle: h.toLowerCase(), url: `https://www.tiktok.com/@${h}`, post: seg.length > 1 } : null
-  }
-  if (host === 'youtube.com') {
-    const h = seg[0]?.startsWith('@') ? seg[0].slice(1) : ['c', 'channel', 'user'].includes(seg[0]) ? seg[1] : ''
-    return h ? { network: 'youtube', handle: h, url: seg[0]?.startsWith('@') ? `https://www.youtube.com/@${h}` : `https://www.youtube.com/${seg[0]}/${h}` } : null
   }
   if (host === 't.me' || host === 'telegram.me') {
     const h = seg[0] === 's' ? seg[1] : seg[0]
@@ -348,9 +344,6 @@ export function parseProfile(net: Net, page: { title: string; text: string; meta
     // perfil abierto: la biografía va después de «… Me gusta»
     const h = header(lines, /(me gusta|likes)$/i)
     if (h?.length) bio = h.join(' ')
-  } else if (net === 'youtube') {
-    name = (m.ogTitle || page.title).replace(/\s*-\s*YouTube.*$/i, '')
-    bio = m.ogDesc || ''
   } else {
     name = (m.ogTitle || page.title).replace(/^Telegram:\s*(Contact|Contacta con)\s*/i, '')
     bio = m.ogDesc || ''
@@ -412,8 +405,8 @@ function classify(x: Influencer): Influencer {
     : (cat && CAT_CREATOR.test(cat)) || bioCreator ? 'creador' : cat && CAT_MEDIA.test(cat) ? 'medio' : cat && CAT_BUSINESS.test(cat) ? 'negocio'
     : MEDIA_NAME.test(who) ? 'medio' : BIZ_NAME.test(who) ? 'negocio'
     : CREATOR.test(text) ? 'creador' : person ? 'persona' : BUSINESS.test(text) ? 'negocio' : MEDIA.test(text) ? 'medio'
-    // sin señales claras: persona si su nombre o usuario lleva un nombre de pila, o si es TikTok/YouTube con nombre de persona; si no, una cuenta
-    : hasFirstName(shown + ' ' + x.handle) ? (x.network === 'tiktok' || x.network === 'youtube' ? 'creador' : 'persona') : 'cuenta'
+    // sin señales claras: persona si su nombre o usuario lleva un nombre de pila, o si es TikTok con nombre de persona; si no, una cuenta
+    : hasFirstName(shown + ' ' + x.handle) ? (x.network === 'tiktok' ? 'creador' : 'persona') : 'cuenta'
   const risk = [...new Set([...x.risk.filter((r) => r.startsWith('la IA')), ...RISK.filter((r) => r.re.test(text)).map((r) => r.k)])]
   const provinces = [...new Set([...x.provinces, ...provincesIn(text)])] as Province[]
   const fixed = new Set(x.edited || [])
@@ -475,7 +468,7 @@ export function brandQueries(brand: string) {
   if (!b || b === 'la marca') return []
   return [
     { p: undefined, q: `"${b}" (site:tiktok.com OR site:instagram.com)` },
-    { p: undefined, q: `"${b}" (site:facebook.com OR site:youtube.com) (recomiendo OR "gracias a" OR combo OR llegó OR reseña)` },
+    { p: undefined, q: `"${b}" site:facebook.com (recomiendo OR "gracias a" OR combo OR llegó OR reseña)` },
   ]
 }
 /** Búsquedas por provincia: creadores por red, gentilicio (de la provincia y de la diáspora) y palabras de creador. */
@@ -486,12 +479,12 @@ export function influencerQueries(provs: readonly Province[], o = objective()) {
     const [d1, d2] = DEMONYM[p]
     return [
       { p, q: `(site:instagram.com OR site:tiktok.com) "${p}" Cuba ${topic}` },
-      { p, q: `(site:facebook.com OR site:youtube.com) "${p}" Cuba ("creador de contenido" OR "creadora de contenido" OR "creador digital" OR vlog)` },
-      { p, q: `("${d1}" OR "${d2}") (influencer OR tiktoker OR youtuber OR "creadora de contenido") ${topic}` },
+      { p, q: `site:facebook.com "${p}" Cuba ("creador de contenido" OR "creadora de contenido" OR "creador digital" OR vlog)` },
+      { p, q: `("${d1}" OR "${d2}") (influencer OR tiktoker OR "creadora de contenido") ${topic}` },
     ]
   })
 }
-/** Candidatos de los resultados de Google (perfiles de Instagram, TikTok, Facebook, YouTube o Telegram). */
+/** Candidatos de los resultados de la búsqueda (perfiles de Instagram, TikTok, Facebook o Telegram). */
 export function candidatesFromHits(hits: (SearchHit & { province?: Province })[], opts: { rivals: string[]; brand: string; now?: number }): Influencer[] {
   const out = new Map<string, Influencer>()
   const now = opts.now ?? Date.now()
@@ -576,7 +569,7 @@ const PROF_V = 6
 async function readProfiles(list: Influencer[], step: (s: string, p?: number) => void, send = publisherCommand) {
   if (!list.length) return list
   step(`Leyendo ${list.length} perfiles públicos…`, 72)
-  // Facebook e Instagram se abren en una pestaña; TikTok, YouTube y Telegram se leen primero directamente (sus datos traen la foto)
+  // Facebook e Instagram se abren en una pestaña; TikTok y Telegram se leen primero directamente (sus datos traen la foto)
   const sites = list.map((x) => ({ key: x.id, urls: [x.url], per: 1, render: x.network === 'facebook' || x.network === 'instagram' ? 'force' : true, wait: x.network === 'instagram' ? 5000 : 3000 }))
   const rs = await publisherCommandRetry('sites', { sites, perSite: 1, avatars: true }, 8 * 60_000, (m) => step(m), send)
   if (!rs.ok) return list
@@ -641,10 +634,10 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
   if (useExtension.getState().publisher || opts.send) {
     // primero las de la marca (personas que ya hablan de ella) y después las de cada provincia
     const qs: { p?: Province; q: string }[] = [...brandQueries(opts.brand), ...baseQueries(), ...directoryQueries(), ...influencerQueries(opts.provinces)]
-    step(`Buscando influencers en Google (${qs.length} búsquedas)…`, 8)
+    step(`Buscando influencers en Internet (${qs.length} búsquedas)…`, 8)
     const off = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 8 + (55 * (+m[1] - 1)) / +m[2] : undefined) })
     let r: Awaited<ReturnType<typeof publisherCommand>>
-    // una página por consulta, de una en una y con pausas de 4–8 s (si Google pide verificación, la extensión sigue en Bing)
+    // una página por consulta, de una en una y con pausas de 4–8 s (si Google pide verificación, se te avisa para resolverla y la búsqueda sigue en Google)
     try { r = await publisherCommandRetry('search', { queries: qs.map((x) => x.q), parallel: 1, pages: 1, max: 24, delay: [4000, 8000] }, 30 * 60_000, (m) => step(m), send) } finally { off() }
     blocked = !!r.blocked; error = r.ok ? '' : String(r.error || '')
     const hits = ((r.results as SearchHit[]) || []).map((h) => ({ ...h, province: qs.find((x) => x.q === h.query)?.p }))
@@ -666,7 +659,7 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
       found = [...found, ...fromDirs]
       summary.profiles += fromDirs.length
     }
-  } else error = 'La búsqueda en Google necesita la extensión de Chrome; solo se usaron los comentarios.'
+  } else error = 'La búsqueda en Internet necesita la extensión de Chrome; solo se usaron los comentarios.'
   // sin duplicados, de mayor a menor puntuación; los negocios (posible competencia) quedan al final
   let list = mergeCandidates(useInfluencers.getState().list, found)
   // fase 2: perfiles y clasificación de los mejores candidatos nuevos o sin leer
@@ -704,7 +697,6 @@ export function suggestCollab(x: Influencer, brand: string) {
   if (x.kind === 'embajador') return `Testimonio con foto de su entrega en ${p} y un código para que sus amigos pidan con descuento.`
   if (x.kind === 'medio') return `Sorteo de un combo entre los seguidores de ${p} con la página, o publicación patrocinada con la cobertura y el plazo.`
   if (x.network === 'telegram') return `Mensaje patrocinado en el canal con la oferta de la semana y el código de ${brand}.`
-  if (x.network === 'youtube') return `Vlog de la compra completa: pedido desde fuera, preparación y entrega en ${p}.`
   if (x.diaspora) return `Vídeo «Le envié un combo a mi familia en ${p}»: compra real con su código y la reacción al recibirlo.`
   return `Recibir y abrir un combo en ${p} (${x.network === 'tiktok' ? 'TikTok' : 'Reel'}): contenido, peso, plazo y precio, con su código.`
 }
@@ -762,7 +754,7 @@ export const displayName = (x: Pick<Influencer, 'name' | 'handle'>) => (x.name &
 
 const csvCell = (v: unknown) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
 /** Contactos del perfil (o, si aún no se leyó, los que aparecen en lo encontrado). */
-const ownContacts = (x: Influencer) => (x.contacts?.length ? x.contacts : contactsFrom([x.bio || '', ...x.evidence.map((e) => e.text)].join(' '), [], x))
+const ownContacts = (x: Influencer) => (x.contacts?.length ? x.contacts : contactsFrom([x.bio || '', ...x.evidence.map((e) => e.text)].join(' '), [], x)).filter((c) => c.type in CONTACT_TXT)
 /** Contactos de la ficha y de sus otras redes (sin los enlaces a los perfiles que ya están unificados en ella). */
 export const contactsOf = (x: Influencer) => {
   const group = profilesOf(x), out: Contact[] = []
@@ -776,7 +768,7 @@ export const contactsOf = (x: Influencer) => {
 /* ---------- Un influencer en varias redes ---------- */
 const hkey = (h: string) => String(h || '').toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]/g, '')
 /** La ficha y sus perfiles en otras redes. */
-export const profilesOf = (x: Influencer): Influencer[] => [x, ...(x.alts || [])]
+export const profilesOf = (x: Influencer): Influencer[] => [x, ...(x.alts || []).filter((a) => a.network in NET_TXT)]
 export const networksOf = (x: Influencer): Net[] => [...new Set(profilesOf(x).map((y) => y.network))]
 /** Seguidores sumando todas sus redes (sin dato = null). */
 export const totalFollowers = (x: Influencer) => { const f = profilesOf(x).map((y) => y.followers).filter((v): v is number => v != null); return f.length ? f.reduce((a, b) => a + b, 0) : null }
@@ -899,12 +891,12 @@ export function reclassifyAll() {
 }
 
 /**
- * Añade un perfil a mano por su enlace (Instagram, TikTok, Facebook, YouTube o Telegram): se lee su perfil público con
+ * Añade un perfil a mano por su enlace (Instagram, TikTok, Facebook o Telegram): se lee su perfil público con
  * la extensión (nombre, foto, seguidores y contactos) y se puntúa como los encontrados en la búsqueda.
  */
 export async function addInfluencerByUrl(url: string, opts: { provinces: Province[]; brand: string; rivals: string[]; send?: typeof publisherCommand }) {
   const pr = profileOf(url.trim())
-  if (!pr) throw new Error('El enlace no es de un perfil de Instagram, TikTok, Facebook, YouTube o Telegram.')
+  if (!pr) throw new Error('El enlace no es de un perfil de Instagram, TikTok, Facebook o Telegram.')
   const id = 'i' + (pr.network + ':' + pr.handle).replace(/[^a-z0-9]/gi, '').slice(0, 40)
   const now = Date.now()
   const owner = useInfluencers.getState().list.find((y) => y.alts?.some((a) => a.id === id))

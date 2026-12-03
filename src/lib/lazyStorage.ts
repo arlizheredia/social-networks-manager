@@ -17,8 +17,10 @@ import type { PersistStorage, StorageValue } from 'zustand/middleware'
 
 const idb: UseStore | null = typeof indexedDB !== 'undefined' ? createStore('snm-state', 'kv') : null
 const pending = new Map<string, StorageValue<unknown>>()
-/** Estados ya leídos: hasta entonces no se escribe (un estado aún vacío no puede pisar lo guardado). */
+/** Estados ya cargados del todo: hasta entonces no se escribe (un estado aún vacío no puede pisar lo guardado). */
 const loaded = new Set<string>()
+/** Estados cuya lectura falló: no se escribe nada en esta sesión (mejor no guardar que borrar lo guardado). */
+const failed = new Set<string>()
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('snm-state') : null
 let timer: ReturnType<typeof setTimeout> | undefined
 let warned = false
@@ -56,18 +58,34 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
       if (!idb) { loaded.add(name); return readLocal(name) }
       return (async () => {
         let v: StorageValue<S> | null = null
-        try { const raw = await idbGet<string>(name, idb); if (raw) v = JSON.parse(raw) as StorageValue<S> } catch { /* se intenta con localStorage */ }
+        try {
+          const raw = await idbGet<string>(name, idb)
+          if (raw) {
+            v = JSON.parse(raw) as StorageValue<S>
+            // una pestaña con la versión anterior de la app pudo seguir guardando en localStorage: si esa copia tiene
+            // más datos, se recupera (y se libera ese espacio)
+            const old = (() => { try { return localStorage.getItem(name) } catch { return null } })()
+            if (old && old.length > raw.length * 1.2) { try { v = JSON.parse(old) as StorageValue<S>; await idbSet(name, old, idb); localStorage.removeItem(name) } catch { /* se queda la de IndexedDB */ } }
+            else if (old) { try { localStorage.removeItem(name) } catch { /* */ } }
+            // copia de lo que había al abrir la app (para recuperarlo si algo saliera mal durante la sesión)
+            void idbSet(name + '.inicio', raw, idb).catch(() => {})
+          }
+        } catch (e) {
+          // no se pudo leer: en esta sesión no se escribe, para no pisar lo guardado con un estado vacío
+          failed.add(name); console.error('[Social Networks Manager] No se pudieron leer los datos guardados:', e)
+          return readLocal(name)
+        }
         if (!v) {
           // primera vez con IndexedDB: se trae lo que había en localStorage y se libera ese espacio
           v = readLocal(name)
           if (v) { try { await idbSet(name, JSON.stringify(v), idb); localStorage.removeItem(name) } catch { /* se queda en localStorage */ } }
         }
-        loaded.add(name)
+        // (se marca como cargado cuando el estado termina de hidratarse: ver syncAcrossTabs)
         return v
       })()
     },
     setItem: (name, value) => {
-      if (!loaded.has(name)) return
+      if (!loaded.has(name) || failed.has(name)) return
       pending.set(name, value as StorageValue<unknown>)
       if (!timer) timer = setTimeout(flush, delay)
     },
@@ -84,7 +102,10 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
  * leer lo guardado (así una pestaña antigua no pisa lo que se cambió en otra). Vale para los estados en IndexedDB
  * (aviso entre pestañas) y en localStorage (evento «storage»).
  */
-export function syncAcrossTabs(name: string, store: { persist: { rehydrate: () => unknown } }) {
+export function syncAcrossTabs(name: string, store: { persist: { rehydrate: () => unknown; hasHydrated: () => boolean; onFinishHydration: (fn: () => void) => () => void } }) {
+  // solo se escribe cuando el estado guardado ya se cargó y se mezcló con el de la app (nunca un estado a medias)
+  if (store.persist.hasHydrated()) loaded.add(name)
+  store.persist.onFinishHydration(() => loaded.add(name))
   if (typeof window === 'undefined') return
   const reload = () => { if (!pending.has(name)) void store.persist.rehydrate() }
   window.addEventListener('storage', (e) => { if (e.key === name && e.newValue != null) reload() })

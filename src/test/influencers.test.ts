@@ -10,7 +10,8 @@ describe('Influencers · fase 1: candidatos', () => {
     expect(profileOf('https://www.instagram.com/yulicocina/')).toMatchObject({ network: 'instagram', handle: 'yulicocina' })
     expect(profileOf('https://www.instagram.com/p/Cx1/', 'Yuli Cocina (@yulicocina) • Instagram')).toMatchObject({ handle: 'yulicocina' })
     expect(profileOf('https://www.tiktok.com/@elholguinero/video/123')).toMatchObject({ network: 'tiktok', handle: 'elholguinero' })
-    expect(profileOf('https://www.youtube.com/@VlogDesdeBayamo/videos')).toMatchObject({ network: 'youtube', handle: 'VlogDesdeBayamo' })
+    // YouTube no se usa: sus enlaces no son perfiles
+    expect(profileOf('https://www.youtube.com/@VlogDesdeBayamo/videos')).toBeNull()
     expect(profileOf('https://t.me/s/combosholguin')).toMatchObject({ network: 'telegram', handle: 'combosholguin' })
     expect(profileOf('https://www.facebook.com/groups/123')).toBeNull()
     expect(profileOf('https://www.facebook.com/SantiagoEnVivo')).toMatchObject({ network: 'facebook', handle: 'santiagoenvivo' })
@@ -90,11 +91,10 @@ describe('Influencers · perfil legible y exportación', () => {
     const j = parseProfile('facebook', { title: '', text: 'Joiker Fashion\n48 mil seguidores • 57 seguidos\nEstilista Integral, con más de 30 años de experiencia.\nSalón de belleza · €\nEnviar mensaje' })
     expect(j).toMatchObject({ name: 'Joiker Fashion', category: 'Salón de belleza', followers: 48000 })
   })
-  it('Instagram, YouTube y Telegram: de la descripción de la página', async () => {
+  it('Instagram y Telegram: de la descripción de la página', async () => {
     const { parseProfile } = await import('@/features/competition/influencers')
     expect(parseProfile('instagram', { title: '', text: '', meta: { ogTitle: 'Yuli Cocina (@yulicocina) • Instagram photos and videos', ogDesc: '25K Followers, 300 Following, 120 Posts - Yuli Cocina (@yulicocina) on Instagram: "Recetas cubanas desde Holguín"', ogImage: 'https://x/img.jpg' } }))
       .toMatchObject({ name: 'Yuli Cocina', bio: 'Recetas cubanas desde Holguín', followers: 25000, avatar: 'https://x/img.jpg' })
-    expect(parseProfile('youtube', { title: '', text: '12 K suscriptores', meta: { ogTitle: 'Vlog desde Bayamo - YouTube', ogDesc: 'Vida en Cuba y comida' } })).toMatchObject({ name: 'Vlog desde Bayamo', followers: 12000 })
   })
   it('un titular de Google no se usa como nombre', async () => {
     const { candidatesFromHits, displayName } = await import('@/features/competition/influencers')
@@ -148,7 +148,8 @@ describe('Influencers · búsqueda más amplia y títulos genéricos', () => {
     const { influencerQueries } = await import('@/features/competition/influencers')
     const q = influencerQueries(['Santiago de Cuba'])
     expect(q).toHaveLength(3)
-    expect(q[1].q).toMatch(/site:facebook.com OR site:youtube.com/)
+    expect(q[1].q).toMatch(/^site:facebook.com /)
+    expect(q.map((x) => x.q).join(' ')).not.toMatch(/youtube/)
     expect(q.map((x) => x.q).join(' ')).toMatch(/santiaguero/)
     expect(q.map((x) => x.q).join(' ')).toMatch(/creador digital/)
   })

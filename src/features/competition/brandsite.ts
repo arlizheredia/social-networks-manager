@@ -10,7 +10,7 @@ import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES
 import type { BrandProfile } from './store'
 import type { SiteAudit } from './siteAudit'
 
-export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit }
+export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit; /** enlaces a perfiles de redes sociales que hay en la página */ social?: string[] }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const has = (t: string, w: string) => new RegExp('(^|[^a-z])' + esc(normL(w)) + '($|[^a-z])').test(t)

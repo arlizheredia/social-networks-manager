@@ -37,7 +37,7 @@ describe('Sección 2.4 de combos', () => {
     const { compHtml } = await import('@/features/competition/html')
     const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
     const none = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [newCompetitor('Fagales Market', { status: 'confirmado' })], brandProfile: bp })
-    expect(compHtml(none)).toMatch(/<h3>2.4 Combos de comida<\/h3>\s*<p>No se encontraron combos con precio/)
+    expect(compHtml(none)).toMatch(/<h3>\d\.\d Combos de comida<\/h3>\s*<p>No se encontraron combos con precio/)
     const old = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [
       newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Santiago de Cuba'], prices: [{ product: 'Combo Cárnico', price: 117.65, currency: 'USD', note: '' }] }),
       // sin cobertura confirmada en el oriente: no entra en la comparativa de combos
@@ -47,7 +47,10 @@ describe('Sección 2.4 de combos', () => {
     ], brandProfile: bp })
     expect(old.combos?.floor).toMatchObject({ who: 'Envío Nacional', combo: { price: 90 } })
     expect(old.combos?.cheapest.map((x) => x.who)).toEqual(['Envío Nacional', 'Fagales Market'])
-    expect(old.combos?.scope?.excluded).toEqual(['Habana Market'])
+    // sin presencia identificada en ninguna provincia: no entra en el informe
+    expect(old.combos?.scope?.excluded).toEqual([])
+    expect(old.noPresence).toEqual(['Habana Market'])
+    expect(old.threats.map((t) => t.name)).not.toContain('Habana Market')
     expect(compHtml(old)).toMatch(/competencia que entrega en el oriente/)
     // la fuente de cada combo: la página del sitio o un precio guardado en la ficha
     expect(compHtml(old)).toMatch(/<th>Fuente<\/th>/)
@@ -63,9 +66,11 @@ describe('Informe sin comentarios analizados', () => {
     const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
     const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Santiago de Cuba'], tids: [], competitors: [], brandProfile: bp })
     const html = compHtml(m)
-    expect(html).not.toMatch(/Análisis de redes sociales/)
-    expect(html).toMatch(/<h2>4\. (Propuesta|Recomendaciones)/)
-    expect(html).not.toMatch(/<h2>8\./)
+    expect(html).not.toMatch(/La voz del cliente/)
+    // los apartados siguen numerados sin huecos
+    const nums = [...html.matchAll(/<h2>(\d+)\. /g)].map((x) => +x[1])
+    expect(nums).toEqual(nums.map((_, i) => i + 1))
+    expect(html).toMatch(/<h2>\d+\. Oportunidades y recomendaciones<\/h2>/)
   })
 })
 
@@ -84,5 +89,89 @@ describe('Referencias de Internet del informe de competencia', () => {
     // en el texto, la llamada enlaza con su referencia
     const n = html.match(/<li id="ref-(\d+)"><a name="ref-\d+"><\/a>Sitio de Cubakilos/)![1]
     expect(html).toContain(`href="#ref-${n}">[${n}]`)
+  })
+})
+
+describe('Informe: dinámicas en redes sociales y estudio de la competencia', () => {
+  it('apartados 2.8 y 2.9 con las publicaciones del sector y su referencia', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const { setComp } = await import('@/features/competition/store')
+    const { postFromPage } = await import('@/features/competition/social')
+    const fag = newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Holguín'], socials: [{ network: 'facebook', url: 'https://www.facebook.com/fagalesmarket', handle: 'fagalesmarket', followers: 52000 }] })
+    // una publicación leída de su cuenta y otra de un seguimiento de comentarios (esta no cuenta)
+    const reel = postFromPage(fag, 'facebook', 'https://www.facebook.com/fagalesmarket/posts/1', { title: '', text: '', stats: { likes: 2000, comments: 900, desc: 'SORTEO de un combo para tu familia en Cuba' } })
+    setComp({ socialPosts: { at: Date.now(), posts: [reel, { ...reel, url: 'https://www.facebook.com/holguinenfotos/posts/9', who: 'Holguín en fotos', source: 'seguimiento' }] } })
+    const bp = { coverage: {}, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], competitors: [fag], brandProfile: bp })
+    const html = compHtml(m)
+    expect(html).toMatch(/<h3>4\.\d Dinámicas en redes sociales con más alcance<\/h3>/)
+    expect(html).toMatch(/Sorteos y concursos/)
+    expect(html).toMatch(/<h3>4\.\d Contenidos, ofertas y comunidad de cada competidor<\/h3>/)
+    expect(html).toContain('Facebook: 52.000')
+    expect(html).toContain('<a href="https://www.facebook.com/fagalesmarket/posts/1">')
+    expect(m.recommendations.join(' ')).toMatch(/Probar sorteos y concursos/)
+    expect(html).not.toContain('Holguín en fotos')
+    // el enlace de cada publicación se ve en la tabla
+    expect(html).toContain('>facebook.com/fagalesmarket/posts/1</a>')
+    setComp({ socialPosts: null })
+  })
+})
+
+describe('Propuesta de contenidos por provincia y red social', () => {
+  it('cada provincia tiene, en cada red, hasta 5 ejemplos de publicaciones y reels', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const bp = { coverage: { Holguín: '14 municipios', 'Las Tunas': '7 municipios' }, payments: ['Visa'], deliveryHours: 72, publicPrices: true, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín', 'Las Tunas'], tids: [], competitors: [], brandProfile: bp })
+    const nets = m.regional!.networks
+    // solo Facebook, Instagram y TikTok
+    expect(nets.map((n) => n.network)).toEqual(['Facebook', 'Instagram', 'TikTok'])
+    for (const n of nets) for (const x of n.ideas) {
+      expect(x.examples!.length).toBeGreaterThan(0)
+      expect(x.examples!.length).toBeLessThanOrEqual(5)
+      expect(x.examples!.every((e) => e.format && e.title && e.copy)).toBe(true)
+    }
+    expect(nets[0].ideas.find((x) => x.province === 'Holguín')!.examples!.map((e) => e.title).join(' ')).toMatch(/Holguín/)
+    const html = compHtml(m)
+    expect(html).toContain('Ejemplos de publicaciones y reels')
+    expect(html).toMatch(/<ol><li><b>Reel 20–30 s · Así llega un combo a /)
+  })
+})
+
+describe('Los ejemplos de la propuesta de contenidos salen de la competencia', () => {
+  it('reels y publicaciones reales de la competencia en esa red, primero de los presentes en la provincia, con enlace y adaptación', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const { setComp } = await import('@/features/competition/store')
+    const { postFromPage } = await import('@/features/competition/social')
+    const fag = newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Holguín'] })
+    const cub = newCompetitor('Cubakilos', { status: 'confirmado', provinces: ['Las Tunas'] })
+    const tt = (c: typeof fag, n: number, desc: string, views: number) => postFromPage(c, 'tiktok', `https://www.tiktok.com/@x/video/${n}`, { title: '', text: '', stats: { likes: 10, comments: 1, views, desc } })
+    setComp({ socialPosts: { at: Date.now(), posts: [tt(cub, 1, 'Oferta 10% de descuento en combos', 90000), tt(fag, 2, 'SORTEO de un combo para tu familia', 20000)] } })
+    const bp = { coverage: { Holguín: '14 municipios' }, payments: [], deliveryHours: 72, publicPrices: true, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], competitors: [fag, cub], brandProfile: bp })
+    const tk = m.regional!.networks.find((n) => n.network === 'TikTok')!.ideas.find((x) => x.province === 'Holguín')!
+    // Fagales está en Holguín: su reel va primero aunque tenga menos actividad
+    expect(tk.fromRivals!.map((e) => e.who)).toEqual(['Fagales Market', 'Cubakilos'])
+    expect(tk.fromRivals![0].adapt).toMatch(/^En .* para Holguín: Sorteo de un combo/)
+    expect(tk.fromRivals![0].adapt).toMatch(/Fagales Market ya lo hace en Holguín/)
+    const html = compHtml(m)
+    expect(html).toContain('>tiktok.com/@x/video/2</a>')
+    // en Facebook no hay publicaciones de la competencia: ejemplos propuestos (sin aviso)
+    expect(html).not.toMatch(/Aún no hay reels ni publicaciones de la competencia/)
+    setComp({ socialPosts: null })
+  })
+})
+
+describe('Competidores sin confirmar en el informe', () => {
+  it('entran en el ranking y en la comparativa, aclarando «sin confirmar»', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const bp = { coverage: { Holguín: '14 municipios' }, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], brandProfile: bp, competitors: [
+      newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Holguín'], payments: ['Zelle'] }),
+      newCompetitor('Cubakilos', { status: 'pendiente', source: 'web', provinces: ['Holguín'], url: 'https://cubakilos.com/' }),
+    ] })
+    expect(m.threats.map((t) => [t.name, !!t.pending])).toEqual(expect.arrayContaining([['Fagales Market', false], ['Cubakilos', true]]))
+    const html = compHtml(m)
+    expect(html).toMatch(/Cubakilos<\/b> <i>\(sin confirmar\)<\/i>|Cubakilos <i>\(sin confirmar\)<\/i>/)
+    expect(html).not.toMatch(/\(por confirmar\)/)
   })
 })

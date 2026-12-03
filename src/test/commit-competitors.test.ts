@@ -38,3 +38,21 @@ describe('La ficha de la marca no pierde lo que el usuario cambia durante una b�
     expect(b).toMatchObject({ payments: ['Visa', 'Maestro'], deliveryHours: 72, manual: ['coverage'] })
   })
 })
+
+describe('Las confirmaciones se recuerdan', () => {
+  it('un competidor confirmado, borrado y detectado de nuevo (con otro nombre o por su sitio) llega confirmado; descartarlo lo olvida', async () => {
+    const { confirmCompetitor, removeCompetitor, deleteCompetitor, clearCompetitors } = await import('@/features/competition/store')
+    setComp({ competitors: [newCompetitor('Cubakilos', { id: 'k', status: 'pendiente', url: 'https://cubakilos.com/' })], confirmed: [], ignored: [] })
+    confirmCompetitor('k')
+    removeCompetitor('k')
+    clearCompetitors()
+    // la búsqueda lo vuelve a encontrar (por confirmar), escrito distinto y con su sitio
+    commitCompetitors([newCompetitor('Cuba Kilos', { id: 'k2', status: 'pendiente', url: 'https://www.cubakilos.com' })], [])
+    expect(useCompetition.getState().competitors.find((c) => c.id === 'k2')?.status).toBe('confirmado')
+    // descartarlo («no es un competidor») olvida la confirmación
+    deleteCompetitor('k2')
+    setComp({ ignored: [] })
+    commitCompetitors([newCompetitor('Cubakilos', { id: 'k3', status: 'pendiente', url: 'https://cubakilos.com/' })], [])
+    expect(useCompetition.getState().competitors.find((c) => c.id === 'k3')?.status).toBe('pendiente')
+  })
+})

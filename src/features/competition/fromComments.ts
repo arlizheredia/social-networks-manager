@@ -11,7 +11,7 @@ import { brandKeys } from '@/features/comments/normalize'
 import type { Comment } from '@/features/comments/types'
 import { countTxt } from '@/features/comments/tracking'
 import { autoFillCompetitors } from './discover'
-import { setComp, setRun, useCompetition, type Competitor } from './store'
+import { applyConfirmed, setComp, setRun, useCompetition, type Competitor } from './store'
 
 export const COMPETITORS_LINK = '#/competencia'
 let busy: Promise<string[]> | null = null
@@ -30,7 +30,8 @@ export async function competitorsFromComments(comments: Comment[], o: { notify?:
     setComp((s) => {
       const keys = new Set(s.competitors.flatMap((c) => [c.name, ...c.aliases]).map((n) => n.toLowerCase()))
       const add: Competitor[] = fresh.filter((c) => !keys.has(c.name.toLowerCase()))
-      return add.length ? { competitors: [...s.competitors, ...add] } : {}
+      // si el usuario ya lo confirmó alguna vez, llega confirmado
+      return add.length ? { competitors: applyConfirmed([...s.competitors, ...add], s.confirmed || []) } : {}
     })
     const names = fresh.map((c) => c.name)
     if (o.notify !== false) notifyNew(names, o.where)

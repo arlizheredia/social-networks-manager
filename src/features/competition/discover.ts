@@ -19,7 +19,24 @@ import { newCompetitor, type Competitor, type PriceRef } from './store'
 import { extractCombos } from './combos'
 
 /** Nombre o dominio reducido a letras y números, sin artículos ni terminación del dominio («La Bodega del Chago» y «labodegadelchago.com» → «bodegadelchago»). */
-const flatName = (s: string) => normL(String(s || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\.(com|net|org|shop|store|online|cu|es|us|mx|app|co)(\/.*)?$/i, '')).replace(/^(la|el|los|las|the)\s+/, '').replace(/^(la|el|los|las)(?=[a-z]{5,})/, '').replace(/[^a-z0-9ñ]/g, '')
+const SOCIAL_HOST = /(^|\.)(facebook|fb|instagram|tiktok|youtube|twitter|x|t|telegram|wa|whatsapp|linktr|google|bing|duckduckgo)\.(com|me|ee|org)$/i
+const flatName = (s0: string) => {
+  let s = String(s0 || '').trim()
+  // un dominio suelto («labodegadelchago.com») se trata como dirección
+  if (!/\s/.test(s) && /^[\w-]+(\.[\w-]+)*\.[a-z]{2,6}(\/\S*)?$/i.test(s)) s = 'https://' + s
+  // una dirección: el nombre del sitio (sin «www.» ni terminación); en una red social, el usuario de la página
+  // («facebook.com/TigreBurger» → «tigreburger»); páginas genéricas de la red (anuncios, grupos, perfil sin nombre) no sirven
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s), host = u.hostname.replace(/^(www|m|web|es-la|es)\./i, '')
+      if (SOCIAL_HOST.test(host)) {
+        const seg = u.pathname.split('/').filter(Boolean)[0] || ''
+        s = /^(ads|groups|events|watch|profile\.php|people|pages|sharer|share|search|p|reel|reels|explore|hashtag|s)$/i.test(seg) ? '' : seg.replace(/^@/, '')
+      } else s = host.replace(/\.(com|net|org|shop|store|online|info|cu|es|us|mx|app|co|biz)(\.[a-z]{2})?$/i, '')
+    } catch { s = '' }
+  }
+  return normL(s).replace(/^(la|el|los|las|the)\s+/, '').replace(/^(la|el|los|las)(?=[a-z]{5,})/, '').replace(/[^a-z0-9ñ]/g, '')
+}
 /** ¿Es el mismo negocio aunque esté escrito distinto? (espacios, tildes, artículo, dominio o un nombre dentro del otro) */
 export function sameBusiness(a: string, b: string) {
   const x = flatName(a), y = flatName(b)

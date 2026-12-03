@@ -1,6 +1,7 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
 import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
+import type { SocialPost, SocialProfile } from './social'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { createStore, del, get, keys, set } from 'idb-keyval'
@@ -27,6 +28,8 @@ export interface Competitor {
   url: string
   /** Direcciones de referencia que indica el usuario (sitio, página de Facebook, catálogo, reseñas). */
   refUrls?: string[]
+  /** Páginas de combos de su sitio: las que indica el usuario (primero) y las que se encuentran solas en su sitio. */
+  catalogUrls?: string[]
   verifiedAt: number | null
   source: 'manual' | 'detectado' | 'web'
   /** Encontrados en Internet: quedan por confirmar hasta que el usuario los acepta. */
@@ -53,6 +56,12 @@ export interface Competitor {
   site?: SiteAudit | null
   /** Canal público de Telegram (catálogo, precios y ofertas). */
   telegram?: TelegramInfo | null
+  /** Su logo: la foto de perfil de su página de Facebook, Instagram o TikTok (en pequeño) o, si no, el icono de su sitio. */
+  logo?: string
+  /** De dónde salió el logo: su red social (se prefiere) o su sitio. */
+  logoFrom?: 'red' | 'sitio'
+  /** Sus perfiles en redes sociales (enlazados desde su sitio o su ficha), con seguidores si se leyeron. */
+  socials?: SocialProfile[]
 }
 export interface AdsInfo { at: number; url: string; active: number; since: string; samples: string[]; prices: PriceRef[] }
 export interface TelegramInfo { at: number; url: string; title: string; samples: string[]; prices: PriceRef[]; combos: number }
@@ -104,7 +113,7 @@ export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ 
 export const provKey = (ps: readonly string[]) => PROVINCES.filter((p) => ps.includes(p)).join('|')
 export const analysisName = (ps: readonly string[]) => (ps.length === PROVINCES.length ? 'Todo el oriente' : PROVINCES.filter((p) => ps.includes(p)).join(', '))
 
-interface CompState { /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[] }
+interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[] }
 export const useCompetition = create<CompState>()(persist(() => ({
   analyses: [] as Analysis[],
   competitors: [] as Competitor[],
@@ -112,13 +121,20 @@ export const useCompetition = create<CompState>()(persist(() => ({
   // por defecto, todo el oriente
   provinces: [...PROVINCES] as Province[],
   ignored: [] as string[],
+  confirmed: [] as string[],
   webSearch: true as boolean,
-  adLibrary: true as boolean,
-  telegram: true as boolean,
+  // Biblioteca de anuncios de Meta: desactivada por defecto (se activa en Opciones de las actualizaciones)
+  adLibrary: false as boolean,
+  // canales de Telegram: desactivados por defecto (se activan en Opciones de las actualizaciones)
+  telegram: false as boolean,
 }), {
-  name: 'snm.competition', version: 7, storage: lazyStorage(),
+  name: 'snm.competition', version: 9, storage: lazyStorage(),
   migrate: (p0, v) => {
-    const p = { analyses: [], ignored: [], webSearch: true, adLibrary: true, telegram: true, ...(p0 as object) } as unknown as CompState
+    const p = { analyses: [], ignored: [], webSearch: true, adLibrary: false, telegram: false, ...(p0 as object) } as unknown as CompState
+    // los canales de Telegram pasan a estar desactivados por defecto (también en las copias guardadas antes)
+    if (v < 8) p.telegram = false
+    // y la Biblioteca de anuncios, también (una sola vez: después se respeta lo que elija el usuario)
+    if (v < 9) p.adLibrary = false
     // la periodicidad por defecto pasa a semanal: los análisis creados con el valor anterior (cada 2 semanas) se actualizan
     if (v < 7) p.analyses = (p.analyses || []).map((a) => (!a.every || a.every === '2weeks' ? { ...a, every: 'week' as const } : a))
     // antes el valor inicial era solo Santiago y Guantánamo: pasa a todo el oriente
@@ -128,7 +144,10 @@ export const useCompetition = create<CompState>()(persist(() => ({
   // fichas incompletas (de versiones anteriores o importadas) se completan al cargar: no rompen la app
   merge: (saved, cur) => {
     const p = { ...cur, ...(saved as Partial<CompState>) }
-    p.competitors = (Array.isArray(p.competitors) ? p.competitors : []).filter((c) => c && c.id && c.name).map(fullCompetitor)
+    p.confirmed = Array.isArray(p.confirmed) ? p.confirmed : []
+    // los ya confirmados se recuerdan (también los de antes de guardar esta lista)
+    p.confirmed = [...new Set([...p.confirmed, ...(Array.isArray(p.competitors) ? p.competitors : []).filter((c) => c?.status === 'confirmado').flatMap(confirmKeys)])]
+    p.competitors = applyConfirmed((Array.isArray(p.competitors) ? p.competitors : []).filter((c) => c && c.id && c.name).map(fullCompetitor), p.confirmed)
     return p
   },
 }))
@@ -161,7 +180,9 @@ export function upsertCompetitor(c0: Competitor) {
 /** Elimina una ficha (si se vuelve a encontrar en una búsqueda, se crea de nuevo). */
 export const removeCompetitor = (id: string) => setComp((s) => ({ competitors: s.competitors.filter((x) => x.id !== id) }))
 /** Descarta una ficha: no se vuelve a crear aunque se detecte otra vez. */
-export const deleteCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.filter((x) => x.id !== id), ignored: c ? [...new Set([...s.ignored, c.name, ...c.aliases])] : s.ignored } })
+export const deleteCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.filter((x) => x.id !== id), ignored: c ? [...new Set([...s.ignored, c.name, ...c.aliases])] : s.ignored,
+  // descartarlo («no es un competidor») olvida también que se confirmó
+  confirmed: c ? s.confirmed.filter((k) => !confirmKeys(c).includes(k)) : s.confirmed } })
 
 /** Borra todas las fichas de competidores y los descartados; la próxima búsqueda en Internet empieza de cero. */
 export const clearCompetitors = () => setComp({ competitors: [], ignored: [], lastWeb: null })
@@ -197,10 +218,27 @@ export function commitCompetitors(list: Competitor[], base: Competitor[]) {
         return { ...c, ...Object.fromEntries(man.map((k) => [k, (u as unknown as Record<string, unknown>)[k]])), manual: man, status: u.status === 'confirmado' || c.status === 'confirmado' ? 'confirmado' as const : c.status, verifiedAt: u.verifiedAt ?? c.verifiedAt }
       })
     s.competitors.forEach((c) => { if (!baseIds.has(c.id) && !out.some((x) => x.id === c.id)) out.push(c) }) // creada durante el proceso
-    return { competitors: out }
+    // los que el usuario ya confirmó alguna vez llegan confirmados
+    return { competitors: applyConfirmed(out, s.confirmed || []) }
   })
 }
-export const confirmCompetitor = (id: string) => setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, status: 'confirmado' as const } : c)) }))
+export const confirmCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.map((x) => (x.id === id ? { ...x, status: 'confirmado' as const } : x)), confirmed: c ? [...new Set([...s.confirmed, ...confirmKeys(c)])] : s.confirmed } })
+
+/* ---------- Confirmaciones que se recuerdan ---------- */
+/** Claves de un competidor: su nombre, sus otros nombres y su sitio, reducidos a letras y números (sin artículo ni «.com»). */
+export function confirmKeys(c: Pick<Competitor, 'name' | 'aliases' | 'url'>) {
+  const host = (() => { try { return /^https?:/.test(c.url || '') ? new URL(c.url).hostname.replace(/^www\./, '') : '' } catch { return '' } })()
+  const social = /(^|\.)(facebook|fb|instagram|tiktok|t)\.(com|me)$/.test(host)
+  return [...new Set([c.name, ...(c.aliases || []), social ? '' : host.replace(/\.[a-z]{2,6}(\.[a-z]{2})?$/, '')]
+    .map((n) => String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9ñ]/g, ''))
+    .filter((k) => k.length >= 4))]
+}
+/** Los «por confirmar» que el usuario ya confirmó alguna vez pasan a confirmados. */
+export function applyConfirmed(list: Competitor[], confirmed: string[]) {
+  if (!confirmed.length) return list
+  const set = new Set(confirmed)
+  return list.map((c) => (c.status === 'pendiente' && confirmKeys(c).some((k) => set.has(k)) ? { ...c, status: 'confirmado' as const } : c))
+}
 
 /* ---------- Estado de los procesos en curso ----------
  * Fuera de los componentes: cambiar de pestaña o de sección no pierde el progreso ni el informe generado. */
@@ -294,4 +332,11 @@ export async function deleteAnalysis(a: Analysis) {
   const ids = runsOf(useCompHistory.getState().list, a).map((r) => r.id)
   await deleteCompReports(ids)
   setComp((s) => ({ analyses: s.analyses.filter((x) => x.id !== a.id) }))
+}
+
+/** Fotos de red social que llevan varios competidores a la vez: es la de la cuenta conectada en el navegador, no su logo. */
+export function sharedLogos(cs: Pick<Competitor, 'logo' | 'logoFrom'>[]): Set<string> {
+  const n = new Map<string, number>()
+  cs.forEach((c) => { if (c.logo && c.logoFrom === 'red') n.set(c.logo, (n.get(c.logo) || 0) + 1) })
+  return new Set([...n].filter(([, k]) => k > 1).map(([l]) => l))
 }

@@ -12,7 +12,7 @@ import {
   type CollabResult, type Influencer, type InfStatus, type Net, type InfEdit,
 } from './influencers'
 
-const NETS: Net[] = ['facebook', 'instagram', 'tiktok', 'youtube', 'telegram']
+const NETS: Net[] = ['facebook', 'instagram', 'tiktok', 'telegram']
 const STATUSES: InfStatus[] = ['revisar', 'contactado', 'colaborando', 'descartado']
 const brandName = () => { const p = getPrefs().report; return p.client || p.terms.split(',')[0]?.trim() || 'la marca' }
 
@@ -61,7 +61,7 @@ export function InfluencersTab() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHead title="Influencers por provincia" sub="Personas que pueden colaborar con tu marca: creadores de contenido (también de la diáspora con raíces en la provincia) y clientes que ya la recomiendan; los negocios y los medios no entran. Se buscan en los comentarios de tus seguimientos y en Google por provincia y red; después se lee su perfil público y la IA los clasifica. Se puntúan de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo." />
+        <CardHead title="Influencers por provincia" sub="Personas que pueden colaborar con tu marca: creadores de contenido (también de la diáspora con raíces en la provincia) y clientes que ya la recomiendan; los negocios y los medios no entran. Se buscan en los comentarios de tus seguimientos y en Internet por provincia y red; después se lee su perfil público y la IA los clasifica. Se puntúan de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo." />
         {/* objetivo de la búsqueda: de la configuración (cliente o marca y enfoque de los informes) y de la ficha de la marca */}
         <p className="mb-2 text-sm"><b className="font-medium">Objetivo:</b> personas relacionadas con <b className="font-medium">{goal.brand || 'tu marca'}</b>{goal.terms.length > 1 ? ` (${goal.terms.slice(1).join(', ')})` : ''}{goal.keywords.length > 0 && <> o con <span className="text-text-2">{goal.keywords.join(', ')}</span></>}, y quienes promueven la ayuda a las familias cubanas, la compra de comida desde el exterior o el envío de combos a Cuba.
           {goal.fromSettings && <span className="ml-1 text-xs text-text-2">Las palabras salen del enfoque de los informes (Ajustes › General › Informes) y del sitio de tu marca.</span>}</p>
@@ -81,7 +81,7 @@ export function InfluencersTab() {
         </div>
         {sum && (
           <details className="mt-3 rounded-2xl border border-outline-2 px-4 py-2 text-sm">
-            <summary className="cursor-pointer text-text-2">Última búsqueda: {countTxt(sum.results, 'resultado', 'resultados')} de Google · {countTxt(sum.profiles, 'perfil reconocido', 'perfiles reconocidos')} · {countTxt(sum.added, 'nuevo', 'nuevos')}{sum.gone ? ` · ${countTxt(sum.gone, 'quitado', 'quitados')} por no estar disponible` : ''}{sum.blocked ? ' · el buscador pidió una verificación' : ''}</summary>
+            <summary className="cursor-pointer text-text-2">Última búsqueda: {countTxt(sum.results, 'resultado', 'resultados')} de la búsqueda · {countTxt(sum.profiles, 'perfil reconocido', 'perfiles reconocidos')} · {countTxt(sum.added, 'nuevo', 'nuevos')}{sum.gone ? ` · ${countTxt(sum.gone, 'quitado', 'quitados')} por no estar disponible` : ''}{sum.blocked ? ' · el buscador pidió una verificación' : ''}</summary>
             {sum.others.length ? <>
               <p className="mt-2 text-xs text-text-2">Resultados que no son un perfil (publicaciones, grupos u otras webs). Si alguno es de un influencer, abre el enlace, copia la dirección de su perfil y añádelo arriba.</p>
               <ul className="mt-1 space-y-1">{sum.others.map((o) => <li key={o.url} className="truncate text-xs"><a href={o.url} target="_blank" rel="noopener">{o.title || o.url}</a> <span className="text-text-3">· {o.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}</span></li>)}</ul>
@@ -122,7 +122,7 @@ export function InfluencersTab() {
           </Popover>
         </div>
         <SameSuggestions list={list} />
-        {!shown.length ? <Empty icon={<Icon name="person_search" />} title={list.length ? 'Nadie con esos filtros' : 'Aún no hay candidatos'}>{list.length ? 'Cambia la provincia o el estado.' : 'Pulsa «Buscar influencers»: se usan los comentarios de tus seguimientos y, con la extensión, Google.'}</Empty> : (
+        {!shown.length ? <Empty icon={<Icon name="person_search" />} title={list.length ? 'Nadie con esos filtros' : 'Aún no hay candidatos'}>{list.length ? 'Cambia la provincia o el estado.' : 'Pulsa «Buscar influencers»: se usan los comentarios de tus seguimientos y, con la extensión, una búsqueda en Internet.'}</Empty> : (
           <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
             {shown.slice(0, 80).map((x) => <Row key={x.id} x={x} onMeasure={() => setMeasure(x)} onEdit={() => setEditing(x)} />)}
           </div>
@@ -215,7 +215,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
       </div>
       <Textarea className="font-mono text-xs" rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Yuli Pérez | https://www.instagram.com/yuli/\nhttps://www.tiktok.com/@alguien'} />
       <div className={cn('mt-2 text-xs', text.trim() && !a.list.length ? 'text-error' : 'text-success')}>
-        {!text.trim() ? ' ' : !a.list.length ? 'No se ha detectado ningún perfil de Instagram, TikTok, Facebook, YouTube o Telegram.'
+        {!text.trim() ? ' ' : !a.list.length ? 'No se ha detectado ningún perfil de Instagram, TikTok, Facebook o Telegram.'
           : `${countTxt(a.list.length, 'perfil detectado', 'perfiles detectados')} (${a.format === 'json' ? 'JSON' : a.format === 'csv' ? 'Excel/CSV' : 'lista'}) · ${countTxt(nw, 'nuevo', 'nuevos')} · ${countTxt(existing, 'ya está', 'ya están')} (se actualizarán)${a.invalid ? ` · ${countTxt(a.invalid, 'fila sin enlace válido', 'filas sin enlace válido')}` : ''}`}
       </div>
     </Dialog>

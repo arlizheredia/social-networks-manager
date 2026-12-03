@@ -17,7 +17,13 @@ const citeComp = (name: string) => R.citeAll(RM?.webRefs?.competitors.find((c) =
 const citeBrand = (n = 2) => R.citeAll(RM?.webRefs?.brand.slice(0, n))
 /** Nombre de un competidor (o la marca) con sus llamadas, para una celda de tabla. */
 const nameCell = (name: string, extra = '') => ({ html: esc(name) + esc(extra) + (RM && name === RM.brand ? citeBrand(1) : citeComp(name)) })
+/** Llamada a una referencia (para funciones donde «R» es otra cosa). */
+const citeRef = (url: string, title: string) => R.cite(url, title)
+/** Enlace visible a una publicación («tiktok.com/@kanasta24/video/…»). */
+const postLink = (url: string) => `<a href="${esc(url)}">${esc(url.replace(/^https?:\/\/(www\.|m\.)?/, '').replace(/\?.*$/, '').slice(0, 60))}${url.replace(/^https?:\/\/(www\.|m\.)?/, '').length > 60 ? '…' : ''}</a>`
 /** Lista con elementos que ya traen HTML (llamadas a las referencias). */
+/** Recomendaciones que ya no se incluyen en el informe (también en los informes guardados antes). */
+const dropped = (x: string) => /botones de compra/i.test(x)
 const ulHtml = (a: string[]) => (a.length ? '<ul>' + a.map((x) => `<li>${x}</li>`).join('') + '</ul>' : '')
 
 /** Título de todos los informes de competencia: «Informe de la competencia y redes sociales - <cliente/marca>». */
@@ -25,157 +31,270 @@ export const compTitle = (m: Pick<CompModel, 'brand'>) => `Informe de la compete
 const join = (a: string[]) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1])
 const hrs = (h: number) => (h <= 48 ? `${h} h` : `${Math.round(h / 24)} días`)
 
-/** Comparativa de la marca con la competencia (tabla, sin gráficos). */
-function comparisonHtml(m: CompModel) {
+
+const ul = (a: string[]) => (a.length ? '<ul>' + a.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : '')
+type Cell = string | { html: string }
+/** Precio mínimo y máximo de cada competidor (y moneda: no se comparan USD con CUP). */
+export function priceRange(prices: CompModel['prices']) {
+  const g = new Map<string, { competitor: string; n: number; min: CompModel['prices'][number]; max: CompModel['prices'][number] }>()
+  const val = (p: CompModel['prices'][number]) => parseFloat(p.price.replace(',', '.')) || 0
+  prices.forEach((p) => {
+    const k = p.competitor + '|' + (p.price.split(' ').pop() || '')
+    const x = g.get(k)
+    if (!x) g.set(k, { competitor: p.competitor, n: 1, min: p, max: p })
+    else { x.n++; if (val(p) < val(x.min)) x.min = p; if (val(p) > val(x.max)) x.max = p }
+  })
+  return [...g.values()]
+}
+const table = (head: string[], rows: Cell[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'string' ? esc(c) : c.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+/** De dónde salió un combo: la página del sitio (enlace) o un precio guardado en la ficha. */
+const comboSource = (url: string) => (/^https?:\/\//.test(url || '') ? { html: R.cite(url, 'Página de combos') + ` <a href="${esc(url)}">${esc(url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` } : 'Precio guardado en la ficha')
+const NET: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
+const pendTag = (p?: boolean) => (p ? ' <i>(sin confirmar)</i>' : '')
+
+/* ----------------------------------------------------------------------------------------------------------------
+ * Cada apartado devuelve solo su contenido (sin título): el informe los numera según los que tengan datos, así no
+ * quedan huecos en la numeración. Lo que es detalle (listas completas, tablas por competidor) va a los anexos.
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+/** Comparativa de la marca con cada competidor (una fila por cada uno) y lo que dice el ecosistema de pago. */
+function comparisonBody(m: CompModel) {
   const rows = m.comparison || []
   if (rows.length < 2) return ''
   const yes = (b: boolean) => (b ? 'Sí' : 'No')
-  const H: string[] = ['<h3>2.3 Comparativa</h3>', `<p>${esc(m.brand)} frente a cada competidor, con los datos de su sitio, de Google y de los comentarios. «—» indica que no se encontró el dato.</p>`]
-  H.push(table(['', 'Provincias', 'Pagos', 'Zelle', 'Entrega', 'Combo desde', 'Reseñas', 'Combos públicos'], rows.map((r) => [
-    nameCell(r.name, r.kind === 'por confirmar' ? ' (por confirmar)' : ''), r.provinces ? `${r.provinces} de ${m.provinces.length}` : '—', r.payments.length ? r.payments.join(', ') : '—', yes(r.zelle), r.hours ? hrs(r.hours) : '—',
-    r.minPrice ? `${r.minPrice.value} ${r.minPrice.currency}` : '—', r.rating != null ? `${r.rating}/5` : '—', yes(r.publicPrices),
-  ])))
+  const H = [`<p>${esc(m.brand)} frente a cada competidor, con los datos de su sitio, de Google y de los comentarios. «—»: dato no encontrado.</p>`,
+    table(['', 'Provincias', 'Pagos', 'Zelle', 'Entrega', 'Combo desde', 'Reseñas', 'Combos públicos'], rows.map((r) => [
+      nameCell(r.name, r.kind === 'por confirmar' ? ' (sin confirmar)' : ''), r.provinces ? `${r.provinces} de ${m.provinces.length}` : '—', r.payments.length ? r.payments.join(', ') : '—', yes(r.zelle), r.hours ? hrs(r.hours) : '—',
+      r.minPrice ? `${r.minPrice.value} ${r.minPrice.currency}` : '—', r.rating != null ? `${r.rating}/5` : '—', yes(r.publicPrices),
+    ]))]
+  if (m.payEco.zelle.length) H.push(`<p><b>Pagos:</b> ${m.payEco.zelle.length > 1 ? 'operar con Zelle es el estándar del mercado, no una ventaja' : 'Zelle aparece en la competencia directa'} (${esc(join(m.payEco.zelle))}).${m.payEco.brandHasZelle ? '' : ` ${esc(m.brand)} no lo comunica: queda fuera del primer filtro de decisión.`}</p>`)
   return H.join('\n')
 }
-/** 2.6 El sitio oficial de la marca frente a los de la competencia: diseño, estilo, productos, confianza y venta. */
-function sitesHtml(m: CompModel) {
-  const S = m.siteCompare
-  const H: string[] = ['<h3>2.6 Sitio oficial frente a la competencia</h3>']
-  if (!S) {
-    if (!m.brandSite?.urls?.length && !(m.comparison || []).length) return ''
-    H.push(`<p class="muted">Este informe todavía no tiene la comparativa: para hacerla, la app abre la portada del sitio de ${esc(m.brand)} y la de cada competidor y mide su diseño, productos, confianza y facilidad para comprar. Eso ocurre al pulsar <b>Actualizar</b> en el análisis con la búsqueda en Internet activada y la extensión de Chrome en la versión 2.3.7 o superior; este informe se generó sin esa medición.</p>`)
-    H.push(siteGapsHtml(m))
-    return H.join('\n')
-  }
-  H.push(`<p>Portada de cada sitio puntuada de 0 a 100 en lo que influye en que un internauta compre: ${SITE_DIMS.map((d) => `<b>${esc(d.label.toLowerCase())}</b> (${esc(d.hint)})`).join('; ')}.${S.noBrand ? ` No se pudo medir el sitio de ${esc(m.brand)}: solo se compara la competencia.` : ''}</p>`)
-  H.push(table(['Sitio', ...SITE_DIMS.map((d) => d.label), 'Total'], S.rows.map((r) => [{ html: esc(r.isBrand ? `${r.name} (marca)` : r.name) + R.cite(r.url, `Sitio de ${r.name}`) }, ...SITE_DIMS.map((d) => String(r.scores[d.id])), String(r.total)])))
-  H.push('<h4>Estilo y productos</h4>', table(['Sitio', 'Estilo', 'Productos', 'Lo que tiene'], S.rows.map((r) => {
-    const a = r.audit
-    const has = [a.mobile && 'versión móvil', a.cart && 'carrito', a.cta ? `${a.cta} ${a.cta === 1 ? 'botón' : 'botones'} de compra` : '', a.whatsapp && 'WhatsApp', a.chat && 'chat', a.reviews && 'reseñas', a.promo && 'ofertas', a.search && 'buscador', a.social.length ? `redes: ${a.social.join(', ')}` : '', a.tracking.length ? a.tracking.join(', ') : ''].filter(Boolean).join(' · ')
-    return [r.name, r.style || '—', r.products, has || '—']
-  })))
-  if (S.strengths.length) H.push(`<h4>Puntos fuertes del sitio de ${esc(m.brand)}</h4>`, ul(S.strengths))
-  if (S.improve.length) H.push(`<h4>Qué mejorar en el sitio de ${esc(m.brand)} para vender más</h4>`, '<p class="muted">De lo que más influye en la compra a lo que menos.</p>', '<ol>' + S.improve.map((x) => `<li>${esc(x)}.</li>`).join('') + '</ol>')
-  else if (!S.noBrand) H.push(`<p>El sitio de ${esc(m.brand)} cubre todo lo que se mide; mantenerlo actualizado con combos, precios y reseñas recientes.</p>`)
-  if (S.ideas.length) H.push('<h4>Ideas para influir en el internauta</h4>', ul(S.ideas))
-  H.push(siteGapsHtml(m))
-  return H.join('\n')
-}
-/** Qué falta para que la comparativa de sitios esté completa (y cómo resolverlo). */
-function siteGapsHtml(m: CompModel) {
-  const g = m.siteGaps
-  if (!g) return ''
-  const L: string[] = []
-  if (!g.brandUrl) L.push(`No se conoce el sitio de ${m.brand}: indícalo en Competidores › Tu marca (o se detecta si Google lo encuentra).`)
-  else if (!g.brandMeasured) L.push(`El sitio de ${m.brand} aún no se ha medido.`)
-  if (g.noUrl.length) L.push(`Sin dirección web en su ficha (no se pueden comparar): ${join(g.noUrl)}. Añádela con «Corregir ficha» si tienen sitio propio.`)
-  if (g.notMeasured.length) L.push(`Con sitio pero aún sin medir: ${join(g.notMeasured)}.`)
-  return L.length ? '<p class="muted">' + L.map(esc).join(' ') + '</p>' : ''
-}
-/** 2.7 Comparativo en terreno y digital: ofertas, servicio y contenido; oportunidades y acciones propuestas. */
-function fieldDigitalHtml(m: CompModel) {
-  const F = m.fieldDigital
-  if (!F || F.rows.length < 2) return ''
-  const H: string[] = ['<h3>2.7 Comparativo en terreno y digital</h3>', `<p>${esc(m.brand)} frente a la competencia con presencia en ${esc(join(m.provinces))}. <b>En terreno</b>: lo que se entrega y cómo (combos y precios, cobertura, plazo, pago contra entrega, reputación, lo que dicen los clientes). <b>Digital</b>: cómo se vende y se comunica en Internet (anuncios, Telegram, sitio web, pagos a distancia, canales de compra).</p>`]
-  const areas = ['Ofertas', 'Servicio', 'Contenido'] as const
-  areas.forEach((a) => {
-    H.push(`<h4>${a}</h4>`, table(['', 'En terreno', 'Digital'], F.rows.map((r) => [r.isBrand ? `${r.name} (marca)` : r.name, r.cells[`${a}|Terreno`], r.cells[`${a}|Digital`]])))
-  })
-  if (F.opportunities.length) H.push('<h4>Oportunidades y acciones propuestas</h4>', table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], F.opportunities.map((o) => [o.prioridad === 'alta' ? 'Alta' : 'Media', `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])))
-  return H.join('\n')
-}
-/** 5. Contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
-function regionalHtml(m: CompModel, n = 5) {
-  const R = m.regional
-  if (!R) return m.proposals.length ? [`<h2>${n}. Propuestas de contenido para Facebook</h2>`, ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`)].join('\n') : ''
-  const H: string[] = [`<h2>${n}. Propuesta de contenidos para el posicionamiento regional</h2>`, `<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ideas concretas para cada provincia a partir de la cobertura, las consultas y lo que piden los clientes.</p>`,
-    `<h3>${n}.1 Mensaje central</h3>`, `<p><b>${esc(R.message)}</b></p>`, `<h3>${n}.2 Por red social</h3>`]
-  R.networks.forEach((n) => {
-    H.push(`<h4>${esc(n.network)}</h4>`, `<p><b>Objetivo:</b> ${esc(n.goal)}</p>`, `<p><b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
-      table(['Provincia', 'Contenido propuesto'], n.ideas.map((x) => [x.province, x.text])))
-  })
-  H.push(`<h3>${n}.3 Calendario de la semana</h3>`, table(['Día', 'Red', 'Contenido'], R.calendar.map((c) => [c.day, c.network, c.content])))
-  if (m.proposals.length) H.push(`<h3>${n}.4 Publicaciones listas para Facebook</h3>`, ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
-  return H.join('\n')
-}
-/** Combos de comida: precios, pesos, contenido, marcas, más vendidos y lo que piden los clientes. */
-function combosHtml(m: CompModel) {
+
+/** Combos: el de entrada de la marca, el más barato de cada uno y su lectura. */
+function combosBody(m: CompModel) {
   const C = m.combos
   if (!C) return ''
-  const H: string[] = ['<h3>2.4 Combos de comida</h3>']
-  H.push(C.total ? `<p>Se analizaron ${C.total} combo${C.total === 1 ? '' : 's'} publicados en los sitios de ${esc(m.brand)} y de la competencia que entrega en el oriente${C.scope ? ` (${esc(join(C.scope.provinces))})` : ''} (precio, peso, contenido y marcas).</p>`
-    : `<p>No se encontraron combos con precio en los sitios leídos.</p>${ul([
-      'Activa «Buscar en Internet (Google)» al generar el informe (o pulsa «Buscar en Internet ahora» en Competidores): se leen las páginas de combos y precios de cada competidor.',
-      'Confirma los competidores encontrados en Internet: la búsqueda en profundidad (combos, precios, contenido) se hace sobre los principales.',
-      'Algunos sitios muestran los combos en imágenes o solo al pagar: en ese caso no se pueden leer.',
-    ])}`)
+  const H: string[] = [C.total ? `<p>${C.total} combo${C.total === 1 ? '' : 's'} con precio publicados en los sitios de ${esc(m.brand)} y de la competencia que entrega en el oriente${C.scope ? ` (${esc(join(C.scope.provinces))})` : ''}.${C.avgWeight ? ` Peso medio de los que lo indican: <b>${C.avgWeight} lb</b>.` : ''}</p>`
+    : '<p>No se encontraron combos con precio en los sitios leídos (algunos los muestran en imágenes o solo al pagar). Activa «Buscar en Internet» al actualizar el análisis y confirma los competidores principales para leer sus páginas de combos.</p>']
   const bEntry = C.cheapest.find((x) => x.kind === 'marca')
   if (bEntry) H.push(`<p><b>Combo de entrada de ${esc(m.brand)}:</b> «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
   if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido', 'Fuente'], C.cheapest.map((x) => [
-    x.who + (x.kind === 'por confirmar' ? ' (por confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name + (isFoodCombo(x.combo) ? '' : ' (no es de comida)'), `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
+    x.who + (x.kind === 'por confirmar' ? ' (sin confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name + (isFoodCombo(x.combo) ? '' : ' (no es de comida)'), `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
     x.combo.perLb != null ? `${x.combo.perLb} USD/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
     comboSource(x.combo.url),
   ])))
   if (C.reading.length) H.push('<p><b>Lectura</b></p>', ul(C.reading))
-  if (C.top.length) H.push('<p><b>Productos más frecuentes en los combos</b></p>', table(['Producto', 'Combos que lo incluyen'], C.top.map((t) => [t.product, `${t.count} de ${C.total}`])))
-  if (C.avgWeight) H.push(`<p>Peso medio de los combos con peso indicado: <b>${C.avgWeight} lb</b>.</p>`)
-  if (C.brands.length) H.push('<p><b>Marcas de los productos</b></p>', ul(C.brands.map((b) => `${b.brand}: ${b.products.join(', ').toLowerCase()}${b.count > 1 ? ` (en ${b.count} combos)` : ''}`)))
-  if (C.bestSellers.length) H.push('<p><b>Más vendidos o destacados en los sitios</b></p>', ul(C.bestSellers.map((x) => `${x.who}: «${x.combo.name}» · ${x.combo.price} ${x.combo.currency}`)))
-  if (C.demanded.length) H.push('<p><b>Lo que más piden los clientes en los comentarios</b></p>', ul(C.demanded.map((d) => `${d.product} (${d.count} comentario${d.count === 1 ? '' : 's'})`)))
+  return H.join('\n')
+}
+/** Precio más bajo y más alto que publica cada competidor (la lista completa va en los anexos). */
+function pricesBody(m: CompModel) {
+  if (!m.prices.length) return ''
+  return [table(['Competidor', 'Precios', 'Mínimo', 'Máximo'], priceRange(m.prices).map((g) => [nameCell(g.competitor), String(g.n), `${g.min.price} (${g.min.product})`, g.n > 1 ? `${g.max.price} (${g.max.product})` : '—'])),
+    `<p class="muted">${new Set(m.prices.map((p) => p.price.split(' ').pop())).size > 1 ? 'Por moneda. ' : ''}Lista completa (${m.prices.length} precios) en el anexo «Precios detectados».</p>`].join('\n')
+}
+/** Qué llevan los combos, qué se vende más y qué piden los clientes. */
+function contentBody(m: CompModel) {
+  const C = m.combos
+  if (!C?.top.length && !C?.bestSellers.length && !C?.demanded.length) return ''
+  const H: string[] = []
+  if (C.top.length) H.push(table(['Producto', 'Combos que lo incluyen'], C.top.slice(0, 10).map((t) => [t.product, `${t.count} de ${C.total}`])))
+  if (C.brands.length) H.push(`<p><b>Marcas más presentes:</b> ${esc(join(C.brands.slice(0, 8).map((b) => `${b.brand}${b.count > 1 ? ` (${b.count} combos)` : ''}`)))}.</p>`)
+  if (C.bestSellers.length) H.push(`<p><b>Más vendidos o destacados:</b> ${esc(C.bestSellers.slice(0, 6).map((x) => `${x.who}, «${x.combo.name}» (${x.combo.price} ${x.combo.currency})`).join('; '))}.</p>`)
+  if (C.demanded.length) H.push(`<p><b>Lo que más piden los clientes en los comentarios:</b> ${esc(join(C.demanded.slice(0, 8).map((d) => `${d.product.toLowerCase()} (${d.count})`)))}.</p>`)
   return H.join('\n')
 }
 
-const ul = (a: string[]) => (a.length ? '<ul>' + a.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : '')
-type Cell = string | { html: string }
-const table = (head: string[], rows: Cell[][]) => `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${typeof c === 'string' ? esc(c) : c.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-/** De dónde salió un combo: la página del sitio (enlace) o un precio guardado en la ficha. */
-const comboSource = (url: string) => (/^https?:\/\//.test(url || '') ? { html: R.cite(url, 'Página de combos') + ` <a href="${esc(url)}">${esc(url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` } : 'Precio guardado en la ficha')
-const threat = (t: Threat, i: number) => `<p><b>${i + 1}. ${esc(t.name)}</b>${citeComp(t.name)} — ${esc(t.headline)}</p>${ul(t.bullets)}`
+/** Sitio oficial de la marca frente a los de la competencia: puntuación, puntos fuertes y qué mejorar. */
+function sitesBody(m: CompModel) {
+  const S = m.siteCompare
+  if (!S) return m.brandSite?.urls?.length || (m.comparison || []).length
+    ? `<p class="muted">Este informe no tiene la medición de los sitios: se hace al pulsar <b>Actualizar</b> con la búsqueda en Internet activada y la extensión de Chrome (versión 2.3.7 o superior).</p>` : ''
+  const H = [`<p>Portada de cada sitio puntuada de 0 a 100 en lo que influye en que un internauta compre (${esc(SITE_DIMS.map((d) => d.label.toLowerCase()).join(', '))}).${S.noBrand ? ` No se pudo medir el sitio de ${esc(m.brand)}: solo se compara la competencia.` : ''} Estilo y productos de cada sitio, en los anexos.</p>`,
+    table(['Sitio', ...SITE_DIMS.map((d) => d.label), 'Total'], S.rows.map((r) => [{ html: esc(r.isBrand ? `${r.name} (marca)` : r.name) + R.cite(r.url, `Sitio de ${r.name}`) }, ...SITE_DIMS.map((d) => String(r.scores[d.id])), String(r.total)]))]
+  if (S.strengths.length) H.push(`<p><b>Puntos fuertes del sitio de ${esc(m.brand)}:</b> ${esc(S.strengths.join('; '))}.</p>`)
+  const imp = S.improve.filter((x) => !dropped(x))
+  if (imp.length) H.push(`<p><b>Qué mejorar para vender más</b> (de más a menos influyente)</p>`, '<ol>' + imp.map((x) => `<li>${esc(x)}.</li>`).join('') + '</ol>')
+  else if (!S.noBrand) H.push(`<p>El sitio de ${esc(m.brand)} cubre todo lo que se mide; mantenerlo actualizado con combos, precios y reseñas recientes.</p>`)
+  if (S.ideas.length) H.push('<p><b>Ideas para influir en el internauta</b></p>', ul(S.ideas))
+  return H.join('\n')
+}
+function sitesAnnex(m: CompModel) {
+  const S = m.siteCompare
+  if (!S) return ''
+  return table(['Sitio', 'Estilo', 'Productos', 'Lo que tiene'], S.rows.map((r) => {
+    const a = r.audit
+    const has = [a.mobile && 'versión móvil', a.cart && 'carrito', a.whatsapp && 'WhatsApp', a.chat && 'chat', a.reviews && 'reseñas', a.promo && 'ofertas', a.search && 'buscador', a.social.length ? `redes: ${a.social.join(', ')}` : '', a.tracking.length ? a.tracking.join(', ') : ''].filter(Boolean).join(' · ')
+    return [r.name, r.style || '—', r.products, has || '—']
+  }))
+}
+/** Publicidad activa (Biblioteca de anuncios de Meta) y canales de Telegram. */
+function adsBody(m: CompModel) {
+  if (!m.adsTg?.ads.length && !m.adsTg?.telegram.length) return ''
+  const H: string[] = []
+  if (m.adsTg.ads.length) H.push('<p>Anuncios activos en Facebook e Instagram (Biblioteca de anuncios de Meta): quién invierte ahora en captar clientes y con qué ofertas.</p>',
+    table(['Competidor', 'Anuncios activos', 'Desde', 'Oferta anunciada'], m.adsTg.ads.map((a) => [{ html: esc(a.name) + R.citeAll(m.webRefs?.competitors.find((c) => c.name === a.name)?.urls.filter((u) => /facebook\.com\/ads/.test(u.url))) }, String(a.active), a.since || '—', a.prices || a.sample.slice(0, 140) || '—'])))
+  if (m.adsTg.telegram.length) H.push('<p>Canales públicos de Telegram con catálogo y precios.</p>',
+    table(['Competidor', 'Canal', 'Combos publicados', 'Precios'], m.adsTg.telegram.map((t) => [t.name, { html: esc(t.channel) + R.cite(t.url, `Canal de Telegram de ${t.name}: ${t.channel}`) }, String(t.combos || '—'), t.prices || '—'])))
+  return H.join('\n')
+}
+/** Dinámicas de la competencia en redes con más alcance y sus publicaciones con más impacto. */
+function dynamicsBody(m: CompModel) {
+  const S = m.socialStudy
+  if (!S) return ''
+  const H = [`<p>Publicaciones y reels recientes de las cuentas de cada competidor en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} cuentas leídas), clasificados por su dinámica. Alcance: reproducciones o, si no las hay, interacciones.</p>`]
+  if (!S.dynamics.length) {
+    H.push(`<p class="muted">No se pudieron leer publicaciones de la competencia${S.error ? `: ${esc(S.error)}` : ''}. Se leen al actualizar el análisis con la búsqueda en Internet (extensión de Chrome y sesiones de Facebook, Instagram y TikTok abiertas en el navegador).</p>`)
+    return H.join('\n')
+  }
+  H.push(table(['Dinámica', 'Publicaciones', 'Alcance medio', 'Máximo', 'Ejemplo'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach),
+    d.examples[0] ? { html: `${esc(d.examples[0].who)} (${esc(NET[d.examples[0].network])})${R.cite(d.examples[0].url, `Publicación de ${d.examples[0].who} en ${NET[d.examples[0].network]}`)}` } : '—'])))
+  if (S.takeaways.length) H.push('<p><b>Lectura</b></p>', ul(S.takeaways))
+  if (S.top.length) {
+    // por competidor (primero el de la publicación con más impacto) y, dentro de cada uno, por red: Facebook,
+    // Instagram y TikTok, de más a menos actividad
+    const ORDER = ['facebook', 'instagram', 'tiktok'], best = new Map<string, number>()
+    // las con más actividad de cada competidor (con su fecha) y las del sector (hasta 10 por red)
+    const all = [...S.byCompetitor.flatMap((c) => (c.content.top || []).map((p) => ({ ...p, who: c.name }))), ...S.top.map((p) => ({ ...p, postedAt: null as number | null }))]
+    const seen = new Set<string>()
+    const pool = all.filter((p) => !seen.has(p.url) && !!seen.add(p.url))
+    pool.forEach((p) => best.set(p.who, Math.max(best.get(p.who) || 0, p.reach)))
+    const rows = pool.sort((a, b) => (best.get(b.who)! - best.get(a.who)!) || a.who.localeCompare(b.who) || ORDER.indexOf(a.network) - ORDER.indexOf(b.network) || b.reach - a.reach)
+    H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
+      i && rows[i - 1].who === p.who ? '' : { html: `<b>${esc(p.who)}</b>${pendTag((m.socialStudy?.byCompetitor || []).some((c) => c.name === p.who && c.pending))}` },
+      i && rows[i - 1].who === p.who && rows[i - 1].network === p.network ? '' : NET[p.network], p.postedAt ? new Date(p.postedAt).toLocaleDateString('es', { timeZone: 'UTC' }) : '—', p.metrics, p.dynamics.join(', ') || '—',
+      { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}${R.cite(p.url, `Publicación de ${p.who} en ${NET[p.network]}`)}<br>${postLink(p.url)}` }])))
+  }
+  return H.join('\n')
+}
+/** Contenidos, ofertas y comunidad: una fila por competidor (sus publicaciones, en los anexos). */
+function byCompetitorBody(m: CompModel) {
+  const S = m.socialStudy
+  if (!S?.byCompetitor.length) return ''
+  return [table(['Competidor', 'Redes y seguidores', 'Contenidos', 'Ofertas', 'Comunidad'], S.byCompetitor.map((c) => [
+    { html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) },
+    { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(p.followers.toLocaleString('es')) : ''}${R.cite(p.url, `Perfil de ${c.name} en ${NET[p.network]}`)}`).join('<br>') : 'Sin perfiles encontrados' },
+    { html: c.content.posts ? `${c.content.posts} publicaci${c.content.posts === 1 ? 'ón' : 'ones'}${c.content.bestDynamic ? `; le funciona mejor: ${esc(c.content.bestDynamic.label.toLowerCase())}` : c.content.dynamics.length ? `; ${esc(c.content.dynamics.slice(0, 2).map((x) => x.label.toLowerCase()).join(', '))}` : ''}${c.content.best ? `; la de más alcance${R.cite(c.content.best.url, `Publicación de ${c.name}`)}` : ''}` : c.profiles.length ? 'Sin publicaciones leídas' : '—' },
+    [c.offers.combos ? `${c.offers.combos} combos` : '', c.offers.promos.length ? `${c.offers.promos.length} promoción${c.offers.promos.length === 1 ? '' : 'es'} en redes` : '', c.offers.ads ? `${c.offers.ads} anuncio${c.offers.ads === 1 ? '' : 's'}` : '', c.offers.telegram ? 'Telegram' : ''].filter(Boolean).join(' · ') || '—',
+    c.community.comments ? `${c.community.comments} comentarios (${c.community.pos} a favor, ${c.community.neg} en contra, ${c.community.questions} preguntas); ${c.community.replies ? `responde (${c.community.replies})` : 'no responde'}` : '—',
+  ])), '<p class="muted">Ofertas: combos con precio en su sitio, promociones y sorteos en sus redes, anuncios activos y canal de Telegram. Comunidad: comentarios de clientes en sus publicaciones de tus seguimientos.</p>'].join('\n')
+}
+/** Comparativo en terreno y digital (detalle, en los anexos). */
+function fieldDigitalAnnex(m: CompModel) {
+  const F = m.fieldDigital
+  if (!F || F.rows.length < 2) return ''
+  const H = [`<p><b>En terreno</b>: lo que se entrega y cómo (combos y precios, cobertura, plazo, pago contra entrega, reputación). <b>Digital</b>: cómo se vende y se comunica en Internet (anuncios, Telegram, sitio web, pagos a distancia, canales de compra).</p>`]
+  ;(['Ofertas', 'Servicio', 'Contenido'] as const).forEach((a) => H.push(`<p><b>${a}</b></p>`, table(['', 'En terreno', 'Digital'], F.rows.map((r) => [r.isBrand ? `${r.name} (marca)` : r.name, r.cells[`${a}|Terreno`], r.cells[`${a}|Digital`]]))))
+  return H.join('\n')
+}
+/** Notas sobre el alcance de los datos (qué quedó fuera y por qué). */
+function dataNotes(m: CompModel) {
+  const L: string[] = [...m.annexes.map(esc)]
+  if (m.webInfo?.found.length || m.webInfo?.refreshed.length) L.push(esc(`Búsqueda en Internet: ${m.webInfo.found.length} sitio${m.webInfo.found.length === 1 ? '' : 's'} nuevo${m.webInfo.found.length === 1 ? '' : 's'}${m.webInfo.refreshed.length ? `; fichas actualizadas desde su sitio: ${join(m.webInfo.refreshed)}` : ''}.`))
+  if (m.webPending?.length) L.push('Competidores sin confirmar (incluidos en el informe con esa marca): ' + m.webPending.map((w) => `${esc(w.name)}${R.cite(w.url, `Sitio de ${w.name}`) || citeComp(w.name)}${w.why ? ` (${esc(w.why.replace(/\.$/, ''))})` : ''}`).join('; ') + '.')
+  if (m.noPresence?.length) L.push(esc(`Fuera del informe por no tener presencia identificada en ninguna provincia: ${join(m.noPresence.slice(0, 10))}${m.noPresence.length > 10 ? '…' : ''}. Si entregan en alguna, indícalo en su ficha.`))
+  if (m.detected.length) L.push(esc(`Mencionados en comentarios sin ficha: ${m.detected.map((d) => `${d.name} (${d.n})`).join(', ')}.`))
+  const g = m.siteGaps
+  if (g) {
+    if (!g.brandUrl) L.push(esc(`No se conoce el sitio de ${m.brand}: indícalo en Competidores › Tu marca.`))
+    else if (!g.brandMeasured) L.push(esc(`El sitio de ${m.brand} aún no se ha medido.`))
+    if (g.noUrl.length) L.push(esc(`Sin dirección web en su ficha (sitio no comparado): ${join(g.noUrl)}.`))
+    if (g.notMeasured.length) L.push(esc(`Con sitio pero aún sin medir: ${join(g.notMeasured)}.`))
+  }
+  if (m.socialStudy?.dynamics.length) L.push('Alcance de una publicación: reproducciones o, si no las hay, me gusta y reacciones + 2 × comentarios + 3 × compartidos.')
+  return ulHtml(L)
+}
 
+/** Propuesta de contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
+function regionalBody(m: CompModel, h4: (t: string) => string) {
+  const G = m.regional
+  if (!G) return m.proposals.length ? m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`).join('\n') : ''
+  const H: string[] = [`<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ejemplos reales de la competencia en cada provincia y cómo adaptarlos.</p>`,
+    h4('Mensaje central'), `<p><b>${esc(G.message)}</b></p>`]
+  G.networks.forEach((n) => {
+    H.push(h4(n.network), `<p><b>Objetivo:</b> ${esc(n.goal)} <b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
+      table(['Provincia', 'Ejemplos de publicaciones y reels'], n.ideas.map((x) => [x.province, x.fromRivals?.length
+        // reels y publicaciones reales de la competencia, con su enlace y cómo adaptarlos
+        ? { html: '<ol>' + x.fromRivals.slice(0, 5).map((e) => `<li><b>${esc(e.who)}</b>${pendTag((RM?.threats || []).some((t) => t.name === e.who && t.pending))} · ${esc(e.metrics)}${e.dynamics.length ? ` · ${esc(e.dynamics.join(', '))}` : ''}${citeRef(e.url, `Publicación de ${e.who} en ${e.network}`)}<br>«${esc(e.text.slice(0, 120) || 'Sin texto')}» · ${postLink(e.url)}<br><i>${esc(e.adapt)}</i></li>`).join('') + '</ol>' }
+        : x.examples?.length
+          ? { html: '<ol>' + x.examples.slice(0, 5).map((e) => `<li><b>${esc(e.format)} · ${esc(e.title)}.</b> ${esc(e.copy)}</li>`).join('') + '</ol>' }
+          : x.text])))
+  })
+  H.push(h4('Calendario de la semana'), table(['Día', 'Red', 'Contenido'], G.calendar.map((c) => [c.day, c.network, c.content])))
+  if (m.proposals.length) H.push(h4('Publicaciones listas para Facebook'), ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
+  return H.join('\n')
+}
+/** Influencers que colaboran con la competencia (si se detectan). */
+function collabsBody(m: CompModel) {
+  const L = m.influencerCollabs || []
+  if (!L.length) return ''
+  return [`<p>Perfiles de Competencia › Influencers que ya trabajan con la competencia: los nombra una publicación del competidor o aparecen junto a él en Internet. Conviene saberlo antes de proponerles una colaboración.</p>`,
+    table(['Competidor', 'Influencer', 'Red', 'Seguidores', 'Provincias', 'Cómo se detectó'], L.map((x) => [
+      { html: esc(x.competitor) + pendTag(x.pending) }, { html: `<a href="${esc(x.url)}">${esc(x.name)}</a>` }, x.network, x.followers != null ? x.followers.toLocaleString('es') : '—', x.provinces.join(', ') || '—',
+      { html: esc(x.how) + (x.evidenceUrl ? R.cite(x.evidenceUrl, `${x.name} y ${x.competitor}`) : '') }]))].join('\n')
+}
+
+/** Lista de competidores (o de modelo) en una línea cada uno. */
+const threatLine = (t: Threat) => `<b>${esc(t.name)}</b>${pendTag(t.pending)}${citeComp(t.name)}: ${esc(t.bullets.join(' '))}`
+const threat = (t: Threat, i: number) => `<p><b>${i + 1}. ${esc(t.name)}</b>${pendTag(t.pending)}${citeComp(t.name)} — ${esc(t.headline)}</p>${ul(t.bullets)}`
+
+/**
+ * Informe de la competencia. Orden: resumen → quiénes son (panorama) → qué venden y a qué precio (oferta) → cómo
+ * venden y comunican (presencia digital) → dónde (provincias) → qué dicen los clientes → qué hacer (oportunidades,
+ * recomendaciones y contenidos) → conclusiones. Los detalles (listas completas, tablas por competidor, notas sobre
+ * los datos) van en los anexos para que el cuerpo se lea rápido.
+ */
 export function compHtml(m: CompModel) {
   R = refRegistry(); RM = m
   const H: string[] = []
+  let sec = 0, sub = 0
+  const h2 = (t: string) => { sec++; sub = 0; return `<h2>${sec}. ${esc(t)}</h2>` }
+  const h3 = (t: string) => `<h3>${sec}.${++sub} ${esc(t)}</h3>`
+  const h4 = (t: string) => `<h4>${esc(t)}</h4>`
+  /** Sección con sus apartados: solo los que tienen contenido. */
+  const section = (title: string, parts: [string, string][], intro = '') => {
+    const ok = parts.filter(([, body]) => body)
+    if (!ok.length && !intro) return
+    H.push(h2(title)); if (intro) H.push(intro)
+    ok.forEach(([t, body]) => H.push(h3(t), body))
+  }
+
   H.push(`<h1>${esc(compTitle(m))}</h1>`)
   if (m.author) H.push(`<p class="meta"><b>De:</b> ${esc(m.author)}</p>`)
-  H.push(`<p class="meta"><b>Periodo analizado:</b> ${esc(m.period)}</p>`)
-  H.push(`<p class="meta"><b>Provincias de seguimiento:</b> ${esc(join(m.provinces))}</p>`)
-  H.push(`<p class="meta"><b>Red revisada:</b> ${esc(m.network)}</p>`)
+  H.push(`<p class="meta"><b>Periodo analizado:</b> ${esc(m.period)} · <b>Provincias:</b> ${esc(join(m.provinces))} · <b>Red revisada:</b> ${esc(m.network)}</p>`)
   H.push(`<p class="muted meta">Generado el ${new Date(m.generatedAt).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' })}${m.aiUsed ? ' · resumen redactado con la IA de la app' : ''}</p>`)
 
-  // informes guardados antes del control de calidad: un resumen de la IA que no pasa el control no se muestra
+  // 1. resumen (informes guardados antes del control de calidad: un resumen de la IA que no lo pasa no se muestra)
   const summary = m.aiUsed && m.summary.length > 1 && !checkAI(m.summary[0], { min: 80, mustInclude: [m.brand] }) ? m.summary.slice(1) : m.summary
-  H.push('<h2>1. Resumen del periodo</h2>', ...summary.map((s) => `<p>${esc(s)}</p>`), `<p><b>Recomendación principal:</b> ${esc(m.mainRec)}</p>`)
+  H.push(h2('Resumen ejecutivo'), ...summary.map((s) => `<p>${esc(s)}</p>`), `<p><b>Recomendación principal:</b> ${esc(m.mainRec)}</p>`)
 
-  H.push('<h2>2. Análisis de la competencia</h2>')
+  // 2. quiénes compiten
   const alta = m.threats.filter((t) => t.tier === 'alta'), media = m.threats.filter((t) => t.tier === 'media'), ref = m.threats.filter((t) => t.tier === 'referencia')
-  if (!m.threats.length) H.push('<p>No hay fichas de competidores. Créalas en Competencia › Competidores para tener el ranking de amenaza.</p>')
-  if (alta.length) H.push('<h3>2.1 Los competidores más temibles</h3>', `<p>Ranking por nivel de amenaza en ${esc(join(m.provinces))}: combina presencia, pago, rapidez, confianza, reputación y lo que dicen los comentarios.</p>`, ...alta.map(threat))
-  if (media.length) H.push('<h3>Segundo anillo</h3>', ulHtml(media.map((t) => `${esc(t.name)}${citeComp(t.name)}: ${esc(t.bullets.join(' '))}`)))
-  if (m.payEco.byCompetitor.length) {
-    H.push('<h3>Ecosistema de pago</h3>')
-    if (m.payEco.zelle.length) H.push(`<p>${m.payEco.zelle.length > 1 ? 'Operar con Zelle es el estándar del mercado, no una ventaja' : 'Zelle aparece en la competencia directa'}: ${esc(m.payEco.zelle.join(', '))}.${m.payEco.brandHasZelle ? '' : ` ${esc(m.brand)} no lo comunica: queda fuera del primer filtro de decisión.`}</p>`)
-    H.push(ul(m.payEco.byCompetitor.map((x) => `${x.name}: ${x.payments.join(', ')}`)))
-  }
-  if (ref.length) H.push('<h3>Referencias de modelo</h3>', ulHtml(ref.map((t) => `${esc(t.name)}${citeComp(t.name)}: ${esc(t.bullets.join(' '))}`)))
-  if (m.webPending?.length) H.push('<h3>Posibles competidores (por confirmar)</h3>', '<p class="muted">Sitios y tiendas que la búsqueda en Internet o el análisis de comentarios señalan como posibles competidores. No entran en el ranking hasta que se confirmen.</p>',
-    ulHtml(m.webPending.map((w) => `${esc(w.name)}${R.cite(w.url, `Sitio de ${w.name}`) || citeComp(w.name)}${esc(`${w.provinces.length ? ` · ${join(w.provinces)}` : ''}${w.payments.length ? ` · ${w.payments.join(', ')}` : ''}${w.why ? ` · ${w.why}` : ''}`)}`)))
-  if (m.webInfo?.found.length || m.webInfo?.refreshed.length) H.push(`<p class="muted">Búsqueda en Internet: ${m.webInfo.found.length} sitio${m.webInfo.found.length === 1 ? '' : 's'} nuevo${m.webInfo.found.length === 1 ? '' : 's'}${m.webInfo.refreshed.length ? `; fichas actualizadas desde su sitio: ${esc(join(m.webInfo.refreshed))}` : ''}.</p>`)
-  if (m.prices.length) H.push('<h3>2.2 Precios detectados</h3>', table(['Competidor', 'Producto / combo', 'Precio', 'Observación'], m.prices.map((p) => [/comentario/i.test(p.note) ? { html: esc(p.competitor) + R.citeAll(m.webRefs?.posts.slice(0, 1)) } : nameCell(p.competitor), p.product, p.price, p.note])))
-  H.push(comparisonHtml(m))
-  H.push(combosHtml(m))
-  // 2.5 publicidad activa y canales de Telegram
-  if (m.adsTg?.ads.length || m.adsTg?.telegram.length) {
-    H.push('<h3>2.5 Publicidad activa y canales de Telegram</h3>')
-    if (m.adsTg.ads.length) H.push('<p>Anuncios activos en Facebook e Instagram según la Biblioteca de anuncios de Meta: quién invierte ahora en captar clientes y con qué ofertas.</p>',
-      table(['Competidor', 'Anuncios activos', 'Desde', 'Oferta anunciada'], m.adsTg.ads.map((a) => [{ html: esc(a.name) + R.citeAll(m.webRefs?.competitors.find((c) => c.name === a.name)?.urls.filter((u) => /facebook\.com\/ads/.test(u.url))) }, String(a.active), a.since || '—', a.prices || a.sample.slice(0, 140) || '—'])))
-    if (m.adsTg.telegram.length) H.push('<p>Canales públicos de Telegram donde publican catálogo y precios.</p>',
-      table(['Competidor', 'Canal', 'Combos publicados', 'Precios'], m.adsTg.telegram.map((t) => [t.name, { html: esc(t.channel) + R.cite(t.url, `Canal de Telegram de ${t.name}: ${t.channel}`) }, String(t.combos || '—'), t.prices || '—'])))
-  }
-  H.push(sitesHtml(m))
-  H.push(fieldDigitalHtml(m))
-  if (m.detected.length) H.push(`<p class="muted">Detectados en comentarios sin ficha: ${esc(m.detected.map((d) => `${d.name} (${d.n})`).join(', '))}.</p>`)
+  const others = [media.length ? `<p><b>Segundo anillo</b></p>${ulHtml(media.map(threatLine))}` : '', ref.length ? `<p><b>Referencias de modelo</b></p>${ulHtml(ref.map(threatLine))}` : ''].join('')
+  section('Panorama competitivo', [
+    ['Competidores principales', alta.length ? `<p class="muted">Por nivel de amenaza en ${esc(join(m.provinces))}: presencia, pago, rapidez, confianza, reputación y menciones en los comentarios.</p>` + alta.map(threat).join('') : ''],
+    ['Otros competidores', others],
+    ['Comparativa con la competencia', comparisonBody(m)],
+  ], m.threats.length ? '' : '<p>No hay competidores con presencia identificada en alguna provincia. Créalos o complétalos en Competencia › Competidores.</p>')
 
-  H.push(`<h2>3. Consolidación por provincia</h2>`)
+  // 3. qué venden y a qué precio
+  section('Oferta y precios', [
+    ['Combos de comida', combosBody(m)],
+    ['Rango de precios publicados', pricesBody(m)],
+    ['Qué llevan los combos y qué se pide', contentBody(m)],
+  ])
+
+  // 4. cómo venden y comunican
+  section('Presencia digital', [
+    ['Sitio oficial frente a la competencia', sitesBody(m)],
+    ['Publicidad y canales de Telegram', adsBody(m)],
+    ['Dinámicas en redes sociales con más alcance', dynamicsBody(m)],
+    ['Contenidos, ofertas y comunidad de cada competidor', byCompetitorBody(m)],
+    ['Influencers que colaboran con la competencia', collabsBody(m)],
+  ])
+
+  // 5. dónde
+  H.push(h2('Consolidación por provincia'))
   if (brandSummary(m.brandSite?.summary)) H.push(`<p><b>${esc(m.brand)} según su sitio:</b> ${esc(m.brandSite!.summary)}${citeBrand(3)}</p>`)
   H.push(table(['', ...m.provinceRows.map((r) => r.name)], [
     ['Competidores con presencia', ...m.provinceRows.map((r) => r.present.join(', ') || '—')],
@@ -185,31 +304,57 @@ export function compHtml(m: CompModel) {
     ['Oportunidad concreta', ...m.provinceRows.map((r) => r.opportunity)],
   ]))
 
-  // sin comentarios analizados no hay apartado de redes sociales: los siguientes se renumeran
-  const hasSocial = m.social.total > 0 || m.evidence.length > 0 || m.coverageQs.length > 0
-  let sec = 4
-  if (hasSocial) {
-  H.push(`<h2>${sec++}. Análisis de redes sociales: ${esc(m.network)}</h2>`)
-  H.push(`<p>Base del análisis: ${m.sources.tracks.length ? esc(m.sources.tracks.map((t) => `«${t.name}»`).join(', ')) + ` (${m.social.total} comentarios en publicaciones de ${esc(m.brand)})` + R.citeAll(m.webRefs?.posts) : 'sin seguimientos en el periodo'}.</p>`)
-  H.push(...m.social.reading.map((r) => `<p>${esc(r)}</p>`))
-  if (m.social.authors.length) H.push('<h3>4.1 Usuarios más activos</h3>', '<ul>' + m.social.authors.map((a) => `<li><b>${esc(a.name)}</b>: ${esc(a.role)}.${a.quotes.length ? ' ' + a.quotes.map((x) => `«${esc(x)}»`).join(' ') : ''}</li>`).join('') + '</ul>')
-  if (m.social.themes.length) H.push('<h3>4.2 Temas recurrentes</h3>', ul(m.social.themes))
-  if (m.evidence.length) H.push('<h3>Lo que dicen sobre pagos, cobertura y precios</h3>', ...m.evidence.map((e) => `<p><b>${esc(e.topic)}</b></p>` + e.items.map((x) => `<blockquote>«${esc(x.text)}» — <b>${esc(x.author)}</b></blockquote>`).join('')))
-  if (m.coverageQs.length) H.push('<h3>Consultas de cobertura</h3>', table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])))
+  // 6. qué dicen los clientes (solo con comentarios analizados): la competencia, lo que gusta y lo que amenaza a la marca
+  if (m.social.total > 0 || m.coverageQs.length > 0) {
+    const V = m.voice
+    // cada cita se muestra una sola vez en el apartado
+    const shown = new Set<string>()
+    const quotes = (qs: { author: string; text: string }[]) => qs.filter((x) => !shown.has(x.text) && !!shown.add(x.text)).map((x) => `<blockquote>«${esc(x.text)}» — <b>${esc(x.author)}</b></blockquote>`).join('')
+    const base = `<p>Base: ${m.sources.tracks.length ? esc(m.sources.tracks.map((t) => `«${t.name}»`).join(', ')) + ` (${m.social.total} comentarios en publicaciones de ${esc(m.brand)})` + R.citeAll(m.webRefs?.posts) : 'sin seguimientos en el periodo'}.${m.social.reading[0] ? ' ' + esc(m.social.reading[0]) : ''}</p>`
+    section(`La voz del cliente en ${m.network}`, [
+      ['Referencias a la competencia', V?.rivals.length ? table(['Competidor', 'Menciones', 'La prefieren', 'Lo que dicen'], V.rivals.map((r) => [
+        { html: esc(r.name) + pendTag(r.pending) + citeComp(r.name) }, String(r.n), r.favor ? String(r.favor) : '—', { html: r.quotes.map((x) => (shown.add(x.text), `«${esc(x.text)}» — <b>${esc(x.author)}</b>`)).join('<br>') || '—' }]))
+        : V ? `<p>Los clientes no mencionan a la competencia en los comentarios del periodo.</p>` : ''],
+      [`Lo que les gusta de ${m.brand}`, V?.likes.length ? V.likes.map((l) => `<p><b>${esc(l.topic)}</b> (${l.n} comentario${l.n === 1 ? '' : 's'} a favor)</p>${quotes(l.quotes)}`).join('') : ''],
+      [`Amenazas para ${m.brand}`, V?.threats.length ? V.threats.map((t) => `<p><b>${esc(t.topic)}.</b> ${esc(t.detail)}</p>${quotes(t.quotes)}`).join('')
+        : V ? `<p>No se detectan amenazas en los comentarios del periodo: nadie prefiere a la competencia ni hay puntos débiles marcados.</p>` : ''],
+      // informes guardados antes de este apartado
+      ['Temas recurrentes', V ? '' : ul(m.social.themes)],
+    ], base)
   }
 
-  const reg = regionalHtml(m, sec)
-  if (reg) { H.push(reg); sec++ }
-  H.push(`<h2>${sec++}. Recomendaciones y próximos pasos</h2>`, '<ol>' + m.recommendations.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>')
-  H.push(`<h2>${sec++}. Conclusiones</h2>`, ...m.conclusions.map((c) => `<p>${esc(c)}</p>`))
-  if (m.annexes.length) H.push(`<h2>${sec++}. Anexos</h2>`, ul(m.annexes))
+  // 7. qué hacer: oportunidades priorizadas (comparativo en terreno y digital) y recomendaciones
+  const opps = m.fieldDigital && m.fieldDigital.rows.length >= 2 ? m.fieldDigital.opportunities : []
+  const recs = m.recommendations.filter((r) => !dropped(r))
+  section('Oportunidades y recomendaciones', [
+    ['Oportunidades priorizadas', opps.length ? '<p class="muted">Del comparativo en terreno y digital con la competencia (detalle en los anexos).</p>' + table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], opps.map((o) => [o.prioridad === 'alta' ? 'Alta' : 'Media', `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])) : ''],
+    ['Recomendaciones y próximos pasos', recs.length ? '<ol>' + recs.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>' : ''],
+  ])
+
+  // 8. contenidos
+  const reg = regionalBody(m, h4)
+  if (reg) H.push(h2(m.regional ? 'Propuesta de contenidos para el posicionamiento regional' : 'Propuestas de contenido para Facebook'), reg)
+
+  H.push(h2('Conclusiones'), ...m.conclusions.map((c) => `<p>${esc(c)}</p>`))
+
+  // anexos: el detalle
+  const priceRow = (p: CompModel['prices'][number]): Cell[] => [/comentario/i.test(p.note) ? { html: esc(p.competitor) + R.citeAll(m.webRefs?.posts.slice(0, 1)) } : nameCell(p.competitor), p.product, p.price, p.note]
+  const annexes = ([
+    ['Precios detectados', m.prices.length ? table(['Competidor', 'Producto / combo', 'Precio', 'Observación'], m.prices.map(priceRow)) : ''],
+    ['Comparativo en terreno y digital', fieldDigitalAnnex(m)],
+    ['Sitios: estilo y productos', sitesAnnex(m)],
+    ['Consultas de cobertura en los comentarios', m.coverageQs.length ? table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])) : ''],
+    ['Notas sobre los datos', dataNotes(m)],
+  ] as const).filter(([, b]) => b)
+  if (annexes.length) H.push(h2('Anexos'), ...annexes.flatMap(([t, b], i) => [`<h3>Anexo ${String.fromCharCode(65 + i)}. ${esc(t)}</h3>`, b]))
   // las fuentes guardadas que no se citaron en el texto (p. ej. páginas de la marca) también se listan
   if (m.webRefs) { R.citeAll(m.webRefs.brand); m.webRefs.competitors.forEach((c) => R.citeAll(c.urls)); R.citeAll(m.webRefs.posts) }
-  H.push(R.section(`${sec++}. Referencias`, m.generatedAt))
+  H.push(R.section(`${sec + 1}. Referencias`, m.generatedAt))
   if (m.author) H.push(`<p><b>Firma:</b><br>${esc(m.author)}</p>`)
   RM = null
   return H.join('\n')
 }
+
 
 /** Valor y cambio entre paréntesis (verde si favorece a la marca, rojo si no, gris si es neutro). */
 function withChange(now: number | null | undefined, before: number | null | undefined, unit: string, good: 'up' | 'down' | 'none') {
@@ -405,7 +550,7 @@ export function consolidatedHtml(reps: SavedCompReport[]) {
     if (names.length) H.push('<h2>3. Cambios en la competencia</h2>', '<p class="muted">Entre paréntesis, el cambio frente al informe anterior: en verde si favorece a ' + esc(base.brand) + ', en rojo si no (más amenaza o combos más baratos de la competencia).</p>',
       `<table><thead><tr><th>Competidor</th><th>Estado</th><th>Amenaza</th><th>Combo desde</th><th>Pagos</th></tr></thead><tbody>${names.map((nm) => {
         const a = rb.get(nm), b = rp.get(nm)
-        const st = a && !b ? 'Nuevo' : !a && b ? 'Ya no aparece' : a?.kind === 'por confirmar' ? 'Por confirmar' : 'Sigue'
+        const st = a && !b ? 'Nuevo' : !a && b ? 'Ya no aparece' : a?.kind === 'por confirmar' ? 'Sin confirmar' : 'Sigue'
         const pays = a && b ? [...a.payments.filter((x) => !b.payments.includes(x)).map((x) => `+${x}`), ...b.payments.filter((x) => !a.payments.includes(x)).map((x) => `−${x}`)] : []
         const payTxt = a && !b ? a.payments.join(', ') || '—' : !a ? '—' : pays.length ? pays.join(', ') : 'sin cambios'
         const priceNow = a?.minPrice?.currency === 'USD' ? a.minPrice.value : null, priceBefore = b?.minPrice?.currency === 'USD' ? b.minPrice.value : null

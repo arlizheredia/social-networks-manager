@@ -1,0 +1,376 @@
+/**
+ * Dinámicas en redes sociales de los negocios del sector (combos y envíos de comida a Cuba) y estudio de la competencia
+ * en contenidos, ofertas y comunidad.
+ *
+ * Fuentes (todas públicas, sin iniciar sesión):
+ *  - Búsquedas de publicaciones de Facebook, Instagram y TikTok del sector: el
+ *    fragmento del resultado trae el alcance que muestra la red («1,2 mil reacciones · 345 comentarios», «12K views»).
+ *  - Las publicaciones que el usuario sigue en sus seguimientos de comentarios (de la marca y de la competencia): su
+ *    número de comentarios es alcance medido.
+ *  - Los perfiles públicos de cada competidor (enlazados desde su sitio): seguidores y descripción.
+ * Cada publicación se clasifica por su dinámica (sorteo, oferta, testimonio de entrega, vídeo, directo…), y el informe
+ * ordena las dinámicas por el alcance que generan.
+ */
+import { normL } from '@/features/comments/text'
+import type { Competitor } from './store'
+import type { Influencer } from './influencers'
+import type { Comment } from '@/features/comments/types'
+import type { Post, TrackItem } from '@/features/comments/db'
+import { isFoodCombo } from './combos'
+
+/** Versión de la extensión que lee los reels de Facebook, Instagram y TikTok con su actividad. */
+export const SOCIAL_EXT_VERSION = '2.6.3'
+/** Versión de la lectura de redes: si cambia, las redes de la competencia se vuelven a leer aunque se leyeran hace poco. */
+export const SOCIAL_V = 3
+/** Redes que se estudian: Facebook, Instagram y TikTok. */
+export type SocialNet = 'facebook' | 'instagram' | 'tiktok'
+export const SOCIAL_TXT: Record<SocialNet, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
+export const isSocialNet = (n: string): n is SocialNet => n === 'facebook' || n === 'instagram' || n === 'tiktok'
+/** Orden en que se muestran las redes: Facebook, Instagram y TikTok. */
+export const NET_ORDER: Record<SocialNet, number> = { facebook: 0, instagram: 1, tiktok: 2 }
+export const byNet = <T extends { network: SocialNet }>(a: T, b: T) => NET_ORDER[a.network] - NET_ORDER[b.network]
+
+/** Publicación de una red social con su alcance visible. */
+export interface SocialPost {
+  url: string; network: SocialNet
+  /** Negocio que la publica (nombre del competidor si se reconoce). */
+  who: string
+  text: string
+  dynamics: DynamicKey[]
+  reactions: number | null; comments: number | null; shares: number | null; views: number | null
+  /** Alcance comparable: reproducciones, o interacciones (reacciones + 2×comentarios + 3×compartidos). */
+  reach: number
+  /** perfil: leída en la cuenta del competidor; seguimiento: de tus seguimientos; busqueda: de un resultado de Google. */
+  source: 'perfil' | 'busqueda' | 'seguimiento'
+  at: number
+  /** Fecha de publicación, si la muestra la red. */
+  postedAt?: number | null
+}
+/** Perfil social de un competidor. */
+export interface SocialProfile { network: SocialNet; url: string; handle: string; followers: number | null; bio?: string; at?: number }
+
+/* ---------- Dinámicas ---------- */
+export type DynamicKey = 'sorteo' | 'oferta' | 'testimonio' | 'video' | 'directo' | 'pregunta' | 'fecha' | 'familia' | 'informativo' | 'novedad' | 'humor'
+export const DYNAMICS: { key: DynamicKey; label: string; re: RegExp; idea: string }[] = [
+  { key: 'sorteo', label: 'Sorteos y concursos', re: /(sorteo|sorteamos|concurso|gana(dor|dora|r)?\b|participa|regalamos|giveaway|premio|comenta y gana|etiqueta a)/, idea: 'Sorteo de un combo entre quienes comenten y etiqueten a un familiar en Cuba (con bases claras y ganador público).' },
+  { key: 'oferta', label: 'Ofertas y descuentos', re: /(oferta|descuento|rebaja|promo(cion)?|% ?off|\d+ ?%|black ?friday|cyber|liquidacion|2x1|precio especial|envio gratis)/, idea: 'Oferta con fecha límite y precio final visible (combo + envío), anunciada con cuenta atrás.' },
+  { key: 'testimonio', label: 'Testimonios y fotos de entrega', re: /(entregad[oa]|lleg[oó]|recibi[oó]|cliente feliz|testimonio|gracias por confiar|foto de (la )?entrega|ya (esta|llego) en casa|satisfech)/, idea: 'Foto o vídeo corto de cada entrega (con permiso), con provincia y plazo real.' },
+  { key: 'video', label: 'Vídeos y reels', re: /(\breel|\bvideo|\bvideos\b|tiktok|unboxing|mira como)/, idea: 'Reels de 15–30 s: armado del combo, entrega o comparación de precios.' },
+  { key: 'directo', label: 'Directos (en vivo)', re: /(en vivo|en directo|\blive\b|transmision)/, idea: 'Directo semanal respondiendo dudas de cobertura y mostrando los combos.' },
+  { key: 'pregunta', label: 'Preguntas y encuestas', re: /(encuesta|opina|que prefieres|cual (te gusta|prefieres|elegirias)|cuentanos|dinos|vota)/, idea: 'Pregunta o encuesta («¿qué combo le mandarías a tu mamá?») para generar comentarios.' },
+  { key: 'fecha', label: 'Fechas señaladas', re: /(navidad|nochebuena|fin de ano|ano nuevo|dia de las madres|dia del padre|san valentin|dia de los ninos|cumpleanos)/, idea: 'Campañas por fechas señaladas con fecha límite de pedido para llegar a tiempo.' },
+  { key: 'familia', label: 'Emoción y familia', re: /(familia|mama|madre|abuel|hij[oa]s|los tuyos|seres queridos|desde lejos|aunque estes lejos|amor)/, idea: 'Historias de familias (quien envía y quien recibe), sin exagerar y con permiso.' },
+  { key: 'informativo', label: 'Información útil (cobertura, pagos, plazos)', re: /(como (comprar|pedir|enviar|pagar)|pasos|cobertura|municipios|zelle|formas de pago|plazo|horario|preguntas frecuentes|te explicamos)/, idea: 'Publicaciones fijas con cobertura por municipio, formas de pago y plazos.' },
+  { key: 'novedad', label: 'Productos nuevos', re: /(nuevo combo|nuevos combos|ya disponible|llego|llegaron|estrenamos|lanzamos|novedad)/, idea: 'Presentar cada combo nuevo con su contenido, peso y precio.' },
+  { key: 'humor', label: 'Humor y memes', re: /(jaja|meme|humor|cuando tu|asi somos|chiste)/, idea: 'Humor cercano sobre la vida del cubano que envía desde fuera (sin burlas).' },
+]
+export const DYN_TXT = Object.fromEntries(DYNAMICS.map((d) => [d.key, d.label])) as Record<DynamicKey, string>
+/** Dinámicas de una publicación (por su texto y por su enlace: /reel/, /videos/, /shorts/ son vídeos). */
+export function dynamicsOf(text: string, url = ''): DynamicKey[] {
+  const t = normL(text)
+  const out = DYNAMICS.filter((d) => d.re.test(t)).map((d) => d.key)
+  if (/\/(reel|reels|videos?|watch)\b|tiktok\.com\/@[^/]+\/video/i.test(url) && !out.includes('video')) out.push('video')
+  return out
+}
+
+/* ---------- Alcance visible ---------- */
+/** «1,2 mil» → 1200; «12.3K» → 12300; «2 M» → 2 000 000; «345» → 345. */
+export function countOf(raw: string): number | null {
+  const m = String(raw || '').trim().toLowerCase().match(/^(\d{1,3}(?:[.,\s]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|mil|m|mill(?:ones|ón)?)?$/)
+  if (!m) return null
+  const unit = m[2] || ''
+  let n = unit ? parseFloat(m[1].replace(',', '.')) : parseFloat(m[1].replace(/[.,\s](?=\d{3}\b)/g, '').replace(',', '.'))
+  if (unit === 'k' || unit === 'mil') n *= 1e3
+  else if (unit.startsWith('m')) n *= 1e6
+  return Number.isFinite(n) ? Math.round(n) : null
+}
+const NUM = String.raw`(\d{1,3}(?:[.,\s]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|mil|m|mill(?:ones|ón)?)?`
+const pick = (t: string, words: string) => { const m = t.match(new RegExp(`${NUM}\\s*(?:${words})\\b`, 'i')) || t.match(new RegExp(`(?:${words})\\s*:?\\s*${NUM}`, 'i')); if (!m) return null; const g = m.slice(1).filter((x) => x !== undefined); return countOf(`${g[0]} ${g[1] || ''}`.trim()) }
+/** Reacciones, comentarios, veces compartido y reproducciones que muestra un resultado o una publicación. */
+export function metricsIn(text: string) {
+  const t = String(text || '').replace(/ /g, ' ')
+  return {
+    reactions: pick(t, 'reacciones|reaccion|reactions?|me gusta|likes?|personas reaccionaron'),
+    comments: pick(t, 'comentarios|comentario|comments?'),
+    shares: pick(t, 'veces compartido|compartidos|compartido|shares?'),
+    views: pick(t, 'reproducciones|visualizaciones|vistas|views?|visitas'),
+  }
+}
+export const reachOf = (m: ReturnType<typeof metricsIn>) => m.views ?? ((m.reactions || 0) + 2 * (m.comments || 0) + 3 * (m.shares || 0))
+
+/* ---------- Publicaciones a partir de resultados de búsqueda ---------- */
+/** Enlace de una publicación (no de un perfil): su red. */
+export function postNetwork(url: string): SocialNet | null {
+  const u = String(url || '')
+  if (/facebook\.com\/.+\/(posts|videos|reel|photos?)\/|facebook\.com\/(permalink|story|reel|watch|photo)/i.test(u)) return 'facebook'
+  if (/instagram\.com\/(?:[\w.]+\/)?(p|reel|reels|tv)\/[\w-]+/i.test(u)) return 'instagram'
+  if (/tiktok\.com\/@[^/]+\/(video|photo)\//i.test(u)) return 'tiktok'
+  return null
+}
+/** Negocio que publica: el competidor cuyo nombre o usuario aparece en el enlace o el título; si no, el del título. */
+function whoOf(url: string, title: string, comps: Pick<Competitor, 'name' | 'aliases'>[]) {
+  const flat = (s: string) => normL(s).replace(/[^a-z0-9]/g, '')
+  const hay = flat(url + ' ' + title)
+  const c = comps.find((x) => [x.name, ...x.aliases].some((n) => flat(n).length >= 5 && hay.includes(flat(n))))
+  if (c) return c.name
+  const handle = (url.match(/(?:tiktok\.com\/@|instagram\.com\/|facebook\.com\/|t\.me\/)([\w.]+)/i) || [])[1]
+  const fromTitle = title.split(/\s[|·•–-]\s|\son\s(?:instagram|tiktok)|\s\|\s/i)[0].replace(/^(video de|tiktok de|reel de)\s+/i, '').trim()
+  return (fromTitle && fromTitle.length <= 60 ? fromTitle : handle || 'Negocio sin identificar').replace(/\s*\(@[\w.]+\).*$/, '')
+}
+/** Publicaciones con su alcance a partir de resultados de búsqueda (sin repetir). */
+export function postsFromHits(hits: { url: string; title: string; snippet: string }[], comps: Pick<Competitor, 'name' | 'aliases'>[], now = Date.now()): SocialPost[] {
+  const out: SocialPost[] = []
+  hits.forEach((h) => {
+    const network = postNetwork(h.url)
+    if (!network || out.some((p) => p.url === h.url)) return
+    const text = `${h.title} ${h.snippet}`.replace(/\s+/g, ' ').trim()
+    // solo del sector: combos, comida o envíos a Cuba
+    if (!/(combo|comida|aliment|envio|envios|enviar|cuba|cubano|remesa|mercado|tienda)/.test(normL(text))) return
+    const m = metricsIn(text)
+    out.push({ url: h.url, network, who: whoOf(h.url, h.title, comps), text: h.snippet.replace(/\s+/g, ' ').trim().slice(0, 240), dynamics: dynamicsOf(text, h.url), ...m, reach: reachOf(m), source: 'busqueda', at: now })
+  })
+  return out
+}
+/** Búsquedas de publicaciones del sector en cada red (y de los competidores principales). */
+export function socialQueries(comps: Pick<Competitor, 'name'>[] = []) {
+  return [
+    'site:facebook.com combos de comida a Cuba sorteo',
+    'site:facebook.com envío de combos a Cuba oferta',
+    'site:tiktok.com combos de comida para Cuba',
+    'site:instagram.com combos de comida Cuba',
+    ...comps.slice(0, 3).map((c) => `"${c.name}" combos Cuba facebook OR tiktok OR instagram`),
+  ]
+}
+
+/* ---------- Perfiles sociales de la competencia ---------- */
+/** Enlace a un perfil (no a una publicación): red y usuario. */
+export function profileLink(url: string): { network: SocialNet; handle: string; url: string } | null {
+  // páginas de Facebook sin nombre de usuario: «profile.php?id=123» y «people/Nombre/123»
+  const id = String(url || '').match(/^https?:\/\/(?:[\w-]+\.)?(?:facebook|fb)\.com\/(?:profile\.php\?(?:[^#]*&)?id=(\d{5,})|people\/([^/?#]+)\/(\d{5,}))/i)
+  if (id) return { network: 'facebook', handle: id[2] ? decodeURIComponent(id[2]).replace(/-/g, ' ') : id[1], url: id[1] ? `https://www.facebook.com/profile.php?id=${id[1]}` : `https://www.facebook.com/people/${id[2]}/${id[3]}/` }
+  const u = String(url || '').split(/[?#]/)[0].replace(/\/$/, '')
+  if (postNetwork(u)) return null
+  let m = u.match(/^https?:\/\/(?:[\w-]+\.)?(?:facebook|fb)\.com\/(?!sharer|share|dialog|plugins|groups|events|watch|login|profile\.php|policies|help|privacy|business|ads|hashtag|photo|story|tr$)([\w.-]{3,60})$/i)
+  if (m) return { network: 'facebook', handle: m[1], url: `https://www.facebook.com/${m[1]}` }
+  m = u.match(/^https?:\/\/(?:[\w-]+\.)?instagram\.com\/([\w.]{2,30})$/i)
+  if (m && !/^(p|reel|explore|accounts)$/i.test(m[1])) return { network: 'instagram', handle: m[1], url: `https://www.instagram.com/${m[1]}/` }
+  m = u.match(/^https?:\/\/(?:www\.)?tiktok\.com\/@([\w.]{2,30})$/i)
+  if (m) return { network: 'tiktok', handle: m[1], url: `https://www.tiktok.com/@${m[1]}` }
+  return null
+}
+/** Perfiles de un competidor a partir de enlaces (de su sitio o de su ficha), uno por red. */
+export function profilesFrom(urls: string[], prev: SocialProfile[] = []): SocialProfile[] {
+  const out = prev.filter((p) => isSocialNet(p.network))
+  urls.forEach((u) => { const p = profileLink(u); if (p && !out.some((x) => x.network === p.network)) out.push({ ...p, followers: null }) })
+  return out.slice(0, 5)
+}
+
+/* ---------- Estudio: dinámicas con más alcance y competencia en contenidos, ofertas y comunidad ---------- */
+
+export interface SocialStudy {
+  sources: { search: number; tracked: number; profiles: number; accounts: number }
+  /** Dinámicas ordenadas por alcance medio (las que más alcance generan primero). */
+  dynamics: { key: DynamicKey; label: string; posts: number; avgReach: number; maxReach: number; idea: string; examples: { who: string; network: SocialNet; url: string; reach: number; text: string }[] }[]
+  /** Publicaciones del sector con más alcance. */
+  top: { who: string; network: SocialNet; url: string; reach: number; metrics: string; dynamics: string[]; text: string }[]
+  byCompetitor: {
+    name: string
+    /** Sin confirmar por el usuario. */
+    pending?: boolean
+    profiles: { network: SocialNet; url: string; followers: number | null }[]
+    content: { posts: number; networks: string[]; dynamics: { label: string; n: number }[]; best?: { url: string; reach: number; text: string }
+      /** Sus publicaciones y reels con más actividad (de sus cuentas). */
+      top: { url: string; network: SocialNet; reach: number; metrics: string; dynamics: string[]; text: string; postedAt: number | null }[]
+      /** La dinámica que más actividad le da (alcance medio). */
+      bestDynamic?: { label: string; avgReach: number; posts: number } }
+    offers: { combos: number; entry: string; promos: string[]; ads: number; telegram: string }
+    community: { followers: number | null; comments: number; pos: number; neg: number; replies: number; questions: number }
+    reading: string
+  }[]
+  brand: { posts: number; dynamics: string[] }
+  /** Por qué no se pudieron leer las redes en la última revisión (p. ej. extensión antigua). */
+  error?: string
+  takeaways: string[]
+  recs: string[]
+}
+const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.0', '')} M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace('.0', '')} K` : String(Math.round(n)))
+export const metricsTxt = (p: Pick<SocialPost, 'reactions' | 'comments' | 'shares' | 'views'>) => [p.views != null && `${fmt(p.views)} reproducciones`, p.reactions != null && `${fmt(p.reactions)} reacciones`, p.comments != null && `${fmt(p.comments)} comentarios`, p.shares != null && `${fmt(p.shares)} compartidos`].filter(Boolean).join(' · ')
+const NET_OF: Record<string, SocialNet> = { facebook: 'facebook', instagram: 'instagram', tiktok: 'tiktok' }
+const flat = (s: string) => normL(s).replace(/[^a-z0-9]/g, '')
+const sameName = (a: string, b: string) => { const x = flat(a), y = flat(b); return x.length >= 4 && y.length >= 4 && (x === y || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x)))) }
+
+/** Publicaciones seguidas (de la marca y de la competencia) con su número de comentarios como alcance medido. */
+export function postsFromTracking(posts: Post[], items: Map<string, TrackItem>, comps: Pick<Competitor, 'name' | 'aliases'>[], brand: string, now = Date.now()): SocialPost[] {
+  return posts.filter((p) => NET_OF[p.platform] && items.has(p.id)).map((p) => {
+    const it = items.get(p.id)!, comments = it.total ?? it.count ?? 0
+    const text = [p.title, p.name].filter(Boolean).join(' · ')
+    const who = comps.find((c) => [c.name, ...c.aliases].some((n) => sameName(n, p.author || '')))?.name || (sameName(brand, p.author || '') ? brand : p.author || 'Sin autor')
+    return { url: p.url, network: NET_OF[p.platform], who, text: text.slice(0, 240), dynamics: dynamicsOf(text, p.url), reactions: null, comments, shares: null, views: null, reach: 2 * comments, source: 'seguimiento' as const, at: now }
+  })
+}
+
+export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps: Competitor[]; comments: (Comment & { _postAuthor?: string })[] }): SocialStudy | null {
+  const posts = I.posts.filter((p) => isSocialNet(p.network) && (p.reach > 0 || p.source === 'seguimiento'))
+  const profiles = I.comps.flatMap((c) => (c.socials || []).filter((p) => isSocialNet(p.network)))
+  if (!posts.length && !profiles.length) return null
+  const isBrand = (who: string) => sameName(who, I.brand)
+  const sector = posts.filter((p) => !isBrand(p.who) && p.reach > 0)
+  // dinámicas: alcance medio de las publicaciones que la usan
+  const dynamics = DYNAMICS.map((d) => {
+    const ps = sector.filter((p) => p.dynamics.includes(d.key)).sort((a, b) => b.reach - a.reach)
+    return { key: d.key, label: d.label, posts: ps.length, avgReach: ps.length ? Math.round(ps.reduce((a, p) => a + p.reach, 0) / ps.length) : 0, maxReach: ps[0]?.reach || 0, idea: d.idea, examples: ps.slice(0, 2).map((p) => ({ who: p.who, network: p.network, url: p.url, reach: p.reach, text: p.text })) }
+  }).filter((d) => d.posts > 0).sort((a, b) => b.avgReach - a.avgReach || b.posts - a.posts)
+  // hasta 10 por red (Facebook, Instagram y TikTok), los de más actividad
+  const top = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => sector.filter((p) => p.network === net).sort((a, b) => b.reach - a.reach).slice(0, 10)).map((p) => ({ who: p.who, network: p.network, url: p.url, reach: p.reach, metrics: metricsTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text }))
+  // la competencia, una por una
+  // confirmados primero; los sin confirmar también se estudian (el informe lo aclara)
+  const main = [...I.comps].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || (b.mentions || 0) - (a.mentions || 0)).slice(0, 12)
+  const byCompetitor = main.map((c) => {
+    const mine = posts.filter((p) => sameName(p.who, c.name) || c.aliases.some((a) => sameName(p.who, a)))
+    const dyn = DYNAMICS.map((d) => ({ label: d.label, n: mine.filter((p) => p.dynamics.includes(d.key)).length })).filter((x) => x.n).sort((a, b) => b.n - a.n)
+    const best = [...mine].sort((a, b) => b.reach - a.reach)[0]
+    const profs = (c.socials || []).filter((p) => isSocialNet(p.network)).sort(byNet).map((p) => ({ network: p.network, url: p.url, followers: p.followers }))
+    const followers = profs.some((p) => p.followers != null) ? profs.reduce((a, p) => a + (p.followers || 0), 0) : null
+    // comunidad: comentarios en sus publicaciones seguidas, su tono y si la página responde
+    const onPage = I.comments.filter((x) => x._postAuthor && sameName(x._postAuthor, c.name))
+    const replies = onPage.filter((x) => sameName(x.authorName || '', c.name)).length
+    const people = onPage.filter((x) => !sameName(x.authorName || '', c.name))
+    const pos = people.filter((x) => x.sentiment === 'positivo').length, neg = people.filter((x) => x.sentiment === 'negativo').length
+    const questions = people.filter((x) => /\?/.test(x.text || '')).length
+    const food = (c.combos || []).filter((x) => x.area !== 'fuera')
+    const cheap = [...food].sort((a, b) => a.price - b.price)[0]
+    const promos = [...new Set(mine.filter((p) => p.dynamics.includes('oferta') || p.dynamics.includes('sorteo')).map((p) => p.text.slice(0, 110)))].slice(0, 2)
+    const offers = { combos: food.length, entry: cheap ? `«${cheap.name}», ${cheap.price} ${cheap.currency}${isFoodCombo(cheap) ? '' : ' (no es de comida)'}` : '', promos, ads: c.ads?.active || 0, telegram: c.telegram ? `${c.telegram.title}${c.telegram.combos ? ` (${c.telegram.combos} combos)` : ''}` : '' }
+    const nets = [...new Set([...profs.map((p) => SOCIAL_TXT[p.network]), ...mine.map((p) => SOCIAL_TXT[p.network])])]
+    const reading = [
+      nets.length ? `Presente en ${nets.join(', ')}${followers ? ` con ${fmt(followers)} seguidores en total` : ''}.` : 'No se encontraron sus redes sociales.',
+      dyn.length ? `Su contenido se apoya en ${dyn.slice(0, 3).map((x) => x.label.toLowerCase()).join(', ')}.` : '',
+      best ? `Su publicación con más alcance: ${metricsTxt(best) || fmt(best.reach) + ' de alcance'}.` : '',
+      offers.ads ? `Invierte en publicidad (${offers.ads} anuncio${offers.ads === 1 ? '' : 's'} activo${offers.ads === 1 ? '' : 's'}).` : '',
+      onPage.length ? `En sus publicaciones seguidas: ${people.length} comentarios de clientes (${pos} a favor, ${neg} en contra)${replies ? ` y ${replies} respuesta${replies === 1 ? '' : 's'} de la página` : ', sin respuestas de la página'}.` : '',
+    ].filter(Boolean).join(' ')
+    const top = [...mine].filter((p) => p.reach > 0).sort((a, b) => b.reach - a.reach).slice(0, 5).map((p) => ({ url: p.url, network: p.network, reach: p.reach, metrics: metricsTxt(p) || `${fmt(p.reach)} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text, postedAt: p.postedAt ?? null }))
+    const byDyn = DYNAMICS.map((d) => { const ps = mine.filter((p) => p.reach > 0 && p.dynamics.includes(d.key)); return { label: d.label, posts: ps.length, avgReach: ps.length ? Math.round(ps.reduce((a, p) => a + p.reach, 0) / ps.length) : 0 } }).filter((x) => x.posts).sort((a, b) => b.avgReach - a.avgReach)
+    const bestDynamic = byDyn[0]
+    const reading2 = reading + (bestDynamic && byDyn.length > 1 ? ` Lo que más actividad le da: ${bestDynamic.label.toLowerCase()} (${fmt(bestDynamic.avgReach)} de alcance medio).` : '')
+    return { name: c.name, pending: c.status === 'pendiente', profiles: profs, content: { posts: mine.length, networks: nets, dynamics: dyn.slice(0, 4), best: best ? { url: best.url, reach: best.reach, text: best.text } : undefined, top, bestDynamic }, offers, community: { followers, comments: people.length, pos, neg, replies, questions }, reading: reading2 }
+  })
+  const brandPosts = posts.filter((p) => isBrand(p.who))
+  const brandDyn = [...new Set(brandPosts.flatMap((p) => p.dynamics))]
+  // conclusiones y recomendaciones: lo que más alcance genera y la marca aún no hace
+  const T: string[] = []
+  if (dynamics.length) T.push(`En el sector, las dinámicas con más alcance son ${dynamics.slice(0, 3).map((d) => `${d.label.toLowerCase()} (${fmt(d.avgReach)} de alcance medio en ${d.posts} publicación${d.posts === 1 ? '' : 'es'})`).join(', ')}.`)
+  const leaders = byCompetitor.filter((c) => c.community.followers).sort((a, b) => (b.community.followers || 0) - (a.community.followers || 0))
+  if (leaders.length) T.push(`Por comunidad, ${leaders.slice(0, 3).map((c) => `${c.name} (${fmt(c.community.followers!)} seguidores)`).join(', ')} ${leaders.length === 1 ? 'es la referencia' : 'son las referencias'} en redes.`)
+  const answering = byCompetitor.filter((c) => c.community.comments >= 3)
+  const silent = answering.filter((c) => !c.community.replies)
+  if (silent.length) T.push(`${silent.map((c) => c.name).join(', ')} no ${silent.length === 1 ? 'responde' : 'responden'} a los comentarios de sus clientes: una oportunidad para destacar con atención rápida.`)
+  const withAds = byCompetitor.filter((c) => c.offers.ads)
+  if (withAds.length) T.push(`${withAds.map((c) => c.name).join(', ')} ${withAds.length === 1 ? 'combina' : 'combinan'} contenido orgánico con publicidad pagada.`)
+  const missing = dynamics.filter((d) => !brandDyn.includes(d.key)).slice(0, 3)
+  const R = missing.map((d) => `Probar ${d.label.toLowerCase()} (en el sector logran ${fmt(d.avgReach)} de alcance medio): ${d.idea}`)
+  if (silent.length || !answering.length) R.push(`Responder cada comentario y pregunta en menos de 2 horas: la comunidad se gana con atención, y ${silent.length ? 'parte de la competencia no lo hace' : 'es lo que más valoran quienes compran a distancia'}.`)
+  return { sources: { search: posts.filter((p) => p.source === 'busqueda').length, tracked: posts.filter((p) => p.source === 'seguimiento').length, profiles: profiles.filter((p) => p.followers != null).length, accounts: posts.filter((p) => p.source === 'perfil').length }, dynamics, top, byCompetitor, brand: { posts: brandPosts.length, dynamics: brandDyn.map((k) => DYN_TXT[k]) }, takeaways: T, recs: R }
+}
+
+/* ---------- Cuentas de cada competidor y sus últimas publicaciones ---------- */
+/** Cuenta a la que pertenece una publicación (tiktok.com/@usuario/video/… → @usuario). */
+export function profileFromPost(url: string): { network: SocialNet; handle: string; url: string } | null {
+  let m = String(url || '').match(/tiktok\.com\/@([\w.]{2,30})\/(video|photo)\//i)
+  if (m) return { network: 'tiktok', handle: m[1], url: `https://www.tiktok.com/@${m[1]}` }
+  m = String(url || '').match(/facebook\.com\/([\w.-]{3,60})\/(posts|videos|reel)\//i)
+  if (m && !/^(watch|reel|groups|permalink|story)$/i.test(m[1])) return { network: 'facebook', handle: m[1], url: `https://www.facebook.com/${m[1]}` }
+  return null
+}
+/** ¿La cuenta es de este competidor? (su usuario o el título del resultado llevan su nombre) */
+export function accountMatches(c: Pick<Competitor, 'name' | 'aliases' | 'url'>, handle: string, title = '') {
+  const f = (s: string) => normL(s).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9]/g, '')
+  const names = [c.name, ...c.aliases, (c.url || '').replace(/^https?:\/\/(www\.)?/, '').split(/[./]/)[0]].map(f).filter((n) => n.length >= 5)
+  const h = f(handle), t = f(title)
+  return names.some((n) => h.includes(n) || (h.length >= 5 && n.includes(h)) || (t.length > 0 && t.includes(n)))
+}
+/** Página con las últimas publicaciones de la cuenta: reels en Instagram y Facebook, el perfil en TikTok. */
+export function feedUrl(p: Pick<SocialProfile, 'network' | 'url' | 'handle'>) {
+  const base = p.url.replace(/\/$/, '')
+  return p.network === 'instagram' || p.network === 'facebook' ? `${base}/reels/` : base
+}
+/** De las últimas publicaciones (en su orden), las de más actividad: por el número que muestra la red en la cuadrícula (reproducciones en TikTok) o, sin él, las más recientes. */
+export function pickActive(links: { url: string; label: string }[], n = 3) {
+  const latest = links.slice(0, 12).map((l, i) => ({ ...l, i, count: countOf((l.label.match(/(\d[\d.,]*\s*(?:k|mil|m)?)\s*$/i) || [])[1] || '') }))
+  const counted = latest.filter((l) => l.count != null)
+  return (counted.length >= Math.min(3, latest.length) ? [...counted].sort((a, b) => (b.count || 0) - (a.count || 0)) : latest).slice(0, n)
+}
+const MONTHS: Record<string, number> = { january: 0, enero: 0, february: 1, febrero: 1, march: 2, marzo: 2, april: 3, abril: 3, may: 4, mayo: 4, june: 5, junio: 5, july: 6, julio: 6, august: 7, agosto: 7, september: 8, septiembre: 8, setiembre: 8, october: 9, octubre: 9, november: 10, noviembre: 10, december: 11, diciembre: 11 }
+/** Fecha que muestra la red («on December 1, 2026», «el 1 de diciembre de 2026», «2026-12-01»). */
+export function dateIn(text: string): number | null {
+  const t = normL(text)
+  let m = t.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december) (\d{1,2}),? (20\d{2})/)
+  if (m) return Date.UTC(+m[3], MONTHS[m[1]], +m[2])
+  m = t.match(/\b(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?: de (20\d{2}))?/)
+  if (m) return Date.UTC(m[3] ? +m[3] : new Date().getUTCFullYear(), MONTHS[m[2]], +m[1])
+  m = t.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/)
+  if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3])
+  return null
+}
+/** Una publicación leída de su página: actividad (me gusta, comentarios, reproducciones), texto y fecha. */
+export interface PostStats { likes?: number | null; comments?: number | null; shares?: number | null; views?: number | null; desc?: string; time?: number | null }
+export function postFromPage(c: Pick<Competitor, 'name'>, network: SocialNet, url: string, page: { title: string; text: string; meta?: { ogTitle?: string; ogDesc?: string }; stats?: PostStats }, gridLabel = '', now = Date.now()): SocialPost {
+  const meta = [page.meta?.ogDesc, page.meta?.ogTitle].filter(Boolean).join(' · ')
+  const head = `${meta} \n ${page.title} \n ${String(page.text || '').slice(0, 4000)}`
+  const m = metricsIn(head)
+  // los datos de la página (extensión 2.4.12+) mandan sobre lo que se lee en el texto
+  const st = page.stats
+  if (st) {
+    if (st.likes != null) m.reactions = st.likes
+    if (st.comments != null) m.comments = st.comments
+    if (st.shares != null) m.shares = st.shares
+    if (st.views != null) m.views = st.views
+    if (st.desc) {
+      const text = st.desc.replace(/\s+/g, ' ').trim().slice(0, 240)
+      return { url, network, who: c.name, text, dynamics: dynamicsOf(`${text} ${meta}`, url), ...m, reach: reachOf(m), source: 'perfil', at: now, postedAt: st.time ? st.time * 1000 : dateIn(meta) }
+    }
+  }
+  // reproducciones: las que muestra la cuadrícula de reels (TikTok, Facebook e Instagram las ponen sobre cada vídeo)
+  if (m.views == null) { const g = countOf((gridLabel.match(/(\d[\d.,]*\s*(?:k|mil|m)?)\s*$/i) || [])[1] || ''); if (g != null) m.views = g }
+  // texto: lo que va entre comillas en la descripción («…: "Combo navideño 🎄"») o la descripción misma
+  const q = (page.meta?.ogDesc || '').match(/[:：]\s*[«"“](.+?)[»"”]\s*(?:\.|$)/)
+  const text = (q ? q[1] : page.meta?.ogDesc || page.meta?.ogTitle || page.title || '').replace(/\s+/g, ' ').trim().slice(0, 240)
+  return { url, network, who: c.name, text, dynamics: dynamicsOf(`${text} ${meta}`, url), ...m, reach: reachOf(m), source: 'perfil', at: now, postedAt: dateIn(meta) }
+}
+
+/* ---------- Influencers que colaboran con la competencia ---------- */
+export interface InfluencerCollab {
+  competitor: string; pending?: boolean
+  name: string; network: string; url: string; followers: number | null; provinces: string[]
+  /** Cómo se detectó (lo nombra una publicación del competidor, o aparece junto a él en Internet). */
+  how: string; evidenceUrl?: string
+}
+/**
+ * Influencers (de Competencia › Influencers) que colaboran con un competidor: los nombra (@usuario) una publicación de
+ * sus cuentas, o aparecen junto a él en lo que se encontró del influencer (Google, su perfil, directorios).
+ */
+export function influencerCollabs(comps: Pick<Competitor, 'name' | 'aliases' | 'status' | 'socials'>[], infs: Influencer[], posts: SocialPost[]): InfluencerCollab[] {
+  const out: InfluencerCollab[] = []
+  const seen = new Set<string>()
+  const NETN: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
+  for (const c of comps) {
+    const names = [c.name, ...(c.aliases || [])]
+    const own = new Set((c.socials || []).map((p) => flat(p.handle)))
+    const mine = posts.filter((p) => p.source === 'perfil' && p.who === c.name)
+    for (const x of infs) {
+      if (x.gone || own.has(flat(x.handle)) || names.some((n) => sameName(n, x.name))) continue
+      const k = c.name + '|' + x.id
+      if (seen.has(k)) continue
+      const h = flat(x.handle)
+      // 1) una publicación del competidor lo nombra (@usuario o su nombre completo)
+      const post = h.length >= 3 ? mine.find((p) => new RegExp(`@${x.handle.replace(/^@/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(p.text) || (x.name.trim().split(/\s+/).length >= 2 && normL(p.text).includes(normL(x.name)))) : undefined
+      // 2) aparece junto al competidor en lo encontrado del influencer
+      const ev = !post && (x.rivals || []).some((r) => names.some((n) => sameName(n, r))) ? (x.evidence || []).find((e) => names.some((n) => normL(e.text).includes(normL(n)))) || x.evidence?.[0] : undefined
+      if (!post && !ev) continue
+      seen.add(k)
+      out.push({ competitor: c.name, pending: c.status === 'pendiente', name: x.name, network: NETN[x.network] || x.network, url: x.url, followers: x.followers, provinces: x.provinces,
+        how: post ? `Lo nombra una publicación de ${c.name} en ${NETN[post.network]}` : `Aparece junto a ${c.name}${ev?.text ? `: «${ev.text.slice(0, 120)}»` : ''}`, evidenceUrl: post?.url || ev?.url })
+    }
+  }
+  return out.sort((a, b) => (b.followers || 0) - (a.followers || 0))
+}

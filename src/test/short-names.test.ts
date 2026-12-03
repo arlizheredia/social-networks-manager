@@ -61,3 +61,18 @@ describe('Los competidores no se pierden de un análisis a otro', () => {
     expect(sameBusiness('Cubakilos', 'Cubakilos Store')).toBe(true)
   })
 })
+
+describe('Fichas con enlace de Facebook no se confunden entre sí', () => {
+  it('cada página de Facebook es un negocio distinto; las páginas genéricas no identifican a nadie', async () => {
+    const { sameBusiness, dedupePending } = await import('@/features/competition/discover')
+    const { newCompetitor } = await import('@/features/competition/store')
+    expect(sameBusiness('https://www.facebook.com/TigreBurger', 'https://www.facebook.com/ads/library/?q=x')).toBe(false)
+    expect(sameBusiness('https://www.facebook.com/FamiliaCuballama', 'https://www.facebook.com/CubatelOficial')).toBe(false)
+    expect(sameBusiness('Tigre Burger', 'https://www.facebook.com/TigreBurger')).toBe(true)
+    expect(sameBusiness('Directorio Cubano', 'https://directoriocubano.info/combos')).toBe(true)
+    const list = [newCompetitor('Cuballama', { id: 'a', status: 'confirmado', url: 'https://www.facebook.com/FamiliaCuballama' }),
+      newCompetitor('Tigre Burger', { id: 'b', status: 'pendiente', url: 'https://www.facebook.com/TigreBurger' }),
+      newCompetitor('Combos Ya', { id: 'c', status: 'pendiente', url: 'https://www.facebook.com/ads/library/?q=combos' })]
+    expect(dedupePending(list).map((c) => c.id)).toEqual(['a', 'b', 'c'])
+  })
+})

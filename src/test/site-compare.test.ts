@@ -46,7 +46,8 @@ describe('Comparativa del sitio oficial con la competencia', () => {
     expect(c.rows.map((r) => r.name)).toEqual(['Kanasta24', 'Rival Uno'])
     expect(c.rows[1].total).toBeGreaterThan(c.rows[0].total)
     expect(c.improve[0]).toMatch(/teléfono/)
-    expect(c.improve.some((x) => /botones de compra/.test(x) && /Rival Uno/.test(x))).toBe(true)
+    // los botones de compra no se recomiendan en el informe
+    expect(c.improve.some((x) => /botones de compra/.test(x))).toBe(false)
     expect(c.improve.some((x) => /catálogo de combos con precio en el sitio: 1 frente a 12/.test(x))).toBe(true)
     expect(c.improve.some((x) => /Acelerar la carga/.test(x))).toBe(true)
     expect(c.ideas[0]).toMatch(/Rival Uno/)

@@ -72,3 +72,19 @@ describe('Tienda con el contenido de cada combo antes del precio (Cubakilos)', (
     expect(extractCombos(text, 'https://cubakilos.com/tienda/').map((c) => [c.name, c.price])).toEqual([['Combo Económico', 43.89], ['Combo Mixto 2', 115.5], ['Combo Despensa Familiar', 36.34]])
   })
 })
+
+describe('Páginas de combos de cada competidor', async () => {
+  const { comboPagesOf, mergeCatalog } = await import('@/features/competition/websearch')
+  it('encuentra las páginas de combos de su sitio y las añade a la ficha, con las del usuario primero', () => {
+    const ps = [
+      { url: 'https://cubakilos.com/', title: 'Inicio', text: 'Combos a Cuba' },
+      { url: 'https://cubakilos.com/tienda/combos-comida-cuba/', title: 'Combos', text: '' },
+      { url: 'https://cubakilos.com/tienda/', title: 'Tienda', text: 'Combo Económico\n5 Lb de Pollo\n$ 43,89\nCombo Necesario\n5 Lb de Arroz\n$ 43,89' },
+      { url: 'https://cubakilos.com/contacto/', title: 'Contacto', text: 'Escríbenos' },
+      { url: 'https://otrositio.com/combos/', title: 'Otro', text: '' },
+    ]
+    expect(comboPagesOf(ps, 'https://cubakilos.com/')).toEqual(['https://cubakilos.com/tienda/combos-comida-cuba/', 'https://cubakilos.com/tienda/'])
+    const mine = { catalogUrls: ['https://cubakilos.com/mis-combos/'], manual: ['catalogUrls'] }
+    expect(mergeCatalog(mine, ['https://www.cubakilos.com/mis-combos', 'https://cubakilos.com/tienda/'])).toEqual(['https://cubakilos.com/mis-combos/', 'https://cubakilos.com/tienda/'])
+  })
+})
