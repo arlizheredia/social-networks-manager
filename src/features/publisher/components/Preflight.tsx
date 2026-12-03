@@ -5,6 +5,7 @@ import { parseFbUrl } from '../fb'
 import { SAFE, setLock, usePublisher } from '../store'
 import { activeGroups, gate, hhmm, isRecent, selectedGroups, usage } from '../logic'
 import { autoActive, startRun, useFb } from '../run'
+import { fmtDur, fmtEnd, typicalDuration } from '@/lib/eta'
 
 type Lvl = 'ok' | 'warn' | 'err' | 'info'
 const COL: Record<Lvl, string> = { ok: 'text-success', warn: 'text-warn', err: 'text-error', info: 'text-primary' }
@@ -29,9 +30,12 @@ export function Preflight({ open, onClose }: { open: boolean; onClose: () => voi
   if (left === 0) { const G = gate(state); add('warn', 'event_busy', 'Límite diario alcanzado', `Ya has publicado en ${u.day.length} grupos en 24 h. El asistente esperará hasta ${hhmm(G.ok ? now : G.until)}.`) }
   else if (sel.length > left) add('warn', 'event_busy', `Hoy solo quedan ${left} de ${st.dayCap} publicaciones`, `Has seleccionado ${sel.length} grupos. El resto quedará pendiente y podrás reanudarlo desde el Historial.`)
   else add('ok', 'event_available', 'Dentro del límite diario', `${u.day.length + sel.length} de ${st.dayCap} grupos en 24 h.`)
-  const est = Math.ceil((sel.length * (st.pause + 25)) / 60)
-  if (st.pause < 15 || sel.length > 40) add('warn', 'speed', 'Ritmo intenso', `Pausa de ${st.pause} s entre grupos y ${sel.length} grupos. Un ritmo así se parece al de las cuentas de spam y aumenta el riesgo de bloqueo. Tiempo estimado ≈ ${est} min.`)
-  else add('ok', 'timer', 'Ritmo', `Pausa de ${st.pause} s entre grupos. Tiempo estimado ≈ ${est} min.`)
+  // tiempo estimado: lo que tardó cada grupo en las difusiones anteriores (o la pausa más ~45 s de publicación)
+  const per = typicalDuration('difusion') ?? (st.pause + 45) * 1000, today = Math.min(sel.length, left)
+  const estMs = today * per
+  const est = `${fmtDur(estMs)} (termina hacia las ${fmtEnd(now + estMs, now)})${sel.length > today ? `; los otros ${sel.length - today} grupos, cuando se libere el límite diario` : ''}`
+  if (st.pause < 15 || sel.length > 40) add('warn', 'speed', 'Ritmo intenso', `Pausa de ${st.pause} s entre grupos y ${sel.length} grupos. Un ritmo así se parece al de las cuentas de spam y aumenta el riesgo de bloqueo. Tiempo estimado: ${est}.`)
+  else add('ok', 'timer', 'Ritmo', `Pausa de ${st.pause} s entre grupos. Tiempo estimado: ${est}.`)
   const recent = activeGroups(state).filter((g) => isRecent(g)).length
   if (recent) add('info', 'lock_clock', `${recent} grupo(s) excluidos`, `Ya publicaste en ellos en las últimas ${SAFE.RECENT_H} h.`)
   if (sel.length > 3 && !/\{grupo\}/i.test(text)) add('warn', 'content_copy', 'Mismo texto en todos los grupos', 'Facebook detecta mejor el texto repetido. Añade {grupo} o un saludo propio para personalizarlo.')

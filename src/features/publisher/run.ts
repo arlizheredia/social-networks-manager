@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { uid, copyText } from '@/lib/util'
+import { rememberDuration, typicalDuration } from '@/lib/eta'
 import { wsleep, beep, fileToDataUrl } from '@/lib/timers'
 import { toast, confirmBox, alertBox } from '@/components/ui'
 import { publisherCommand, onPublisherProgress, useExtension } from '@/features/extension/bridge'
@@ -33,6 +34,20 @@ export interface RunState {
   cleared: boolean
   /** En segundo plano: la pantalla de publicación se oculta y el proceso sigue */
   bg?: boolean
+  /** Cuándo empezó (o se reanudó) la publicación automática: para el tiempo transcurrido y el restante. */
+  startedAt?: number
+}
+
+/**
+ * Tiempo de una difusión: lo que tarda cada grupo (en esta publicación o, al empezar, lo que suele tardar; si nunca se
+ * hizo, la pausa de seguridad más unos 45 s de publicación) y lo que queda para los grupos pendientes.
+ */
+export function difusionTime(R: Pick<RunState, 'startedAt'>, e: HistoryEntry, pauseSec = getPub().settings.pause) {
+  const start = R.startedAt || 0
+  const doneAt = e.items.filter((i) => i.status !== 'pending' && i.at && i.at >= start).map((i) => i.at!).sort((a, b) => a - b)
+  const pending = e.items.filter((i) => i.status === 'pending').length
+  const per = start && doneAt.length ? (doneAt[doneAt.length - 1] - start) / doneAt.length : typicalDuration('difusion') ?? pauseSec * 1000 + 45_000
+  return { per, pending, left: pending * per, done: doneAt.length }
 }
 
 /**
@@ -185,7 +200,7 @@ export async function startRun(fromHistId?: string) {
   // los archivos se guardan con la publicación: el formulario se puede vaciar y preparar otra mientras esta sigue
   if (!snaps.has(entryId)) snaps.set(entryId, useMedia.getState().items.filter((m) => m.type === 'image' || m.type === 'video').map((m) => ({ ...m })))
   const run: RunState = {
-    entryId, idx: idx < 0 ? e.items.length : idx, opened: false, auto: autoActive(), autoRunning: false, stop: false, stopMsg: '',
+    entryId, idx: idx < 0 ? e.items.length : idx, opened: false, auto: autoActive(), autoRunning: false, stop: false, stopMsg: '', startedAt: Date.now(),
     userStop: false, testDone: false, retries: 0, retry: null, phase: '', step: '', log: [], msgs: [], cleared: false,
   }
   useRun.setState((s) => view([...s.runs.map((x) => (x.entryId === s.front ? { ...x, bg: true } : x)), run], entryId))
@@ -243,6 +258,8 @@ export function mark(status: 'done' | 'skipped', review?: Review, error?: string
   const it = e.items[r.idx]
   mutateHistory((hs) => {
     const x = hs.find((h) => h.id === r.entryId)!.items[r.idx]
+    // lo que tardó este grupo (desde el anterior de esta publicación): para estimar las próximas difusiones
+    if (status === 'done' && r.startedAt) { const prev = Math.max(r.startedAt, ...hs.find((h) => h.id === r.entryId)!.items.map((i) => (i.status !== 'pending' && i.at ? i.at : 0))); if (at - prev < 30 * 60_000) rememberDuration('difusion', at - prev) }
     x.status = status; x.at = at; x.review = status === 'done' && review ? review : undefined
     if (error !== undefined) x.error = error
     else if (status === 'done') x.error = undefined
@@ -470,7 +487,7 @@ export async function runAuto(id = S().front ?? '') {
   }
 }
 
-export function continueAuto(id = S().front ?? '') { patchId(id, { stop: false, testDone: false }); runAuto(id) }
+export function continueAuto(id = S().front ?? '') { patchId(id, { stop: false, testDone: false, startedAt: Date.now() }); runAuto(id) }
 
 /** Al terminar la prueba: desactiva el modo prueba. */
 export async function confirmTestOk() {

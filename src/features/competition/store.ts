@@ -252,6 +252,8 @@ export interface CompRun {
   from: string | null; to: string | null; skip: string[]
   /** Paso actual al generar el informe (null = parado). */
   step: string | null
+  /** Cuándo empezó la actualización en curso (para el tiempo transcurrido y el restante). */
+  startedAt?: number
   /** Porcentaje del informe (0–100). */
   pct: number
   /** La generación en curso incluye la búsqueda en Internet (para la lista de pasos). */
@@ -267,7 +269,7 @@ export interface CompRun {
   /** La ventana flotante de la actualización está en segundo plano. */
   bg: boolean
   /** Última actualización terminada (se ofrece abrir su informe desde la ventana). */
-  done: { id: string; at: number; model: unknown } | null
+  done: { id: string; at: number; model: unknown; /** Lo que tardó. */ ms?: number } | null
 }
 export const useCompRun = create<CompRun>(() => ({ from: null, to: null, skip: [], step: null, pct: 0, web: false, model: null, research: null, researchPct: 0, tab: 'new', active: null, bg: false, done: null }))
 export const setRun = useCompRun.setState

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Button, FloatingWindow, Icon, IconButton, confirmBox, toast } from '@/components/ui'
+import { Button, FloatingWindow, Icon, IconButton, RunTime, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { copyText, download } from '@/lib/util'
 import { beep } from '@/lib/timers'
@@ -9,7 +9,7 @@ import { useMedia, copyImage } from '../media'
 import { usePublisher } from '../store'
 import { deleteGroups } from '../groups'
 import { cleanErr, entryTitle, failedItems, gate, hhmm, reasonOf } from '../logic'
-import { clearForm, closeRun, confirmTestOk, setRunBg, showRun, continueAuto, jumpTo, mark, panicStop, retryFailed, retryNow, runText, stepOpen, stopAfterCurrent, useRun, type RunState } from '../run'
+import { clearForm, closeRun, confirmTestOk, difusionTime, setRunBg, showRun, continueAuto, jumpTo, mark, panicStop, retryFailed, retryNow, runText, stepOpen, stopAfterCurrent, useRun, type RunState } from '../run'
 import type { HistoryEntry } from '../types'
 
 const STEP_P: [RegExp, number][] = [[/Comprobando/, 0.03], [/Preparando/, 0.05], [/Abriendo el grupo/, 0.1], [/Esperando a que cargue/, 0.2], [/cuadro de publicación/, 0.35], [/Escribiendo/, 0.5], [/Adjuntando/, 0.62], [/vista previa/, 0.72], [/«Publicar» esté/, 0.8], [/Publicando/, 0.9]]
@@ -159,6 +159,7 @@ function Auto({ R, e }: { R: RunState; e: HistoryEntry }) {
         </div>
         <div className="min-w-0 flex-1">
           <h4 aria-live="polite" className="mb-1 text-base">{R.phase === 'wait' ? (R.step.startsWith('Esperando turno') ? R.step : 'Pausa de seguridad…') : R.step || 'Preparando…'}</h4>
+          {R.startedAt && <RunTime className="mb-1" startedAt={R.startedAt} pct={p} left={difusionTime(R, e).left} />}
           <p className="text-xs text-text-2">La extensión trabaja en la ventana de Facebook. No la cierres ni cierres esta pestaña; puedes seguir usando otras aplicaciones.</p>
           {!!R.log.length && <ol className="mt-2 list-decimal pl-5 text-xs text-text-2">{R.log.slice(-5).map((x, i) => <li key={i}>{x}</li>)}</ol>}
         </div>

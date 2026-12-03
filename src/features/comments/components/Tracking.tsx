@@ -1,7 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { collapseRows } from '@/lib/motion'
 import { useNavigate } from 'react-router'
-import { SkeletonList, Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, Select, Textarea, confirmBox, toast, FloatingWindow } from '@/components/ui'
+import { SkeletonList, Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, RunTime, Select, Textarea, confirmBox, toast, FloatingWindow } from '@/components/ui'
+import { fmtDur, typicalDuration } from '@/lib/eta'
 import { cn } from '@/lib/cn'
 import { copyText } from '@/lib/util'
 import { useExtension } from '@/features/extension/bridge'
@@ -163,6 +164,9 @@ function TrackHead({ t }: { t: T }) {
         <div className="truncate font-medium">{t.name}</div>
         <div className="text-xs text-text-2">{t.status === 'draft' ? 'Sin extraer' : `Actualizado ${trackWhen(t)}`} · {countTxt(pr.n, 'publicación', 'publicaciones')} · {countTxt(pr.comments, 'comentario', 'comentarios')}{(() => { const l = t.rounds?.[t.rounds.length - 1]; return l && t.status !== 'running' ? ` · última vuelta: ${l.newComments ? '+' + countTxt(l.newComments, 'nuevo', 'nuevos') : 'sin nuevos'}` : '' })()}{t.rounds && t.rounds.length > 1 ? ` · ${t.rounds.length} vueltas` : ''}</div>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-primary-container"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${pr.pct}%` }} /></div>
+        {/* tiempo de la extracción en curso: lo que lleva y lo que le queda (por su ritmo o por lo que suele tardar cada publicación) */}
+        {isRun && t.status === 'running' && t.runAt ? <RunTime className="mt-1" startedAt={t.runAt} pct={pr.pct} expected={typicalDuration('seguimiento', t.postIds.filter((id) => t.items[id]?.status !== 'skipped').length)} />
+          : (() => { const ms = typicalDuration('seguimiento', t.postIds.length); return ms ? <div className="mt-1 flex items-center gap-1 text-xs text-text-2"><Icon name="schedule" className="!text-[16px]" />Cada actualización tarda unos {fmtDur(ms)}</div> : null })()}
       </div>
       <span className="rounded-lg bg-surface-2 px-2 py-1 text-xs">{t.status === 'done' && t.postIds.some((id) => t.items[id]?.more) ? 'Quedan comentarios' : label}{t.status === 'running' ? ` · ${pr.pct} %` : ''}</span>
     </>

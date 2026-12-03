@@ -22,7 +22,7 @@ export interface TrackItem {
 }
 export interface Tracking {
   id: string; createdAt: string; status: 'draft' | 'running' | 'paused' | 'done'; name: string; date: string; postIds: string[]
-  items: Record<string, TrackItem>; fbOrder: 'all' | 'pert' | 'rec'; fbLimit: number; startedAt?: string; finishedAt?: string; inHist?: boolean
+  items: Record<string, TrackItem>; fbOrder: 'all' | 'pert' | 'rec'; fbLimit: number; startedAt?: string; finishedAt?: string; inHist?: boolean; /** Cuándo empezó la vuelta de extracción en curso (tiempo transcurrido y restante). */ runAt?: number
   halt?: { post: string; error: string; at: string }
   /** se interrumpió al recargar o cerrar la página: se ofrece continuar */
   interrupted?: boolean

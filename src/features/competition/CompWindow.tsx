@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router'
 import { Button, FloatingWindow, Icon, IconButton, toast } from '@/components/ui'
+import { fmtDur } from '@/lib/eta'
 import { analysisName, setRun, useCompRun, useCompetition } from './store'
 import { RunProgress } from './RunProgress'
 
@@ -9,7 +10,7 @@ import { RunProgress } from './RunProgress'
  */
 export function CompWindow() {
   const nav = useNavigate()
-  const { step, pct, web, active, bg, done } = useCompRun()
+  const { step, pct, web, active, bg, done, startedAt } = useCompRun()
   const analyses = useCompetition((s) => s.analyses)
   if (bg || (!step && !done)) return null
   const id = step ? active : done?.id
@@ -26,10 +27,10 @@ export function CompWindow() {
         <IconButton icon="close" label={step ? 'Cerrar (sigue en segundo plano)' : 'Cerrar'} onClick={() => (step ? setRun({ bg: true }) : setRun({ done: null }))} />
       </>}>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        {step ? <RunProgress step={step} pct={pct} web={web} /> : done && (
+        {step ? <RunProgress step={step} pct={pct} web={web} startedAt={startedAt} /> : done && (
           <div className="flex flex-col items-center gap-3 py-4 text-center">
             <span className="anim-bounce grid size-14 place-items-center rounded-full bg-success-container text-success"><Icon name="task_alt" size={30} /></span>
-            <p className="text-text-2">La actualización recogió la información nueva y quedó guardada en el análisis.</p>
+            <p className="text-text-2">La actualización recogió la información nueva y quedó guardada en el análisis.{done.ms ? ` Tardó ${fmtDur(done.ms)}.` : ''}</p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button icon="description" onClick={() => { setRun({ model: done.model, done: null, tab: 'new' }); nav('/competencia') }}>Ver informe</Button>
               <Button variant="text" onClick={() => setRun({ done: null })}>Cerrar</Button>

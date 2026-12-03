@@ -3,6 +3,7 @@
  * Reglas del original: secuencial, reintentos con espera exponencial, vigilancia de la extensión, guardados parciales,
  * ritmo prudente y fusión con lo ya guardado (nunca se pierden comentarios).
  */
+import { rememberDuration } from '@/lib/eta'
 import { isLite } from '@/store/settings'
 import { create } from 'zustand'
 import { createStore, del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval'
@@ -491,6 +492,7 @@ export async function runTracking(tid: string) {
   delete t.halt; delete t.interrupted
   t.status = 'running'; t.startedAt ||= new Date().toISOString()
   const roundStart = new Date().toISOString()
+  t.runAt = Date.now()
   await putTracking(t)
   const opts = extOpts(), gap = opts.gap * 1000
   let last = 0, failsInRow = 0
@@ -607,6 +609,8 @@ export async function runTracking(tid: string) {
   const pr = trackProgress(t), left = t.postIds.some((id) => t.items[id].status === 'pending')
   // registro de la vuelta: cuántas publicaciones se revisaron y cuántos comentarios nuevos aparecieron
   const touched = t.postIds.filter((id) => (t.items[id]?.finishedAt || '') >= roundStart)
+  // lo que tardó cada publicación en esta vuelta: para estimar las próximas
+  if (touched.length && t.runAt && !RUN.halt) rememberDuration('seguimiento', Date.now() - t.runAt, touched.length)
   if (touched.length) {
     const newComments = touched.reduce((a, id) => a + (t.items[id].newCount || 0), 0)
     t.rounds = [...(t.rounds || []), { at: new Date().toISOString(), posts: touched.length, newComments }].slice(-200)

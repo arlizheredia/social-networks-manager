@@ -8,6 +8,7 @@ import { useExtension } from '@/features/extension/bridge'
 import { useTR } from '@/features/comments/tracking'
 import { SITE_AUDIT_VERSION, versionAtLeast } from './siteAudit'
 import { waitOnline } from '@/lib/retry'
+import { rememberDuration } from '@/lib/eta'
 import { influencersStale, searchInfluencers } from './influencers'
 import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
@@ -22,7 +23,8 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
   if (useCompRun.getState().step) { if (!opts.auto) toast('Ya se está actualizando un análisis'); return false }
   const { competitors, brand, ignored, webSearch } = useCompetition.getState()
   const withWeb = webSearch && !!useExtension.getState().publisher
-  setRun({ active: a.id, bg: !!opts.bg, done: null, web: withWeb })
+  const t0 = Date.now()
+  setRun({ active: a.id, bg: !!opts.bg, done: null, web: withWeb, startedAt: t0 })
   if (withWeb && !versionAtLeast(useExtension.getState().publisher)) toast(`Para comparar el sitio de tu marca con los de la competencia, actualiza la extensión de Chrome a la versión ${SITE_AUDIT_VERSION} o superior (Ajustes › Extensión).`, 'extension')
   setStep(opts.auto ? 'Actualización automática: preparando…' : 'Preparando…', 0)
   try {
@@ -51,7 +53,9 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     const tids = tracksInRange(lo, hi).map((t) => t.id)
     const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p), onCompetitors: (list) => commitCompetitors(list, cs) })
     await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
-    setRun({ done: { id: a.id, at: Date.now(), model: m } })
+    setRun({ done: { id: a.id, at: Date.now(), model: m, ms: Date.now() - t0 } })
+    // lo que tardó: para estimar las próximas actualizaciones
+    rememberDuration(withWeb ? 'competencia-web' : 'competencia', Date.now() - t0)
     const fc = m.fichas?.created.length || 0
     toast(`${opts.auto ? 'Actualización automática: análisis' : 'Análisis'} «${analysisName(a.provinces)}» actualizado${fc ? ` · la IA creó ${fc} ficha${fc === 1 ? '' : 's'} de competidor${fc === 1 ? '' : 'es'}` : ''}`, 'radar',
       opts.auto ? { label: 'Ver informe', onClick: () => { setRun({ model: m, done: null, tab: 'new' }); location.hash = '#/competencia' } } : undefined)
@@ -86,7 +90,7 @@ export async function refreshReports() {
     if (useCompRun.getState().step) { refreshPending = true; break }
     const { competitors, brand, ignored } = useCompetition.getState()
     const old = last.model as CompModel
-    setRun({ active: a.id, bg: true, done: null, web: false })
+    setRun({ active: a.id, bg: true, done: null, web: false, startedAt: Date.now() })
     const label = `Actualizando el informe «${analysisName(a.provinces)}» con las fichas confirmadas`
     setStep(`${label}…`, 0)
     try {

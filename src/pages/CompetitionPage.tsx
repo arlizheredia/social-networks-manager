@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Banner, Button, Card, CardHead, Icon, IconButton, Input, PageHead, Select, Switch, Tabs, confirmBox, toast } from '@/components/ui'
+import { Banner, Button, Card, CardHead, Icon, IconButton, Input, PageHead, RunTime, Select, Switch, Tabs, confirmBox, toast } from '@/components/ui'
+import { fmtDur, typicalDuration } from '@/lib/eta'
 import { usePrefs } from '@/features/comments/prefs'
 import { countTxt, useTR } from '@/features/comments/tracking'
 import { useAI } from '@/features/ai/engine'
@@ -98,6 +99,9 @@ function Analyses({ brand }: { brand: string }) {
                       <span>Próxima: {(() => { const t = nextRunAt(a, hist.list); return t <= Date.now() ? 'en cuanto sea posible' : new Date(t).toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' }) })()}</span>
                     </div>
                     {last?.headline && <div className="mt-0.5 line-clamp-2 text-sm text-text-2">{last.headline}</div>}
+                    {/* tiempo: el de la actualización en curso o lo que suele tardar */}
+                    {isRun && run0.startedAt ? <RunTime className="mt-1" startedAt={run0.startedAt} pct={run0.pct} expected={typicalDuration(run0.web ? 'competencia-web' : 'competencia')} />
+                      : (() => { const t = typicalDuration(useCompetition.getState().webSearch && !!useExtension.getState().publisher ? 'competencia-web' : 'competencia'); return t ? <div className="mt-1 flex items-center gap-1 text-xs text-text-2"><Icon name="schedule" className="!text-[16px]" />Cada actualización tarda unos {fmtDur(t)}</div> : null })()}
                     <div className="mt-2 flex flex-wrap gap-2">
                       <Button size="sm" className="grow sm:grow-0" icon={isRun ? 'open_in_full' : 'refresh'} disabled={(!!step && !isRun) || !!run0.research} onClick={() => (isRun ? setRun({ bg: false }) : run(a))} title={isRun ? 'Mostrar la ventana de la actualización' : undefined}>{isRun ? `Actualizando ${pct} %` : 'Actualizar'}</Button>
                       {last && <Button size="sm" className="grow sm:grow-0" variant="tonal" icon="description" onClick={() => openLatest(a)}>Ver informe</Button>}
