@@ -369,6 +369,13 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     // las direcciones indicadas, en su orden (la portada primero: es la que se mide); después lo encontrado, por interés
     const ord = (u) => (seeds.includes(u) ? seeds.indexOf(u) : 100 + rank({url: u, label: ''}));
     queue.sort((a, b) => ord(a) - ord(b));
+    // la página de preguntas frecuentes o de formas de pago (pagos, monedas, envíos, plazos) va justo después de las
+    // direcciones indicadas: con pocas páginas por sitio, antes quedaba detrás de las de combos y no se leía
+    const FAQ = /pregunta|faq|frecuente|formas?-de-pago|metodos?-de-pago|como-comprar|como-pagar|ayuda|help/i;
+    if (!pages.some((pg) => FAQ.test(pg.url))) {
+      const fi = queue.findIndex((u) => !seeds.includes(u) && FAQ.test(u));
+      if (fi > 0) { const [f] = queue.splice(fi, 1); queue.splice(queue.filter((u) => seeds.includes(u)).length, 0, f); }
+    }
   }
   return pages;
 }
