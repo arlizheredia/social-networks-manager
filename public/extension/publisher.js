@@ -210,6 +210,9 @@ async function renderedText(url, wait = 1200, province = '') {
         const isPost = (a) => POSTS.test(a.href);
         return [...all.filter(isPost).slice(0, 60), ...all.filter((a) => !isPost(a)).slice(0, 400)].map((a) => ({url: a.href, label: a.textContent || ''}));
       })(), html: document.documentElement.outerHTML.slice(0, 3e6),
+      // texto visible de la publicación (cuando no viene en los datos de la página): el mensaje en Facebook, la leyenda
+      // en Instagram y la descripción en TikTok
+      caption: (() => { const el = document.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"], [data-e2e="browse-video-desc"], [data-e2e="video-desc"], article h1, [role="dialog"] h1, div[role="main"] h1 + div [dir="auto"]'); return el ? String(el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 400) : ''; })(),
       // datos del perfil (nombre, descripción e imagen) para las fichas de influencers
       meta: (() => {
         const m = (k) => (document.querySelector(`meta[property="${k}"], meta[name="${k}"]`) || {}).content || '';
@@ -285,7 +288,7 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     seen.add(pkey(url));
     seen.add(url);
     progress(`Leyendo ${label || new URL(url).hostname}${new URL(url).pathname} (${pages.length + 1})…`);
-    let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url, pmeta = null;
+    let title = '', text = '', links = [], html = '', ms = 0, finalUrl = url, pmeta = null, caption = '';
     try {
       if (force) throw 0; // se lee directamente en una pestaña (páginas generadas con JavaScript)
       const t0 = Date.now();
@@ -299,7 +302,7 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     const PRICE = /(\$|€|usd|eur)\s?[1-9]\d*[.,]?\d*|[1-9]\d*[.,]\d{2}\s?(\$|€|usd|eur)/i;
     const dyn = !!province && dynamic < 2 && /combo/i.test(url) && !!text && !PRICE.test(text);
     if (dyn) dynamic++;
-    if ((render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) || dyn) { const got = await renderedText(url, dyn ? Math.max(wait, 3000) : wait, province); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; if (got.meta) pmeta = {...(pmeta || {}), ...Object.fromEntries(Object.entries(got.meta).filter(([, v]) => v))}; } }
+    if ((render && (force || text.length < 150) && (!pages.length || seeds.includes(url))) || dyn) { const got = await renderedText(url, dyn ? Math.max(wait, 3000) : wait, province); if (got) { title = got.title || title; text = got.text || text; links = got.links || links; html = got.html || html; caption = got.caption || caption; if (got.meta) pmeta = {...(pmeta || {}), ...Object.fromEntries(Object.entries(got.meta).filter(([, v]) => v))}; } }
     // la portada de cada sitio lleva sus señales de diseño y venta (para la comparativa con la competencia)
     let audit;
     if (html && !pages.length) { try { audit = auditHtml(html, finalUrl, ms); } catch {} }
@@ -338,8 +341,13 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     // los incluyen aunque no los muestren como texto): me gusta, comentarios, compartidos, reproducciones, texto y fecha
     let stats;
     if (html && POST_RE.test(url)) {
-      const num = (res) => { for (const re of res) { const m = html.match(re); if (m) { const v = String(m[1]).replace(/[.,\s]/g, ''); if (/^\d+$/.test(v)) return +v; } } return null; };
-      const str = (re) => { const m = html.match(re); if (!m) return ''; try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; } };
+      // con la sesión iniciada, la página trae también datos de otras publicaciones (sugerencias, comentarios…): primero
+      // se buscan junto al identificador de esta publicación (su número en la dirección) y, si no, en toda la página
+      const pid = (url.match(/\/(?:reel|videos|posts|video|p|reels|tv)\/(?:[^/?#]+\/)?([\w-]{5,})|[?&](?:story_)?fbid=([\w]+)|[?&]v=(\d+)/i) || []).slice(1).find(Boolean) || '';
+      const near = (() => { if (!pid) return ''; const i = html.indexOf('"' + pid + '"'); return i < 0 ? '' : html.slice(Math.max(0, i - 15000), i + 45000); })();
+      const scopes = near ? [near, html] : [html];
+      const num = (res) => { for (const h of scopes) for (const re of res) { const m = h.match(re); if (m) { const v = String(m[1]).replace(/[.,\s]/g, ''); if (/^\d+$/.test(v)) return +v; } } return null; };
+      const str = (re) => { for (const h of scopes) { const m = h.match(re); if (m) { try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; } } } return ''; };
       stats = {
         likes: num([/"diggCount"\s*:\s*"?(\d+)/, /"like_count"\s*:\s*(\d+)/, /"unified_reactors"\s*:\s*\{\s*"count"\s*:\s*(\d+)/, /"reaction_count"\s*:\s*\{\s*"count"\s*:\s*(\d+)/, /"reactors"\s*:\s*\{\s*"count"\s*:\s*(\d+)/, /"likeCount"\s*:\s*"?(\d+)/]),
         comments: num([/"commentCount"\s*:\s*"?(\d+)/, /"comment_count"\s*:\s*\{\s*"total_count"\s*:\s*(\d+)/, /"comment_count"\s*:\s*(\d+)/, /"total_comment_count"\s*:\s*(\d+)/]),
@@ -348,6 +356,7 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
         desc: str(/"desc"\s*:\s*"((?:[^"\\]|\\.){0,400})"/) || str(/"caption"\s*:\s*\{[^{}]*?"text"\s*:\s*"((?:[^"\\]|\\.){0,400})"/) || str(/"message"\s*:\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.){0,400})"/) || str(/"title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.){0,300})"/),
         time: num([/"createTime"\s*:\s*"?(\d{10})/, /"taken_at"\s*:\s*(\d{10})/, /"creation_time"\s*:\s*(\d{10})/]) || (((html.match(/"publishDate"\s*:\s*"(\d{4}-\d{2}-\d{2})/) || [])[1]) ? Math.round(Date.parse(html.match(/"publishDate"\s*:\s*"(\d{4}-\d{2}-\d{2})/)[1]) / 1000) : null),
       };
+      if (!stats.desc && caption) stats.desc = caption;
       if (!Object.values(stats).some((v) => v)) stats = undefined;
     }
     if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
