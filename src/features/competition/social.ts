@@ -77,8 +77,11 @@ export function dynamicsOf(text: string, url = ''): DynamicKey[] {
 }
 
 /* ---------- Tema: lo que hace la marca ---------- */
-/** Combos, comida, ayuda a la familia y envíos o entregas de alimentos (el enfoque de la marca), y sus ofertas y sorteos. */
-const ON_TOPIC = /(oferta|descuento|rebaja|promo|precio|sorteo|gratis|combo|comida|aliment|viveres|mercado|canasta|cesta|despensa|bodega|supermercado|tienda|productos?\b|pollo|carne|cerdo|picadillo|jamon|arroz|aceite|frijol|leche|huevo|azucar|cafe\b|harina|pasta|spaguetti|aseo|detergente|jabon|cerveza|refresco|dulce|envio|enviar|envia|entrega|domicilio|a casa|pedido|familia|mama|madre|abuel|los tuyos|seres queridos|ayuda)/g
+/**
+ * Combos, comida, ayuda a la familia y envíos o entregas de alimentos (el enfoque de la marca), sus ofertas y sorteos,
+ * y la compra y venta de artículos (productos a la venta, catálogo, disponibilidad, pedidos).
+ */
+const ON_TOPIC = /(oferta|descuento|rebaja|promo|precio|sorteo|gratis|compr[ae]|compras|comprar|venta|vend[eo]|vendemos|vender|articulo|catalogo|disponible|disponibilidad|existencia|stock|al por mayor|por mayor|mayorista|electrodomestico|ropa|calzado|perfume|combo|comida|aliment|viveres|mercado|canasta|cesta|despensa|bodega|supermercado|tienda|productos?\b|pollo|carne|cerdo|picadillo|jamon|arroz|aceite|frijol|leche|huevo|azucar|cafe\b|harina|pasta|spaguetti|aseo|detergente|jabon|cerveza|refresco|dulce|envio|enviar|envia|entrega|domicilio|a casa|pedido|familia|mama|madre|abuel|los tuyos|seres queridos|ayuda)/g
 /** Otros servicios de estos negocios que no son el enfoque de la marca: recargas, viajes, trámites, dinero. */
 const OFF_TOPIC = /(recarga|saldo|datos moviles|internet movil|vuelo|pasaje|boleto|viaje|hotel|pasaporte|visa\b|tramite|consulado|parole|remesa|envio de dinero|enviar dinero|transferencia|dolares en efectivo|tasa de cambio|mlc|tarjeta clasica)/g
 /**

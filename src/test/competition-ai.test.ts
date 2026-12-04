@@ -85,7 +85,10 @@ describe('Referencias de Internet del informe de competencia', () => {
     const html = compHtml(m)
     expect(html).toMatch(/<h2>\d+\. Referencias<\/h2>/)
     expect(html).toMatch(/<li id="ref-1">/)
-    for (const u of ['https://cubakilos.com/', 'https://cubakilos.com/tienda/', 'https://www.kanasta24.com/shop/category/combos-25', 'https://www.kanasta24.com/preguntas-frecuentes']) expect(html).toContain(`<a href="${u}">${u}</a>`)
+    // solo las fuentes citadas en el texto (una por competidor y las páginas de combos), no todas las guardadas
+    const listed = [...html.matchAll(/<li id="ref-\d+">.*?<a href="([^"]+)">/g)].map((x) => x[1])
+    expect(listed).toEqual(['https://cubakilos.com/', 'https://www.kanasta24.com/shop/category/combos-25'])
+    for (const u of listed) expect(html).toContain(`<a href="${u}">${u}</a>`)
     // en el texto, la llamada enlaza con su referencia
     const n = html.match(/<li id="ref-(\d+)"><a name="ref-\d+"><\/a>Sitio de Cubakilos/)![1]
     expect(html).toContain(`href="#ref-${n}">[${n}]`)

@@ -141,3 +141,13 @@ describe('Páginas de Facebook con dirección «/p/Nombre-número/» y sin usuar
     expect(feedUrls({ network: 'facebook', url: 'https://www.facebook.com/profile.php?id=61550000000', handle: '61550000000' })[0]).toBe('https://www.facebook.com/profile.php?id=61550000000&sk=reels_tab')
   })
 })
+
+describe('Publicaciones de compra y venta de artículos', () => {
+  it('cuentan como del enfoque de la marca (salvo que sean de recargas, viajes o dinero)', async () => {
+    const { isOnTopic } = await import('@/features/competition/social')
+    for (const t of ['Ya disponible: ollas arroceras y ventiladores a la venta', 'Compra tus artículos de aseo y ropa online', 'Vendemos al por mayor: consulta el catálogo', 'Nuevos perfumes disponibles en la tienda'])
+      expect(isOnTopic(t), t).toBe(true)
+    for (const t of ['Venta de recargas con saldo doble', 'Compra tu pasaje a La Habana'])
+      expect(isOnTopic(t), t).toBe(false)
+  })
+})

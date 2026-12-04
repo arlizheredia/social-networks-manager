@@ -13,9 +13,9 @@ import { badge, callout, cover, kpiRow, rep, yesNo } from '@/lib/reportUi'
 let R = refRegistry()
 let RM: CompModel | null = null
 /** Llamadas a las fuentes de un competidor (su sitio, combos, anuncios, Telegram…). */
-const citeComp = (name: string) => R.citeAll(RM?.webRefs?.competitors.find((c) => c.name === name)?.urls.slice(0, 3))
+const citeComp = (name: string) => R.citeAll(RM?.webRefs?.competitors.find((c) => c.name === name)?.urls.slice(0, 1))
 /** Llamadas al sitio de la marca y las páginas leídas. */
-const citeBrand = (n = 2) => R.citeAll(RM?.webRefs?.brand.slice(0, n))
+const citeBrand = (n = 1) => R.citeAll(RM?.webRefs?.brand.slice(0, Math.min(n, 1)))
 /** Nombre de un competidor (o la marca) con sus llamadas, para una celda de tabla. */
 const nameCell = (name: string, extra = '') => ({ html: esc(name) + esc(extra) + (RM && name === RM.brand ? citeBrand(1) : citeComp(name)) })
 /** Llamada a una referencia (para funciones donde «R» es otra cosa). */
@@ -143,7 +143,7 @@ function adsBody(m: CompModel) {
 function dynamicsBody(m: CompModel) {
   const S = m.socialStudy
   if (!S) return ''
-  const H = [`<p>Publicaciones (fotos, textos y álbumes) y reels recientes de las cuentas de cada competidor y de otros negocios parecidos a ${esc(m.brand)} en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} publicaciones leídas), clasificadas por su dinámica. Solo cuentan las del enfoque de ${esc(m.brand)}: combos, comida, ayuda a la familia y envíos de alimentos${S.sources.offTopic ? ` (se dejaron fuera ${S.sources.offTopic} de otros temas, como recargas, viajes o trámites)` : ''}. Se ordenan por <b>interacción visible</b>: reacciones + 2 × comentarios + 3 × compartidos, el dato público que tienen todos los formatos (el alcance real solo lo ve cada página).</p>`]
+  const H = [`<p>Publicaciones (fotos, textos y álbumes) y reels recientes de las cuentas de cada competidor y de otros negocios parecidos a ${esc(m.brand)} en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} publicaciones leídas), clasificadas por su dinámica. Solo cuentan las del enfoque de ${esc(m.brand)}: combos, comida, ayuda a la familia, envíos de alimentos y compra y venta de artículos${S.sources.offTopic ? ` (se dejaron fuera ${S.sources.offTopic} de otros temas, como recargas, viajes o trámites)` : ''}. Se ordenan por <b>interacción visible</b>: reacciones + 2 × comentarios + 3 × compartidos, el dato público que tienen todos los formatos (el alcance real solo lo ve cada página).</p>`]
   if (!S.dynamics.length) {
     H.push(`<p class="muted">No se pudieron leer publicaciones de la competencia${S.error ? `: ${esc(S.error)}` : ''}. Se leen al actualizar el análisis con la búsqueda en Internet (extensión de Chrome y sesiones de Facebook, Instagram y TikTok abiertas en el navegador).</p>`)
     return H.join('\n')
@@ -171,7 +171,7 @@ function dynamicsBody(m: CompModel) {
           h.metrics || String(h.engagement),
           { html: `${esc(x(h.ratio))}${(h.ratio ?? 0) >= 2 ? ' ' + badge('Destacada', 'good') : ''}${h.per1k != null ? `<br><span class="muted">${esc(String(h.per1k).replace('.', ','))} por cada 1 000 seguidores</span>` : ''}` },
           [h.why.join(', '), h.dynamics.length ? `(${h.dynamics.join(', ').toLowerCase()})` : ''].filter(Boolean).join(' ') || '—',
-          { html: `${h.text ? `«${esc(h.text.slice(0, 90))}${h.text.length > 90 ? '…' : ''}»` : '<span class="muted">Sin texto (no se pudo leer su descripción)</span>'}${R.cite(h.url, `Publicación de ${c.name} en ${NET[h.network]}`)}<br>${postLink(h.url)}` },
+          { html: `${h.text ? `«${esc(h.text.slice(0, 90))}${h.text.length > 90 ? '…' : ''}»` : '<span class="muted">Sin texto (no se pudo leer su descripción)</span>'}<br>${postLink(h.url)}` },
         ])))
     })
   } else {
@@ -190,7 +190,7 @@ function dynamicsBody(m: CompModel) {
       H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red: primero las que combinan más reacciones y comentarios</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
         i && rows[i - 1].who === p.who ? '' : { html: `${esc(p.who)}${pendTag((m.socialStudy?.byCompetitor || []).some((c) => c.name === p.who && c.pending))}` },
         i && rows[i - 1].who === p.who && rows[i - 1].network === p.network ? '' : NET[p.network], p.postedAt ? new Date(p.postedAt).toLocaleDateString('es', { timeZone: 'UTC' }) : '—', p.metrics, p.dynamics.join(', ') || '—',
-        { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}${R.cite(p.url, `Publicación de ${p.who} en ${NET[p.network]}`)}<br>${postLink(p.url)}` }])))
+        { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}<br>${postLink(p.url)}` }])))
     }
   }
   return H.join('\n')
@@ -204,13 +204,13 @@ function byCompetitorBody(m: CompModel) {
     const k = c.content, o = c.offers, cm = c.community
     return [
       { html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) },
-      { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(n(p.followers)) : ''}${R.cite(p.url, `Perfil de ${c.name} en ${NET[p.network]}`)}`).join('<br>') : 'Sin perfiles encontrados' },
+      { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(n(p.followers)) : ''}`).join('<br>') : 'Sin perfiles encontrados' },
       { html: (k.read?.all || k.posts) ? [
-        k.read ? `${k.read.all} publicaci${k.read.all === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}<br><span class="muted">${k.read.onTopic} sobre combos y envíos${k.read.noText ? ` · ${k.read.noText} sin texto` : ''}${k.read.all - k.read.onTopic - k.read.noText > 0 ? ` · ${k.read.all - k.read.onTopic - k.read.noText} de otros temas` : ''}</span>`
+        k.read ? `${k.read.all} publicaci${k.read.all === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}<br><span class="muted">${k.read.onTopic} sobre combos, envíos o venta de artículos${k.read.noText ? ` · ${k.read.noText} sin texto` : ''}${k.read.all - k.read.onTopic - k.read.noText > 0 ? ` · ${k.read.all - k.read.onTopic - k.read.noText} de otros temas` : ''}</span>`
           : `${k.posts} publicaci${k.posts === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}`,
         k.formats?.length ? esc(k.formats.map((f) => `${f.label.toLowerCase().replace(/ \(.*\)/, '')}: ${f.n}`).join(', ')) + (k.bestFormat ? `; rinden más los ${esc(k.bestFormat.toLowerCase().replace(/ \(.*\)/, ''))}` : '') : '',
         k.bestDynamic ? `le funciona mejor: ${esc(k.bestDynamic.label.toLowerCase())}` : k.dynamics.length ? esc(k.dynamics.slice(0, 2).map((x) => x.label.toLowerCase()).join(', ')) : '',
-        k.best ? `la de más interacción${R.cite(k.best.url, `Publicación de ${c.name}`)}` : '',
+        
       ].filter(Boolean).join('<br>') : c.profiles.length ? 'Sin publicaciones leídas' : '—' },
       { html: [
         o.social ? (o.social.n ? `${o.social.n} de ${o.social.of} publicaciones con oferta${o.social.types.length ? ` (${esc(o.social.types.join(', '))})` : ''}${o.social.prices.length ? `<br>precios anunciados: ${esc(o.social.prices.join(', '))}` : ''}` : `sin ofertas en sus ${o.social.of} publicaciones leídas`) : '',
@@ -425,7 +425,7 @@ export function compHtml(m: CompModel) {
   ] as const).filter(([, b]) => b)
   if (annexes.length) H.push(h2('Anexos'), ...annexes.flatMap(([t, b], i) => [`<h3>Anexo ${String.fromCharCode(65 + i)}. ${esc(t)}</h3>`, b]))
   // las fuentes guardadas que no se citaron en el texto (p. ej. páginas de la marca) también se listan
-  if (m.webRefs) { R.citeAll(m.webRefs.brand); m.webRefs.competitors.forEach((c) => R.citeAll(c.urls)); R.citeAll(m.webRefs.posts) }
+  // (solo las fuentes citadas en el texto: antes se añadían también todas las guardadas)
   H.push(R.section(`${sec + 1}. Referencias`, m.generatedAt))
   if (m.author) H.push(`<p><b>Firma:</b><br>${esc(m.author)}</p>`)
   RM = null
