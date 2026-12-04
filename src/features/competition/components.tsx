@@ -13,6 +13,7 @@ import { analysisName, fullReport, fullReports, runsOf, clearCompetitors, commit
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
+import { addCompetitor, useFilling } from './addCompetitor'
 import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similarQueries } from './websearch'
 import { byNet, isSocialNet, metricsTxt, SOCIAL_TXT, SOCIAL_V } from './social'
 import { fmtFollowers } from './influencers'
@@ -218,7 +219,7 @@ export async function runSocialResearch(onStep?: (s: string, pct?: number) => vo
 }
 
 /** Botón y estado de la búsqueda en Internet. */
-export function WebResearch({ compact }: { compact?: boolean }) {
+export function WebResearch({ compact, part, className }: { compact?: boolean; /** solo el botón o solo el estado (para barras de opciones) */ part?: 'button' | 'status'; className?: string }) {
   const b = useCompetition((s) => s.brand)
   const socialAt = useCompetition((s) => s.socialPosts?.at), socialN = useCompetition((s) => s.socialPosts?.posts.filter((p) => p.source === 'perfil').length || 0)
   const ext = useExtension((s) => s.publisher)
@@ -236,6 +237,11 @@ export function WebResearch({ compact }: { compact?: boolean }) {
       else toast([r.brandFound.length ? `${r.brand}: ${r.brandFound.join(', ')}` : `No se encontraron datos nuevos de ${r.brand}`, r.found.length ? `${r.found.length} competidor${r.found.length === 1 ? '' : 'es'} nuevo${r.found.length === 1 ? '' : 's'} por confirmar` : '', 'ads' in r && r.ads ? `${r.ads} anuncio${r.ads === 1 ? '' : 's'} activo${r.ads === 1 ? '' : 's'}` : '', 'channels' in r && r.channels ? `${r.channels} canal${r.channels === 1 ? '' : 'es'} de Telegram` : ''].filter(Boolean).join(' · '), 'travel_explore')
     } catch (e) { toast((e as Error).message) } finally { setBusy(null) }
   }
+  const button = <Button className={className} variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go} title={ext ? undefined : 'Necesita la extensión de Chrome'}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet'}</Button>
+  const status = [!ext ? 'Necesita la extensión de Chrome.' : '', socialAt && !busy ? `Redes de la competencia revisadas: ${new Date(socialAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ${socialN} publicaciones` : '',
+    b.analyzedAt && !busy ? `Última búsqueda: ${new Date(b.analyzedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean)
+  if (part === 'button') return button
+  if (part === 'status') return status.length ? <p className={cn('text-xs', ext ? 'text-text-2' : 'text-warn')}>{status.join(' · ')}</p> : null
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet ahora'}</Button>
@@ -355,20 +361,36 @@ export function CompetitorsTab({ brand }: { brand: string }) {
   const shared = sharedLogos(comps)
   const ignored = useCompetition((s) => s.ignored)
   const [edit, setEdit] = useState<Competitor | null>(null)
+  const [adding, setAdding] = useState(false)
+  const filling = useFilling()
   // fichas detectadas que no son negocios («EL COMBO PA CUANDO» y otras frases de los comentarios) se quitan al abrir
   // y las «por confirmar» que repiten a un competidor que ya tienes (con otro nombre o por su sitio)
   useEffect(() => { const s = useCompetition.getState(), pruned = pruneNonBusiness(s.competitors), next = dedupePending(pruned); if (pruned.length !== s.competitors.length || next !== pruned) setComp({ competitors: next }) }, [])
-  const pending = comps.filter((c) => c.status === 'pendiente')
-  const sorted = comps.filter((c) => c.status !== 'pendiente').sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || a.name.localeCompare(b.name, 'es'))
+  // búsqueda por nombre (también por sus otros nombres y su sitio), sin acentos ni mayúsculas
+  const [q, setQ] = useState('')
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const match = (c: Competitor) => !q.trim() || [c.name, ...c.aliases, c.url || '', ...(c.socials || []).map((p) => p.handle)].some((x) => norm(x).includes(norm(q.trim())))
+  const pending = comps.filter((c) => c.status === 'pendiente' && match(c))
+  const sorted = comps.filter((c) => c.status !== 'pendiente' && match(c)).sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || a.name.localeCompare(b.name, 'es'))
   return (
     <div className="space-y-4">
-      {(comps.length > 0 || ignored.length > 0) && (
-        <div className="flex justify-end">
-          <Button variant="text" icon="delete_sweep" className="!text-error" onClick={async () => {
+      {/* barra de opciones: buscador a la izquierda; buscar en Internet, añadir y borrar a la derecha */}
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-72"><Input icon="search" type="search" aria-label="Buscar competidores por nombre" placeholder="Buscar por nombre" value={q} onChange={(e) => setQ(e.target.value)} disabled={!comps.length} /></div>
+          {q.trim() && <span className="text-sm text-text-2">{pending.length + sorted.length} de {comps.length}</span>}
+          <span className="hidden flex-1 sm:block" />
+          {/* en pantallas estrechas: «Buscar en Internet» a todo el ancho y debajo los otros dos a partes iguales */}
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+          <WebResearch compact part="button" className="col-span-2 w-full sm:w-auto" />
+          <Button icon="add" className={cn('w-full sm:w-auto', !(comps.length > 0 || ignored.length > 0) && 'col-span-2')} onClick={() => setAdding(true)}>Añadir competidor</Button>
+          {(comps.length > 0 || ignored.length > 0) && <Button variant="text" icon="delete_sweep" className="w-full !text-error sm:w-auto" onClick={async () => {
             if (await confirmBox('¿Borrar todos los competidores?', `Se borrarán las ${comps.length} fichas (por confirmar, detectadas y corregidas) y la lista de descartados. La ficha de tu marca y los informes del historial no cambian. La próxima búsqueda empezará de cero.`, 'Borrar todo', true)) { clearCompetitors(); toast('Competidores borrados') }
-          }}>Borrar todos los competidores</Button>
+          }}>Borrar todos</Button>}
+          </div>
         </div>
-      )}
+        <WebResearch part="status" />
+      </div>
       {pending.length > 0 && (
         <Card filled>
           <CardHead title={`Posibles competidores · por confirmar (${pending.length})`} sub="Los señalan la búsqueda en Internet o el análisis de comentarios (tiendas y páginas de venta que nombran tus clientes). Confírmalos para incluirlos en el ranking (entran en el informe al actualizar el análisis) o descártalos (no volverán a aparecer)." />
@@ -396,10 +418,10 @@ export function CompetitorsTab({ brand }: { brand: string }) {
         </Card>
       )}
       <Card>
-        <div className="mb-4"><WebResearch compact /></div>
-        <CardHead title="Competidores detectados" sub="La IA los detecta en los comentarios de tus seguimientos y en Internet al generar cada informe, y rellena su ficha. Puedes corregir cualquier dato; lo corregido no se sobrescribe." />
+        <CardHead title={`Competidores (${sorted.length}${q.trim() ? ' encontrados' : ''})`} sub="Detectados en tus comentarios y en Internet, o añadidos por ti; sus fichas se completan solas. Lo que corrijas no se sobrescribe." />
         {!comps.length ? <Empty icon={<Icon name="travel_explore" />} title="Aún no hay competidores detectados">Genera un informe de competencia: la IA buscará a la competencia en tus seguimientos de comentarios. Para analizar a un competidor a fondo, añade sus publicaciones de Facebook a un seguimiento.</Empty> : sorted.length > 0 && (
           <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
+            {!sorted.length && <p className="p-6 text-center text-sm text-text-2">{q.trim() ? <>Ningún competidor confirmado se llama «{q.trim()}». <button className="font-medium text-primary" onClick={() => setQ('')}>Ver todos</button></> : 'Aún no hay competidores confirmados.'}</p>}
             {sorted.map((c) => (
               <div key={c.id} data-row-id={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 min-[400px]:px-4">
                 <CompLogo c={c} shared={shared} icon={c.page ? 'storefront' : 'travel_explore'} />
@@ -407,12 +429,13 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                   <div className="font-medium">{c.name}{c.rating != null && <span className="ml-2 text-xs text-text-2">★ {c.rating}</span>}</div>
                   {c.url && /^https?:/.test(c.url) && <a href={c.url} target="_blank" rel="noopener" className="block truncate text-xs" title="Sitio oficial">{c.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>}
                   <div className="text-xs text-text-2">{c.provinces.join(', ') || 'Sin presencia detectada'}{c.payments.length ? ' · ' + c.payments.join(', ') : ''}{c.deliveryHours ? ` · ${c.deliveryHours <= 48 ? c.deliveryHours + ' h' : Math.round(c.deliveryHours / 24) + ' días'}` : ''}</div>
-                  <div className="text-xs text-text-2">{c.source === 'web' ? 'Encontrado en Internet' : c.source === 'detectado' ? 'Detectado por la IA' : 'Ficha anterior'}{c.mentions ? ` · ${c.mentions} ${c.mentions === 1 ? 'mención' : 'menciones'}` : ''}{c.lastSeen ? ` · visto ${new Date(c.lastSeen).toLocaleDateString('es')}` : ''}{c.page ? ' · tiene página seguida' : ''}{c.manual?.length ? ' · corregido a mano' : ''}</div>
+                  <div className="text-xs text-text-2">{c.source === 'web' ? 'Encontrado en Internet' : c.source === 'detectado' ? 'Detectado por la IA' : c.source === 'manual' && c.detectedAt ? 'Añadido por ti' : 'Ficha anterior'}{c.mentions ? ` · ${c.mentions} ${c.mentions === 1 ? 'mención' : 'menciones'}` : ''}{c.lastSeen ? ` · visto ${new Date(c.lastSeen).toLocaleDateString('es')}` : ''}{c.page ? ' · tiene página seguida' : ''}{c.manual?.length ? ' · corregido a mano' : ''}</div>
                   {(c.ads?.active || c.telegram) && <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] font-medium">
                     {!!c.ads?.active && <a href={c.ads.url} target="_blank" rel="noopener" className="rounded-md bg-primary-container px-1.5 py-0.5 text-on-primary-container no-underline">{c.ads.active} {c.ads.active === 1 ? 'anuncio activo' : 'anuncios activos'}</a>}
                     {c.telegram && <a href={c.telegram.url} target="_blank" rel="noopener" className="rounded-md bg-secondary-container px-1.5 py-0.5 text-on-secondary-container no-underline">Telegram: {c.telegram.title}{c.telegram.combos ? ` · ${c.telegram.combos} combos` : ''}</a>}
                   </div>}
                   <SocialRow c={c} />
+                  {filling[c.id] && <div className="mt-1 flex items-center gap-1.5 text-xs text-primary" role="status"><Icon name="progress_activity" className="animate-spin !text-[16px]" />Completando la ficha: {filling[c.id]}</div>}
                 </div>
                 <div className="ml-auto flex shrink-0 items-center">
                 <IconButton size="sm" icon="edit" label="Corregir ficha" onClick={() => setEdit(c)} />
@@ -429,7 +452,32 @@ export function CompetitorsTab({ brand }: { brand: string }) {
       </Card>
       <BrandCard brand={brand} />
       <CompetitorDialog c={edit} onClose={() => setEdit(null)} />
+      <AddCompetitorDialog open={adding} onClose={() => setAdding(false)} onExisting={(c) => setEdit(c)} />
     </div>
+  )
+}
+
+/** Añadir un competidor: nombre y, si se sabe, su sitio o una de sus redes; la ficha se completa sola desde Internet. */
+function AddCompetitorDialog({ open, onClose, onExisting }: { open: boolean; onClose: () => void; onExisting: (c: Competitor) => void }) {
+  const [name, setName] = useState('')
+  const [link, setLink] = useState('')
+  if (!open) return null
+  const close = () => { setName(''); setLink(''); onClose() }
+  const add = () => {
+    if (!name.trim() && !link.trim()) { toast('Escribe el nombre del competidor o la dirección de su sitio o su página'); return }
+    const r = addCompetitor(name, link)
+    if (!r) { toast('La dirección no es válida'); return }
+    close()
+    if (r.existed) { toast(`«${r.competitor.name}» ya está en tu lista: se abre su ficha.`); onExisting(r.competitor) }
+    else toast(`«${r.competitor.name}» añadido: su ficha se está completando desde Internet.`, 'storefront')
+  }
+  return (
+    <Dialog open onClose={close} title="Añadir competidor" icon={<Icon name="add_business" className="text-primary" />}
+      actions={<><Button variant="text" onClick={close}>Cancelar</Button><Button icon="add" onClick={add}>Añadir</Button></>}>
+      <p className="mb-3 text-sm text-text-2">Se añade como competidor confirmado y se busca en Internet para rellenar su ficha: sitio, provincias, formas de pago, plazo de entrega, combos y precios, redes sociales y logo.</p>
+      <Field label="Nombre"><Input autoFocus value={name} placeholder="p. ej. Cubakilos" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} /></Field>
+      <Field label="Sitio web o página en redes (opcional)" hint="Ayuda a encontrar al negocio correcto: cubakilos.com o facebook.com/cubakilos"><Input value={link} placeholder="https://…" onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} /></Field>
+    </Dialog>
   )
 }
 

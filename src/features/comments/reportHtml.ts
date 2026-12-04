@@ -1,4 +1,5 @@
 import { esc } from '@/lib/util'
+import { normL } from './text'
 import { platName } from './text'
 import type { ReportModel } from './report'
 import type { Comment } from './types'
@@ -18,28 +19,33 @@ const postRef = (c: Comment) => {
   const t = esc(l.length > 90 ? l.slice(0, 87).replace(/\s+\S*$/, '') + '…' : l)
   return `<br><span class="muted">En: ${c._postUrl ? `<a href="${esc(c._postUrl)}">${t}</a>${citePost(c._postUrl, l)}` : t}</span>`
 }
-/**
- * Destacados agrupados por publicación o reel: nombre como subtítulo y su URL visible (sirve también impreso).
- * Los grupos siguen el orden de los destacados (el de más impacto primero).
- */
-function byPost(list: Comment[]) {
-  const groups = new Map<string, { label: string; url: string; items: Comment[] }>()
-  list.forEach((c) => {
-    const k = c._ref?.postId || c._postUrl || c._post || ''
-    const g = groups.get(k) || { label: (c._post || '').replace(/\s+/g, ' ').trim(), url: c._postUrl || '', items: [] }
-    g.items.push(c); groups.set(k, g)
-  })
-  if (groups.size === 1 && !list[0]?._post && !list[0]?._postUrl) return list.map((c) => quote(c, false)).join('')
-  return [...groups.values()].map((g) =>
-    `<h3>${esc(g.label || 'Publicación')}${citePost(g.url, g.label)}</h3>${g.url ? `<p class="muted meta"><a href="${esc(g.url)}">${esc(g.url)}</a></p>` : ''}` + g.items.map((c) => quote(c, false)).join('')).join('')
-}
 const quote = (c: Comment, ref = true) => `<blockquote>«${esc(c.text.length > 280 ? c.text.slice(0, 277) + '…' : c.text)}» — <b>${esc(c.authorName || 'Anónimo')}</b>${c.reactions ? ` <span class="muted">· ${n(c.reactions)} ${c.reactions === 1 ? 'reacción' : 'reacciones'}</span>` : ''}${ref ? postRef(c) : ''}</blockquote>`
 
-/** HTML del informe (se usa igual en pantalla, Word, PDF y página web). */
+/**
+ * HTML del informe (se usa igual en pantalla, Word, PDF y página web). Orden: resumen → cómo evoluciona → qué opinan
+ * de la marca → comparaciones con la competencia → quién participa y qué queda por responder → conclusiones y
+ * recomendaciones → referencias. Cada comentario se cita una sola vez; los apartados sin datos no salen y la
+ * numeración no deja huecos.
+ */
 export function reportHtml(m: ReportModel) {
   R = refRegistry()
   const H: string[] = []
-  // portada: título, periodo y cliente, autor y fecha; después, las cifras clave
+  let sec = 0, sub = 0
+  const h2 = (t: string) => { sec++; sub = 0; return `<h2>${sec}. ${esc(t)}</h2>` }
+  const h3 = (t: string) => `<h3>${sec}.${++sub} ${esc(t)}</h3>`
+  const section = (title: string, parts: [string, string][], intro = '') => {
+    const ok = parts.filter(([, body]) => body)
+    if (!ok.length && !intro) return
+    H.push(h2(title)); if (intro) H.push(intro)
+    ok.forEach(([t, body]) => H.push(h3(t), body))
+  }
+  // cada comentario se cita una sola vez en todo el informe
+  const shown = new Set<string>(), said = new Set<string>()
+  const tkey = (t: string) => normL(t).replace(/[^a-z0-9ñ]/g, '').slice(0, 120)
+  const q1 = (c: Comment) => (shown.has(c.id) || said.has(tkey(c.text)) ? '' : (shown.add(c.id), said.add(tkey(c.text)), quote(c)))
+  const table = (head: string[], rows: string[][]) => `<table><thead><tr>${head.map((x) => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+
+  // portada y cifras clave
   H.push(cover(`Informe de comentarios${m.focus ? ` sobre ${m.focus.name}` : ''}`, [`${m.period}${m.client ? ` · ${m.client}` : ''}`, m.author ? `Elaborado por ${m.author}` : '',
     `Generado el ${new Date(m.generatedAt).toLocaleString('es', { dateStyle: 'long', timeStyle: 'short' })}`]))
   const S = m.cur.s, others = m.cur.list.filter((c) => !c.isTeam).length || S.total
@@ -51,54 +57,67 @@ export function reportHtml(m: ReportModel) {
     ...(m.questions.length ? [{ v: n(m.questions.length), l: 'preguntas sin responder', tone: 'bad' as const }] : []),
     ...(cmpN ? [{ v: n(cmpN), l: 'comparan con la competencia', tone: 'bad' as const }] : []),
   ]))
-  H.push('<h2>Resumen</h2>', ...m.summary.map((s) => `<p>${esc(s)}</p>`))
-  H.push('<h2>Indicadores</h2><table><thead><tr><th>Indicador</th><th>Actual</th>' + (m.prev ? `<th>Anterior</th><th>Cambio</th>` : '') + '</tr></thead><tbody>' +
-    m.cmp.map((r) => `<tr><td>${esc(r.k)}</td><td><b>${r.a == null ? '—' : n(r.a)}</b></td>${m.prev ? `<td>${r.b == null ? '—' : n(r.b)}</td><td class="${r.tone === 'up' ? 'pos' : r.tone === 'down' ? 'neg' : ''}">${esc(r.D)}</td>` : ''}</tr>`).join('') + '</tbody></table>')
-  if (m.prev) H.push(`<p class="muted">Actual: los comentarios del periodo${m.tracks.length ? ` en ${m.tracks.length === 1 ? `el seguimiento «${esc(m.tracks[0].name)}»` : `${m.tracks.length} seguimientos`}` : ''}. Comparado con ${esc(m.prevName)}.</p>`)
-  // evaluación de la marca por aspecto (solo los aspectos de los que se habla)
-  const VERD = { fortaleza: ['+', 'Fortaleza', 'pos'], mixto: ['·', 'A mejorar', ''], debil: ['−', 'Punto débil', 'neg'] } as const
-  if (m.aspects.brand.length) {
-    H.push(`<h2>Evaluación de ${esc(m.brand)} por aspecto</h2>` +
-      '<table><thead><tr><th>Aspecto</th><th>Menciones</th><th>Positivas</th><th>Negativas</th><th>Valoración</th></tr></thead><tbody>' +
-      m.aspects.brand.map((a) => `<tr><td>${esc(a.name)}</td><td>${n(a.n)}</td><td class="pos">${n(a.pos)}</td><td class="neg">${n(a.neg)}</td><td>${badge(VERD[a.verdict][1], a.verdict === 'fortaleza' ? 'good' : a.verdict === 'debil' ? 'bad' : 'warn')}</td></tr>`).join('') + '</tbody></table>')
-    m.aspects.brand.filter((a) => a.negEx.length || a.posEx.length).forEach((a) => {
-      H.push(`<h3>${esc(a.name)}</h3>` + [...a.negEx.slice(0, 2), ...a.posEx.slice(0, 1)].map((c) => quote(c)).join(''))
-    })
-    const missing = ASPECTS.filter((d) => !m.aspects.brand.some((a) => a.key === d.key)).map((d) => d.short)
-    if (missing.length) H.push(`<p class="muted">Sin comentarios sobre ${esc(missing.join(', '))} en este periodo.</p>`)
-  }
-  // comparaciones con la competencia: punto crítico, justo después de los indicadores
-  if (m.rivals.length) H.push('<h2>Comparaciones con la competencia</h2>' +
-    (m.aspects.rivals.length ? '<table><thead><tr><th>Aspecto</th><th>A favor de la competencia</th><th>En contra de la competencia</th><th>Competidores</th></tr></thead><tbody>' +
-      m.aspects.rivals.map((r) => `<tr><td>${esc(r.name)}</td><td class="neg">${n(r.favor)}</td><td class="pos">${n(r.against)}</td><td>${esc(r.rivals.join(', ') || '—')}</td></tr>`).join('') + '</tbody></table>' : '') +
-    m.rivals.map((r) =>
-    `<h3>${esc(r.name)} — ${n(r.n)} ${r.n === 1 ? 'comentario' : 'comentarios'}</h3>` + r.samples.slice(0, 2).map((c) => quote(c)).join('')).join('') +
-    '<p class="muted">Detectado por nombres propios y comparaciones al hablar de compras; revísalo antes de actuar.</p>')
-  if (m.evolution.length > 1) {
-    // cada día con su cambio respecto al día anterior
-    const d = (x: number | undefined, good: 'up' | 'down') => x == null ? '' : x === 0 ? ' <span class="muted">(=)</span>' : ` <span class="${(x > 0) === (good === 'up') ? 'pos' : 'neg'}">(${x > 0 ? '▲ +' : '▼ '}${n(x)})</span>`
-    H.push('<h2>Evolución por día</h2><p class="muted">Comentarios de cada día del periodo, del más reciente al más antiguo. Entre paréntesis, el cambio respecto al día anterior.</p><table><thead><tr><th>Día</th><th>Comentarios</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody>' +
-      m.evolution.map((e) => `<tr><td>${e.base ? '<b>' : ''}${esc(e.name)}${e.base ? '</b> <span class="muted">(último día)</span>' : ''}</td><td>${n(e.total)}${d(e.dTotal, 'up')}</td><td>${n(e.pos)}${d(e.dPos, 'up')}</td><td>${n(e.neg)}${d(e.dNeg, 'down')}</td></tr>`).join('') + '</tbody></table>')
-  }
-  if (m.posts.length > 1 || (m.posts[0] && m.posts[0].url)) H.push('<h2>Por publicación</h2><table><thead><tr><th>Publicación</th><th>Red</th><th>Comentarios</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody>' + m.posts.map((p) => `<tr><td>${p.url ? `<a href="${esc(p.url)}">${esc(p.label)}</a>${citePost(p.url, p.label)}` : esc(p.label)}</td><td>${esc(platName(p.platform))}</td><td>${n(p.total)}</td><td class="pos">${n(p.pos)}</td><td class="neg">${n(p.neg)} (${p.negPct} %)</td></tr>`).join('') + '</tbody></table>')
-  if (m.topAuthors.length) H.push('<h2>Quién más comenta</h2><ol>' + m.topAuthors.map((a) => `<li>${esc(a.name)} — ${n(a.count)}</li>`).join('') + '</ol>')
-  if (m.opinions.length) {
-    // agrupadas: primero las positivas (+), luego las negativas (−) y al final las neutrales
-    const RANK = { positivo: 0, negativo: 1, neutral: 2 } as const, SIGN = { positivo: '+', negativo: '−', neutral: '·' } as const
-    const ops = [...m.opinions].sort((a, b) => RANK[a.s] - RANK[b.s])
-    H.push('<h2>Qué se dice</h2>' + ops.map((o) => `<p class="${o.s === 'positivo' ? 'pos' : o.s === 'negativo' ? 'neg' : ''}"><b>${SIGN[o.s]}</b>&nbsp; «${esc(o.t)}»${o.n > 1 ? ` <span class="muted">(${o.n} personas)</span>` : ''}</p>`).join(''))
-  }
-  if (m.fans.length || m.critics.length) H.push('<h2>Quiénes hablan bien y quiénes critican</h2>' +
-    (m.fans.length ? callout(kicker('Hablan bien') + '<p>' + m.fans.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>', 'good') : '') +
-    (m.critics.length ? callout(kicker('Critican') + '<p>' + m.critics.map(([a, k]) => `${esc(a)} (${k})`).join(', ') + '</p>', 'bad') : ''))
-  if (m.highlightsPos.length) H.push('<h2>Comentarios positivos destacados</h2>' + byPost(m.highlightsPos))
-  if (m.highlightsNeg.length) H.push('<h2>Comentarios negativos destacados</h2>' + byPost(m.highlightsNeg))
-  if (m.questions.length) H.push('<h2>Preguntas sin responder</h2>' + m.questions.map((c) => quote(c)).join(''))
-  H.push('<h2>Conclusiones</h2><ul>' + m.conclusions.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>')
-  H.push('<h2>Recomendaciones</h2>' + callout('<ol>' + m.recommendations.map((x) => `<li>${esc(x)}</li>`).join('') + '</ol>'))
+
+  // 1. resumen y la recomendación principal
+  H.push(h2('Resumen ejecutivo'), ...m.summary.map((x) => `<p>${esc(x)}</p>`))
+  if (m.recommendations[0]) H.push(callout(`${kicker('Recomendación principal')}<p class="big">${esc(m.recommendations[0])}</p>`))
+
+  // 2. cómo evoluciona: frente al periodo anterior, por día y por publicación
+  const d = (x: number | undefined, good: 'up' | 'down') => x == null ? '' : x === 0 ? ' <span class="muted">(=)</span>' : ` <span class="${(x > 0) === (good === 'up') ? 'pos' : 'neg'}">(${x > 0 ? '▲ +' : '▼ '}${n(x)})</span>`
+  section('Evolución', [
+    // (las cifras del periodo ya están arriba: la tabla solo sale si hay con qué comparar o un enfoque)
+    [m.prev ? 'Frente al periodo anterior' : 'Indicadores', m.prev || m.focus ? table(['Indicador', 'Actual', ...(m.prev ? ['Anterior', 'Cambio'] : [])], m.cmp.map((r) => [esc(r.k), `<b>${r.a == null ? '—' : n(r.a)}</b>`,
+      ...(m.prev ? [r.b == null ? '—' : n(r.b), `<span class="${r.tone === 'up' ? 'pos' : r.tone === 'down' ? 'neg' : ''}">${esc(r.D)}</span>`] : [])]))
+      + (m.prev ? `<p class="muted">Actual: los comentarios del periodo${m.tracks.length ? ` en ${m.tracks.length === 1 ? `el seguimiento «${esc(m.tracks[0].name)}»` : `${m.tracks.length} seguimientos`}` : ''}. Comparado con ${esc(m.prevName)}.</p>` : '') : ''],
+    ['Evolución por día', m.evolution.length > 1 ? '<p class="muted">Del más reciente al más antiguo; entre paréntesis, el cambio respecto al día anterior.</p>' + table(['Día', 'Comentarios', 'Positivos', 'Negativos'],
+      m.evolution.map((e) => [`${e.base ? '<b>' : ''}${esc(e.name)}${e.base ? '</b> <span class="muted">(último día)</span>' : ''}`, n(e.total) + d(e.dTotal, 'up'), n(e.pos) + d(e.dPos, 'up'), n(e.neg) + d(e.dNeg, 'down')])) : ''],
+    ['Por publicación', m.posts.length > 1 || (m.posts[0] && m.posts[0].url) ? table(['Publicación', 'Red', 'Comentarios', 'Positivos', 'Negativos'],
+      m.posts.map((p) => [p.url ? `<a href="${esc(p.url)}">${esc(p.label)}</a>${citePost(p.url, p.label)}` : esc(p.label), esc(platName(p.platform)), n(p.total), `<span class="pos">${n(p.pos)}</span>`, `<span class="neg">${n(p.neg)} (${p.negPct} %)</span>`])) : ''],
+  ])
+
+  // 3. qué opinan de la marca: por aspecto (con un ejemplo de cada uno), lo que más se repite y lo más destacado
+  const VERD = { fortaleza: ['Fortaleza', 'good'], mixto: ['A mejorar', 'warn'], debil: ['Punto débil', 'bad'] } as const
+  const missing = ASPECTS.filter((x) => !m.aspects.brand.some((a) => a.key === x.key)).map((x) => x.short)
+  const RANK = { positivo: 0, negativo: 1, neutral: 2 } as const, SIGN = { positivo: '+', negativo: '−', neutral: '·' } as const
+  const aspects = m.aspects.brand.length ? table(['Aspecto', 'Menciones', 'Positivas', 'Negativas', 'Valoración'], m.aspects.brand.map((a) => [esc(a.name), n(a.n), `<span class="pos">${n(a.pos)}</span>`, `<span class="neg">${n(a.neg)}</span>`, badge(VERD[a.verdict][0], VERD[a.verdict][1])]))
+    + m.aspects.brand.map((a) => { const c = (a.verdict === 'fortaleza' ? a.posEx : a.negEx)[0] || a.posEx[0] || a.negEx[0]; return c ? `<p><b>${esc(a.name)}</b></p>${q1(c)}` : '' }).join('')
+    + (missing.length ? `<p class="muted">Sin comentarios sobre ${esc(missing.join(', '))} en este periodo.</p>` : '') : ''
+  section(`Qué opinan de ${m.brand}`, [
+    ['Por aspecto', aspects],
+    ['Lo que más se repite', m.opinions.length ? [...m.opinions].filter((o) => !said.has(tkey(o.t)) && !!said.add(tkey(o.t))).sort((a, b) => RANK[a.s] - RANK[b.s]).slice(0, 8).map((o) => `<p class="${o.s === 'positivo' ? 'pos' : o.s === 'negativo' ? 'neg' : ''}"><b>${SIGN[o.s]}</b>&nbsp; «${esc(o.t)}»${o.n > 1 ? ` <span class="muted">(${o.n} personas)</span>` : ''}</p>`).join('') : ''],
+    ['Comentarios destacados', (() => {
+      // (después de «Lo que más se repite»: sin repetir lo ya citado)
+      const take = (l: Comment[]) => { const out: string[] = []; for (const c of l) { if (out.length >= 3) break; const h = q1(c); if (h) out.push(h) } return out }
+      const pos = take(m.highlightsPos), neg = take(m.highlightsNeg)
+      return (pos.length ? callout(kicker('A favor') + pos.join(''), 'good') : '') + (neg.length ? callout(kicker('En contra') + neg.join(''), 'bad') : '')
+    })()],
+  ])
+
+  // 4. comparaciones con la competencia (sin los competidores descartados en Competencia)
+  if (m.rivals.length) section('Comparaciones con la competencia', [
+    ['En qué se los compara', m.aspects.rivals.length ? table(['Aspecto', 'A favor de la competencia', 'En contra de la competencia', 'Competidores'], m.aspects.rivals.map((r) => [esc(r.name), `<span class="neg">${n(r.favor)}</span>`, `<span class="pos">${n(r.against)}</span>`, esc(r.rivals.join(', ') || '—')])) : ''],
+    ['Qué dicen', m.rivals.map((r) => `<p><b>${esc(r.name)}</b> · ${n(r.n)} ${r.n === 1 ? 'comentario' : 'comentarios'}</p>${r.samples.slice(0, 1).map(q1).join('')}`).join('')],
+  ], '<p class="muted">Detectado por nombres propios y comparaciones al hablar de compras; no incluye los competidores descartados. Revísalo antes de actuar.</p>')
+
+  // 5. quién participa (una sola tabla: los que más comentan, a favor y en contra) y lo que queda por responder
+  const people = new Map<string, { c: number; pos: number; neg: number }>()
+  m.topAuthors.forEach((a) => people.set(a.name, { c: a.count, pos: 0, neg: 0 }))
+  m.fans.forEach(([a, k]) => people.set(a, { ...(people.get(a) || { c: k, pos: 0, neg: 0 }), pos: k }))
+  m.critics.forEach(([a, k]) => people.set(a, { ...(people.get(a) || { c: k, pos: 0, neg: 0 }), neg: k }))
+  const tone = (x: { pos: number; neg: number }) => (x.pos > x.neg ? badge('Habla bien', 'good') : x.neg > x.pos ? badge('Critica', 'bad') : x.pos ? badge('Dividido', 'warn') : '—')
+  section('Participación', [
+    ['Quién participa', people.size ? table(['Persona', 'Comentarios', 'A favor', 'En contra', 'Tono'], [...people].sort((a, b) => b[1].c - a[1].c).slice(0, 10).map(([a, x]) => [esc(a), n(x.c), x.pos ? n(x.pos) : '—', x.neg ? n(x.neg) : '—', tone(x)])) : ''],
+    ['Preguntas sin responder', m.questions.length ? callout(m.questions.map(q1).join('') || `<p>${n(m.questions.length)} preguntas ya citadas arriba.</p>`, 'bad') : ''],
+  ])
+
+  // 6. conclusiones y recomendaciones (la principal ya está en el resumen)
+  section('Conclusiones y recomendaciones', [
+    ['Conclusiones', m.conclusions.length ? '<ul>' + m.conclusions.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''],
+    ['Recomendaciones', m.recommendations.length > 1 ? callout('<ol>' + m.recommendations.slice(1).map((x) => `<li>${esc(x)}</li>`).join('') + '</ol>') : ''],
+  ])
   // al final, todas las publicaciones analizadas (también las que no se citaron en el texto)
   m.posts.forEach((p) => citePost(p.url, p.label))
-  H.push(R.section('Referencias', m.generatedAt))
+  H.push(R.section(`${sec + 1}. Referencias`, m.generatedAt))
   return rep(H.join('\n'))
 }
 

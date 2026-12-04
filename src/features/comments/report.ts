@@ -8,6 +8,7 @@ import type { Comment, Platform, RawComment } from './types'
 import { ASPECTS, evaluateAspects, type AspectEval } from './aspects'
 const ASPECT_ADVICE = Object.fromEntries(ASPECTS.map((a) => [a.key, a.advice])) as Record<string, string>
 import type { Tracking } from './db'
+import { useCompetition } from '@/features/competition/store'
 
 const fmtN = (n: number) => (n ?? 0).toLocaleString('es')
 export const countTxt = (n: number, one: string, many: string) => `${fmtN(n)} ${n === 1 ? one : many}`
@@ -194,7 +195,8 @@ export async function buildReport(opts: { tids?: string[]; range?: Range; commen
   const posts = [...byPost].map(([id, items]) => { const s = sentOf(items); return { id, label: items[0]._post || title, url: items[0]._postUrl || '', platform: items[0].platform, total: items.length, pos: s.pos, neg: s.neg, negPct: pct(s.neg, s.total) } }).sort((a, b) => b.total - a.total)
   const pos = nonTeam.filter((c) => c.sentiment === 'positivo'), neg = nonTeam.filter((c) => c.sentiment === 'negativo')
   // competencia: en todos los comentarios del seguimiento base (una comparación puede no nombrar la marca)
-  const rivals = detectRivals(all)
+  // los competidores descartados en Competencia no cuentan como comparación con la competencia
+  const rivals = detectRivals(all, useCompetition.getState().ignored || [])
   const rivalNames = new Map<string, string[]>()
   rivals.forEach((r) => r.ids.forEach((id) => rivalNames.set(id, [...(rivalNames.get(id) || []), r.name])))
   const aspects = evaluateAspects(list, all.filter((c) => rivalNames.has(c.id)), (c) => rivalNames.get(c.id) || [])

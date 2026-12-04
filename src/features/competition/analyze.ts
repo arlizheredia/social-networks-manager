@@ -202,7 +202,7 @@ export async function buildCompetitionModel(opts: {
   const shorts = shortNames(comps)
   const shortOf = (c: Competitor) => [...shorts].filter(([, id]) => id === c.id).map(([k]) => k)
   const mentionsOf = (c: Competitor) => everyone.filter((x) => { const t = keyOf(x.text); return names(c).some((k) => t.includes(k)) || shortOf(c).some((k) => mentionsShort(x.text, k)) || names(c).includes(keyOf(String((x as Comment & { _postAuthor?: string })._postAuthor || ''))) })
-  const rivals = own.length ? detectRivals(own) : []
+  const rivals = own.length ? detectRivals(own, opts.ignored || []) : []
   const known = new Set(comps.flatMap(names))
   const detected = rivals.filter((r) => !known.has(keyOf(r.name)) && !(opts.ignored || []).some((x) => keyOf(x) === keyOf(r.name))).map((r) => ({ name: r.name, n: r.n }))
 

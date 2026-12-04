@@ -291,8 +291,15 @@ function rivalNames(c: Comment, keys: string[]): [string, string][] {
   const seen = new Set<string>()
   return out.filter(([n]) => !seen.has(n) && !!seen.add(n))
 }
-export function detectRivals(list: Comment[]) {
+/** Nombre comparable (sin artículo, acentos ni signos): «La Bodega» = «bodega». */
+const rivalKey = (s: string) => normL(s).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9ñ]/g, '')
+/**
+ * Competidores que nombran los comentarios. `exclude`: los que el usuario descartó en Competencia (no son
+ * competidores): no cuentan como comparación con la competencia.
+ */
+export function detectRivals(list: Comment[], exclude: string[] = []) {
   const keys = brandKeys()
+  const ex = new Set(exclude.map(rivalKey).filter((k) => k.length >= 3))
   if (!keys.length) return []
   const g = new Map<string, { key: string; name: string; items: Comment[] }>()
   list.forEach((c) => rivalNames(c, keys).forEach(([n, label]) => { const r = g.get(n) || { key: n, name: label, items: [] }; if (!r.items.includes(c)) r.items.push(c); if (label.length > r.name.length && /[A-ZÁÉÍÓÚÑ]/.test(label)) r.name = label; g.set(n, r) }))
@@ -302,6 +309,7 @@ export function detectRivals(list: Comment[]) {
     if (big && g.has(a.key)) { a.items.forEach((c) => { if (!big.items.includes(c)) big.items.push(c) }); g.delete(a.key) }
   })
   return [...g.values()].map((r) => ({ name: r.name.charAt(0).toUpperCase() + r.name.slice(1), n: r.items.length, neg: r.items.filter((c) => c.sentiment === 'negativo').length, ...(() => { const ord = [...r.items].sort((a, b) => (b.reactions || 0) - (a.reactions || 0) || (b.text || '').length - (a.text || '').length); return { sample: ord[0], samples: ord.slice(0, 3), ids: r.items.map((c) => c.id) } })() }))
+    .filter((r) => !ex.has(rivalKey(r.name)))
     .sort((a, b) => b.n - a.n || b.neg - a.neg).slice(0, 8)
 }
 

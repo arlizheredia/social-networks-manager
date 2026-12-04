@@ -40,7 +40,7 @@ describe('Aspectos del servicio', () => {
     const list = mk([['A', 'El pedido llegó tarde, 6 días esperando'], ['B', 'La entrega demoró una semana, pésimo'], ['C', 'Todavía no me llega el pedido'], ['D', 'Excelente atención, muy amables'], ['F', 'Pues a mí me envían todo con La Bodega del Chago, menos de 12 horas. Productos de calidad']])
     const m = await buildReport({ comments: list, focus: '', terms: ['Kanasta24'], author: '', client: 'Kanasta24' })
     const html = reportHtml(m)
-    expect(html).toContain('<h2>Evaluación de Kanasta24 por aspecto</h2>')
+    expect(html).toMatch(/<h2>\d\. Qué opinan de Kanasta24<\/h2>\s*<h3>\d\.1 Por aspecto<\/h3>/)
     expect(html).toMatch(/Tiempos de entrega<\/td>.*Punto débil/)
     expect(html).toContain('A favor de la competencia')
     expect(m.recommendations.some((r) => r.startsWith('Tiempos de entrega:'))).toBe(true)
