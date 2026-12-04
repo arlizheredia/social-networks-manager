@@ -108,12 +108,27 @@ function releaseWhenIdle() {
   }, isLite() ? 40_000 : 180_000)
 }
 
-function call<T>(msg: Record<string, unknown>, opts: { onProgress?: Pending['onProgress']; onStep?: Pending['onStep']; signal?: AbortSignal } = {}) {
+/** Para el motor (si una tarea se atasca): se cierra y las tareas en curso fallan; la siguiente lo vuelve a abrir. */
+/** Si la IA se atascó con la tarjeta gráfica (WebGPU), en el resto de la sesión usa el procesador (más lento, estable). */
+let gpuStuck = false
+function stopEngine(reason: string) {
+  gpuStuck = true
+  try { W.w?.terminate() } catch { /* */ }
+  W.w = null; loaded.llm = loaded.sem = false
+  const err = Object.assign(new Error(reason), { name: 'TimeoutError' })
+  for (const hd of W.pend.values()) hd.rej(err)
+  W.pend.clear()
+}
+
+function call<T>(msg: Record<string, unknown>, opts: { onProgress?: Pending['onProgress']; onStep?: Pending['onStep']; signal?: AbortSignal; /** tiempo máximo: si se pasa, se para el motor */ timeoutMs?: number } = {}) {
   clearTimeout(idleTimer)
   const w = worker()
   return new Promise<T>((res0, rej0) => {
-    const res = (v: T) => { res0(v); if (!W.pend.size) releaseWhenIdle() }
-    const rej = (e: unknown) => { rej0(e); if (!W.pend.size) releaseWhenIdle() }
+    let limit: ReturnType<typeof setTimeout> | undefined
+    const res = (v: T) => { clearTimeout(limit); res0(v); if (!W.pend.size) releaseWhenIdle() }
+    const rej = (e: unknown) => { clearTimeout(limit); rej0(e); if (!W.pend.size) releaseWhenIdle() }
+    // una redacción que no termina (el motor atascado, p. ej. con WebGPU) no puede dejar el proceso esperando para siempre
+    if (opts.timeoutMs) limit = setTimeout(() => stopEngine('La IA tardó demasiado y se detuvo.'), opts.timeoutMs)
     const id = ++W.seq
     W.pend.set(id, { res: res as (v: unknown) => void, rej, onProgress: opts.onProgress, onStep: opts.onStep })
     opts.signal?.addEventListener('abort', () => { if (W.pend.delete(id)) { w.postMessage({ type: 'skip', id }); rej(Object.assign(new Error('Cancelado'), { name: 'AbortError' })) } }, { once: true })
@@ -134,7 +149,7 @@ async function run<T>(msg: Record<string, unknown>, opts: Parameters<typeof call
 
 async function llmTries() {
   let device = 'wasm'
-  try { const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu; if (gpu && (await gpu.requestAdapter())) device = 'webgpu' } catch { /* */ }
+  try { const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu; if (!gpuStuck && gpu && (await gpu.requestAdapter())) device = 'webgpu' } catch { /* */ }
   if (!useAI.getState().checked) await scanCache()
   const pref = device === 'webgpu' ? ['q4f16', 'q4', 'fp16', 'q8', 'int8', 'uint8', 'bnb4', 'fp32'] : ['q4', 'q8', 'int8', 'uint8', 'bnb4', 'q4f16', 'fp32', 'fp16']
   const cached = pref.filter((d) => types.llm.includes(d))
@@ -363,14 +378,14 @@ export const aiAuto = () => useAI.getState().installed && !isLite()
 const ensure = () => { if (!useAI.getState().installed) throw new AINotInstalled() }
 
 /** Redacta con el modelo de lenguaje. onProgress recibe 0..1 */
-export async function generate(system: string, user: string, opts: { signal?: AbortSignal; onProgress?: (x: number) => void; maxTokens?: number; temperature?: number } = {}) {
+export async function generate(system: string, user: string, opts: { signal?: AbortSignal; onProgress?: (x: number) => void; maxTokens?: number; temperature?: number; /** tiempo máximo (por defecto 2 min; 3 min en modo ligero) */ timeoutMs?: number } = {}) {
   ensure()
   const MAX = opts.maxTokens ?? 420
   return run<string>({
     type: 'gen', model: LLM_MODEL, tries: await llmTries(),
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     opts: { max_new_tokens: MAX, do_sample: true, temperature: opts.temperature ?? 0.7, top_p: 0.9, repetition_penalty: 1.1 },
-  }, { signal: opts.signal, onStep: (a, b) => opts.onProgress?.(Math.min(0.97, a / b)) })
+  }, { signal: opts.signal, onStep: (a, b) => opts.onProgress?.(Math.min(0.97, a / b)), timeoutMs: opts.timeoutMs ?? (isLite() ? 180_000 : 120_000) })
 }
 
 /* Caché persistente de vectores: repetir una búsqueda o un informe no repite el cálculo */
