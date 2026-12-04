@@ -132,31 +132,26 @@ describe('Propuesta de contenidos por provincia y red social', () => {
     }
     expect(nets[0].ideas.find((x) => x.province === 'Holguín')!.examples!.map((e) => e.title).join(' ')).toMatch(/Holguín/)
     const html = compHtml(m)
-    expect(html).toContain('Ejemplos de publicaciones y reels')
+    expect(html).toContain('Ideas de publicaciones y reels')
     expect(html).toMatch(/<ol><li><b>Reel 20–30 s<\/b> · Así llega un combo a /)
   })
 })
 
-describe('Los ejemplos de la propuesta de contenidos salen de la competencia', () => {
-  it('reels y publicaciones reales de la competencia en esa red, primero de los presentes en la provincia, con enlace y adaptación', async () => {
+describe('La propuesta de contenidos no copia reels de la competencia', () => {
+  it('las ideas son propias para la marca, aunque haya reels de la competencia leídos', async () => {
     const { compHtml } = await import('@/features/competition/html')
     const { setComp } = await import('@/features/competition/store')
     const { postFromPage } = await import('@/features/competition/social')
     const fag = newCompetitor('Fagales Market', { status: 'confirmado', provinces: ['Holguín'] })
-    const cub = newCompetitor('Cubakilos', { status: 'confirmado', provinces: ['Las Tunas'] })
-    const tt = (c: typeof fag, n: number, desc: string, views: number) => postFromPage(c, 'tiktok', `https://www.tiktok.com/@x/video/${n}`, { title: '', text: '', stats: { likes: 10, comments: 1, views, desc } })
-    setComp({ socialPosts: { at: Date.now(), posts: [tt(cub, 1, 'Oferta 10% de descuento en combos', 90000), tt(fag, 2, 'SORTEO de un combo para tu familia', 20000)] } })
+    const tt = postFromPage(fag, 'tiktok', 'https://www.tiktok.com/@x/video/2', { title: '', text: '', stats: { likes: 10, comments: 1, views: 20000, desc: 'SORTEO de un combo para tu familia' } })
+    setComp({ socialPosts: { at: Date.now(), posts: [tt] } })
     const bp = { coverage: { Holguín: '14 municipios' }, payments: [], deliveryHours: 72, publicPrices: true, reviews: '' }
-    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], competitors: [fag, cub], brandProfile: bp })
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], competitors: [fag], brandProfile: bp })
     const tk = m.regional!.networks.find((n) => n.network === 'TikTok')!.ideas.find((x) => x.province === 'Holguín')!
-    // Fagales está en Holguín: su reel va primero aunque tenga menos actividad
-    expect(tk.fromRivals!.map((e) => e.who)).toEqual(['Fagales Market', 'Cubakilos'])
-    expect(tk.fromRivals![0].adapt).toMatch(/^En .* para Holguín: Sorteo de un combo/)
-    expect(tk.fromRivals![0].adapt).toMatch(/Fagales Market ya lo hace en Holguín/)
+    expect(tk.fromRivals).toBeUndefined()
+    expect(tk.examples!.length).toBeGreaterThan(0)
     const html = compHtml(m)
-    expect(html).toContain('>tiktok.com/@x/video/2</a>')
-    // en Facebook no hay publicaciones de la competencia: ejemplos propuestos (sin aviso)
-    expect(html).not.toMatch(/Aún no hay reels ni publicaciones de la competencia/)
+    expect(html).toContain('Ideas de publicaciones y reels')
     setComp({ socialPosts: null })
   })
 })

@@ -9,11 +9,13 @@ import { useTR } from '@/features/comments/tracking'
 import { SITE_AUDIT_VERSION, versionAtLeast } from './siteAudit'
 import { waitOnline } from '@/lib/retry'
 import { rememberDuration } from '@/lib/eta'
+import { storageReady } from '@/lib/lazyStorage'
+import { create } from 'zustand'
 import { influencersStale, searchInfluencers } from './influencers'
 import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch } from './components'
-import { analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
+import { fullReport, analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const setStep = (v: string | null, p?: number) => setRun((st) => ({ step: v, pct: v == null ? 0 : p == null ? st.pct : Math.max(st.pct, Math.min(99, Math.round(p))) }))
@@ -52,7 +54,7 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     const lo = a.since, hi = ymd(Date.now())
     const tids = tracksInRange(lo, hi).map((t) => t.id)
     const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p), onCompetitors: (list) => commitCompetitors(list, cs) })
-    await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
+    await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
     setRun({ done: { id: a.id, at: Date.now(), model: m, ms: Date.now() - t0 } })
     // lo que tardó: para estimar las próximas actualizaciones
     rememberDuration(withWeb ? 'competencia-web' : 'competencia', Date.now() - t0)
@@ -96,7 +98,7 @@ export async function refreshReports() {
     try {
       const m = await buildCompetitionModel({ from: last.from, to: last.to, provinces: a.provinces, tids: tracksInRange(last.from, last.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo,
         onStep: (x, p) => setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p), onCompetitors: (list) => commitCompetitors(list, competitors) })
-      await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m })
+      await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
       // si ese informe estaba abierto tras su actualización, se muestra el nuevo
       if (useCompRun.getState().model === old) setRun({ model: m })
       ok++
@@ -151,4 +153,48 @@ export function useAnalysisScheduler() {
     const every = setInterval(tick, 5 * 60_000)     // y cada 5 minutos
     return () => { alive = false; clearTimeout(first); clearInterval(every) }
   }, [])
+}
+
+/* ---------- Recrear un informe con lo guardado (rápido, sin Internet) ---------- */
+/**
+ * Versión de la estructura del informe: al cambiarla (secciones nuevas, criterios…), los informes guardados se
+ * recrean solos al abrirlos.
+ */
+export const REPORT_V = 3
+/** Informes que se están recreando (id → true), para mostrarlo en la vista. */
+export const useRecreating = create<Record<string, boolean>>(() => ({}))
+/** Huella de los datos con que se recrea: fichas de competidores, descartados, marca y redes leídas. */
+export function recreateSig() {
+  const st = useCompetition.getState()
+  const comps = (st.competitors || []).map((c) => [c.id, c.name, c.status, (c.provinces || []).join(','), (c.payments || []).length, c.deliveryHours || 0, c.combos?.length || 0, (c.prices || []).length, (c.socials || []).length, c.url || ''].join('|')).sort()
+  return JSON.stringify([REPORT_V, comps, (st.ignored || []).slice().sort(), st.brand?.analyzedAt || 0, (st.brand?.manual || []).length, st.socialPosts?.at || 0, st.socialPosts?.posts.length || 0])
+}
+/**
+ * Recrea un informe guardado con las fichas y los datos almacenados (mismo periodo y provincias), sin buscar en
+ * Internet ni usar la IA: quita los competidores que ya no están, aplica los confirmados y la estructura actual del
+ * informe. Solo se rehace si cambió algo desde la última vez (o con `force`). Devuelve el informe (nuevo o el mismo).
+ */
+export async function recreateReport(r0: SavedCompReport, force = false): Promise<SavedCompReport> {
+  // solo con las fichas ya leídas sin errores: si el navegador no pudo leerlas, recrearlo lo dejaría sin competidores
+  // y se guardaría encima del bueno
+  if (!storageReady('snm.competition') || !useCompetition.getState().competitors.length) return r0
+  const sig = recreateSig()
+  if (!force && r0.sig === sig) return r0
+  if (useRecreating.getState()[r0.id]) return r0
+  useRecreating.setState({ [r0.id]: true })
+  try {
+    const r = await fullReport(r0)
+    // sin el informe guardado completo (no se pudo leer) no se recrea: se conserva tal cual
+    if (r.model == null) return r0
+    const old = r.model as CompModel
+    const { competitors, brand, ignored } = useCompetition.getState()
+    const m = await buildCompetitionModel({ from: r.from, to: r.to, provinces: r.provinces, tids: tracksInRange(r.from, r.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo, quick: true })
+    // conserva la fecha del informe original (es el mismo informe, recreado)
+    if (old?.generatedAt) m.generatedAt = old.generatedAt
+    const next: SavedCompReport = { ...r, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig }
+    await saveCompReport(next)
+    if (useCompRun.getState().model === old) setRun({ model: m })
+    return next
+  } catch (e) { console.error('[Social Networks Manager] No se pudo recrear el informe:', e); return r0 }
+  finally { useRecreating.setState((s) => { const n = { ...s }; delete n[r0.id]; return n }, true) }
 }

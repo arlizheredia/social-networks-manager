@@ -14,8 +14,10 @@ import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
 import { addCompetitor, useFilling } from './addCompetitor'
+import { withCurrentStatus } from './reportStatus'
+import { recreateReport, useRecreating } from './runAnalysis'
 import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similarQueries } from './websearch'
-import { byNet, isSocialNet, metricsTxt, SOCIAL_TXT, SOCIAL_V } from './social'
+import { byNet, isSocialNet, metricsTxt, postKey, SOCIAL_TXT, SOCIAL_V, uniquePosts } from './social'
 import { fmtFollowers } from './influencers'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
@@ -32,8 +34,13 @@ export const stamp = (t: number | string) => { const d = new Date(t), p = (n: nu
 export const compFileName = (brand: string, generatedAt: number | string) => `Informe de la competencia y redes sociales - ${brand}-${stamp(generatedAt)}`
 
 /** Vista del informe con copiar y exportar (Word, PDF, HTML). */
-export function CompReportView({ html, file, back, dashboard }: { html: string; title?: string; file: string; back?: { label: string; onClick: () => void }; dashboard?: ReactNode }) {
+export function CompReportView({ html, file, back, dashboard, rid }: { html: string; title?: string; file: string; back?: { label: string; onClick: () => void }; dashboard?: ReactNode; /** informe guardado: se recrea al abrirlo con las fichas y los datos actuales */ rid?: string }) {
   const [view, setView] = useState<'panel' | 'report'>(dashboard ? 'panel' : 'report')
+  // al abrir un informe guardado se recrea (rápido, sin Internet) con las fichas actuales, si cambiaron desde la
+  // última vez; mientras tanto se ve el guardado. El nuevo sustituye al guardado y la vista lo sigue sola
+  const recreating = useRecreating((s) => (rid ? !!s[rid] : false))
+  const recreate = useEffectEvent((force: boolean) => { const r = rid && useCompHistory.getState().list.find((x) => x.id === rid); if (r) void recreateReport(r, force).then((n) => { if (force && n !== r) toast('Informe recreado con los datos guardados', 'refresh') }) })
+  useEffect(() => { recreate(false) }, [rid])
   return (
     <div>
       {/* una sola línea: volver · pestañas · copiar y exportar (sobre la misma línea divisoria) */}
@@ -51,7 +58,9 @@ export function CompReportView({ html, file, back, dashboard }: { html: string; 
           </div>
         ) : back && <span className="py-3 text-sm font-medium text-text-2">{back.label}</span>}
         <span className="flex-1" />
-        <div className="mb-1.5 flex shrink-0 gap-1 sm:gap-2">
+        <div className="mb-1.5 flex shrink-0 items-center gap-1 sm:gap-2">
+          {recreating && <span className="hidden items-center gap-1.5 text-xs text-text-2 md:inline-flex" role="status"><Icon name="progress_activity" className="animate-spin !text-[16px]" />Actualizando con los datos guardados…</span>}
+          {rid && <IconButton icon="refresh" label="Recrear el informe con los datos guardados (sin Internet)" disabled={recreating} className={recreating ? 'animate-spin' : ''} onClick={() => recreate(true)} />}
           {/* en pantalla estrecha, solo iconos (con su texto de ayuda) */}
           <IconButton icon="content_copy" label="Copiar el informe" className="sm:!hidden" onClick={async () => toast((await copyRich(html, reportPlainText(html))) ? 'Informe copiado: pégalo en Word o en un correo' : 'No se pudo copiar')} />
           <Button variant="outlined" size="sm" icon="content_copy" className="max-sm:!hidden" onClick={async () => toast((await copyRich(html, reportPlainText(html))) ? 'Informe copiado: pégalo en Word o en un correo' : 'No se pudo copiar')}>Copiar</Button>
@@ -210,11 +219,13 @@ export async function runSocialResearch(onStep?: (s: string, pct?: number) => vo
   const base = useCompetition.getState().competitors
   const so = await researchSocial({ competitors: base, onStep })
   commitCompetitors(so.competitors, base)
-  const keep = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 90 * 864e5 && !so.posts.some((q) => q.url === p.url))
+  // (sin repetir: la misma publicación con otra dirección cuenta una vez; la leída ahora sustituye a la anterior)
+  const now = new Set(so.posts.map((p) => postKey(p.url)))
+  const keep = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 90 * 864e5 && !now.has(postKey(p.url)))
   // (lo leído con versiones anteriores de la lectura se descarta)
   const prev = useCompetition.getState().socialPosts
   const keep2 = prev?.v === SOCIAL_V ? keep : []
-  setComp({ socialPosts: { at: Date.now(), v: SOCIAL_V, error: so.error || '', posts: [...so.posts, ...keep2].sort((a, b) => b.reach - a.reach).slice(0, 200) } })
+  setComp({ socialPosts: { at: Date.now(), v: SOCIAL_V, error: so.error || '', posts: uniquePosts([...so.posts, ...keep2]).sort((a, b) => b.reach - a.reach).slice(0, 200) } })
   return so
 }
 
@@ -483,7 +494,7 @@ function AddCompetitorDialog({ open, onClose, onExisting }: { open: boolean; onC
 
 /* ---------- Vistas de informe que siguen al informe guardado ---------- */
 export interface CompView { html: string; title: string; file: string; model?: CompModel; /** informe guardado que se muestra */ rid?: string; /** análisis cuya evolución se muestra */ aid?: string }
-export const reportView = (r: SavedCompReport): CompView => { const m = r.model as CompModel; return { rid: r.id, html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || r.createdAt), model: m } }
+export const reportView = (r: SavedCompReport): CompView => { const m = withCurrentStatus(r.model as CompModel); return { rid: r.id, html: compHtml(m), title: compTitle(m), file: compFileName(m.brand, m.generatedAt || r.createdAt), model: m } }
 export const evolutionView = (aid: string, provinces: Province[], rs: SavedCompReport[]): CompView => {
   const b = (rs[0]?.model as CompModel | undefined)?.brand || ''
   return { aid, html: consolidatedHtml(rs), title: `Evolución de la competencia - ${analysisName(provinces)} - ${b}`, file: `Evolución de la competencia - ${analysisName(provinces)} - ${b}-${stamp(Date.now())}` }
@@ -495,13 +506,15 @@ export const evolutionView = (aid: string, provinces: Province[], rs: SavedCompR
 export function useLiveView(view: CompView | null, setView: (v: CompView | null) => void) {
   const list = useCompHistory((s) => s.list)
   const analyses = useCompetition((s) => s.analyses)
+  // (también si confirmas un competidor con el informe abierto: pasa a salir confirmado)
+  const comps = useCompetition((s) => s.competitors)
   // solo cuando cambia el historial; la vista y los análisis se leen en su valor actual
   const follow = useEffectEvent(() => {
     if (!view) return
-    if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model != null && r.model !== view.model) setView(reportView(r)) }
+    if (view.rid) { const r = list.find((x) => x.id === view.rid); if (r && r.model != null) { const v = reportView(r); if (v.html !== view.html) setView(v) } }
     else if (view.aid) { const a = analyses.find((x) => x.id === view.aid); if (a) void fullReports(runsOf(list, a)).then((rs) => { const v = evolutionView(a.id, a.provinces, rs); if (v.html !== view.html) setView(v) }) }
   })
-  useEffect(() => { follow() }, [list])
+  useEffect(() => { follow() }, [list, comps])
 }
 
 /* ---------- Historial ---------- */

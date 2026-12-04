@@ -112,5 +112,7 @@ export function syncAcrossTabs(name: string, store: { persist: { rehydrate: () =
   window.addEventListener('storage', (e) => { if (e.key === name && e.newValue != null) reload() })
   channel?.addEventListener('message', (e) => { if (e.data === name) reload() })
 }
+/** ¿Ya se leyó lo guardado de este estado, sin errores? (si no, no se debe escribir nada que dependa de él) */
+export const storageReady = (name: string) => loaded.has(name) && !failed.has(name)
 /** Escribe ya lo pendiente (p. ej. antes de exportar una copia de seguridad). */
 export const flushStorage = flush

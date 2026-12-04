@@ -13,7 +13,7 @@ import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePag
 import { combosOutsideEast, extractCombos, isFoodCombo, topProducts, type Combo } from './combos'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
-import { accountMatches, isSocialNet, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
+import { accountMatches, isSocialNet, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, postKey, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
 import { newCompetitor, sharedLogos, useCompetition, type BrandProfile, type Competitor } from './store'
 
 /** Provincia con la que se abren las tiendas que piden la ubicación para mostrar productos (la primera del análisis). */
@@ -629,6 +629,12 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
     // 4. cada publicación elegida: actividad, texto y fecha. Muestra repartida entre competidores (por turnos): en
     //    Facebook e Instagram hasta 24 por red (5 de cada uno); en TikTok, 10 (3 de cada uno); los referentes, aparte
     const CAP = { facebook: [24, 5], instagram: [24, 5], tiktok: [10, 3] } as const
+    // cada publicación una sola vez (aunque salga en el muro y en los reels, o en varias cuentas) y sin volver a abrir
+    // las leídas en los últimos 3 días (se conservan sus datos): así se leen otras
+    const recent = new Set((useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 3 * 864e5).map((p) => postKey(p.url)))
+    const seenK = new Set<string>()
+    for (let i = picks.length - 1; i >= 0; i--) { const k = postKey(picks[i].url); if (recent.has(k)) picks.splice(i, 1) }
+    picks.splice(0, picks.length, ...picks.filter((x) => { const k = postKey(x.url); return !seenK.has(k) && !!seenK.add(k) }))
     const todo = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => {
       const [cap, each] = CAP[net]
       const byComp = new Map<string, typeof picks>()

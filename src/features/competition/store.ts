@@ -294,6 +294,8 @@ export interface SavedCompReport {
    * informe de cada análisis (null en los demás: se leen al abrirlos con `fullReport`/`fullReports`).
    */
   model: unknown
+  /** Con qué datos se recreó por última vez (fichas, redes y versión del informe): si no cambian, no se rehace. */
+  sig?: string
 }
 let store_: ReturnType<typeof createStore> | null = null
 const st = () => (store_ ||= createStore('snm-comp', 'reports'))

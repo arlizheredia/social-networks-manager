@@ -17,7 +17,7 @@ import { aiAuto, generate } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { fullCompetitor, useCompetition, type BrandProfile, type Competitor } from './store'
 import { upcomingEvents, fmtDay } from './calendar'
-import { buildSocialStudy, engagementOf, engagementTxt, DYN_TXT, DYNAMICS, influencerCollabs, metricsTxt, type InfluencerCollab, type SocialStudy } from './social'
+import { buildSocialStudy, isOnTopic, engagementOf, engagementTxt, DYN_TXT, influencerCollabs, type InfluencerCollab, type SocialStudy } from './social'
 import { useInfluencers } from './influencers'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
@@ -160,11 +160,16 @@ export async function buildCompetitionModel(opts: {
   onStep?: (s: string, pct?: number) => void
   /** Recibe las fichas creadas o actualizadas por la detección automática (para guardarlas). */
   onCompetitors?: (list: Competitor[]) => void
+  /**
+   * Recrear un informe con lo guardado (rápido, sin Internet ni IA): solo las fichas actuales de los competidores (sin
+   * los eliminados o descartados y con los confirmados ya confirmados); no se crean fichas nuevas.
+   */
+  quick?: boolean
 }): Promise<CompModel> {
   opts = { ...opts, competitors: opts.competitors.map(fullCompetitor) }
   const prefs = getPrefs().report
   const brand = prefs.client || prefs.terms.split(',')[0]?.trim() || 'la marca'
-  const aiOn = aiAuto()
+  const aiOn = aiAuto() && !opts.quick
   const step = opts.onStep || (() => {})
   const provs = opts.provinces.length ? opts.provinces : [...PROVINCES]
 
@@ -188,7 +193,7 @@ export async function buildCompetitionModel(opts: {
 
   /* ---------- 2. Competidores: la IA los detecta en los comentarios y crea o actualiza sus fichas ---------- */
   step('Buscando a la competencia en los comentarios…', 5)
-  const auto = all.length ? await autoFillCompetitors(all, opts.competitors, { ignored: opts.ignored, provinces: provs, onStep: (x, f) => step(x, 5 + 30 * (f ?? 0)) }) : { competitors: opts.competitors, created: [], updated: [] }
+  const auto = all.length && !opts.quick ? await autoFillCompetitors(all, opts.competitors, { ignored: opts.ignored, provinces: provs, onStep: (x, f) => step(x, 5 + 30 * (f ?? 0)) }) : { competitors: opts.competitors, created: [], updated: [] }
   if (auto.created.length || auto.updated.length) opts.onCompetitors?.(auto.competitors)
   // los encontrados en Internet sin confirmar no entran en el ranking: se listan aparte
   // en el informe solo entran los competidores con presencia identificada en alguna provincia (o cobertura nacional);
@@ -498,7 +503,8 @@ export async function buildCompetitionModel(opts: {
   const collabs = influencerCollabs([...comps, ...pendingWeb], useInfluencers.getState().list, useCompetition.getState().socialPosts?.posts || [])
   if (collabs.length) R.push(`Antes de contactar a influencers, revisar con quién colaboran: ${collabs.length === 1 ? 'uno ya trabaja' : `${collabs.length} ya trabajan`} con la competencia (${[...new Set(collabs.map((x) => x.competitor))].slice(0, 3).join(', ')}); buscar perfiles sin vínculo o con exclusividad para ${brand}.`)
   // fechas y eventos próximos (60 días): ideas acordes al momento y lo que ya publica el sector sobre esas fechas
-  const sectorPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil')
+  // (solo las del enfoque de la marca: combos, comida, ayuda familiar y envíos)
+  const sectorPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && isOnTopic(p.text))
   const seasonal = upcomingEvents(Date.now(), 60, bp.deliveryHours, brand).map((e) => ({
     name: e.name, date: e.date, daysLeft: e.daysLeft, orderBy: e.orderBy, startAt: e.startAt, dynamics: e.dynamics.map((k) => DYN_TXT[k]), ideas: e.ideas,
     examples: sectorPosts.filter((p) => e.words.test(normL(p.text))).sort((a, b) => engagementOf(b) - engagementOf(a)).slice(0, 3)
@@ -516,23 +522,7 @@ export async function buildCompetitionModel(opts: {
   if (now7) regional.calendar = regional.calendar.map((c, i) => (i === 1 ? { ...c, network: 'Facebook + Instagram', content: `${now7.name}: ${now7.ideas[0]}` }
     : i === 4 ? { ...c, content: `${now7.name}: ${now7.ideas[1] || 'oferta de la fecha con cuenta atrás'}` }
       : i === 6 && now7.orderBy ? { ...c, network: 'Instagram + TikTok', content: `Cuenta atrás: último día para pedir para ${now7.name}, el ${fmtDay(now7.orderBy)}` } : c))
-  // ejemplos de la propuesta de contenidos: reels y publicaciones reales de la competencia en cada red (primero los de
-  // competidores presentes en la provincia, después los de más actividad), con cómo adaptarlos a la marca
-  const rivalPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && p.reach > 0 && [...comps, ...pendingWeb].some((c) => c.name === p.who))
-  const NETKEY: Record<string, string> = { Facebook: 'facebook', Instagram: 'instagram', TikTok: 'tiktok' }
-  regional.networks.forEach((n) => {
-    const net = NETKEY[n.network]
-    if (!net) return
-    n.ideas.forEach((x) => {
-      const present = provinceRows.find((r) => r.name === x.province)?.present || []
-      const cand = rivalPosts.filter((p) => p.network === net).sort((a, b) => Number(present.includes(b.who)) - Number(present.includes(a.who)) || b.reach - a.reach).slice(0, 5)
-      if (cand.length) x.fromRivals = cand.map((p) => {
-        const d = DYNAMICS.find((k) => p.dynamics.includes(k.key))
-        return { who: p.who, url: p.url, network: n.network, metrics: metricsTxt(p) || `${p.reach} de alcance`, dynamics: p.dynamics.map((k) => DYN_TXT[k]), text: p.text,
-          adapt: `En ${brand} para ${x.province}: ${d ? d.idea.replace(/\.$/, '') : `la misma idea con un combo de ${brand} y una entrega real`}${present.includes(p.who) ? ` (${p.who} ya lo hace en ${x.province})` : ''}.` }
-      })
-    })
-  })
+  // (la propuesta de contenidos lleva ideas propias para la marca; ya no copia reels de la competencia como ejemplo)
   const model: CompModel = {
     brand, author: prefs.author, from: opts.from, to: opts.to, period: periodTxt(opts.from, opts.to),
     provinces: provs, generatedAt: new Date().toISOString(), network: 'Facebook',

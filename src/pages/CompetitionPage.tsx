@@ -10,6 +10,7 @@ import { compHtml, compTitle } from '@/features/competition/html'
 import { CompDashboard } from '@/features/competition/Dashboard'
 import { EVERY_TXT, analysisName, createAnalysis, fullReport, fullReports, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
 import { updateAnalysis } from '@/features/competition/runAnalysis'
+import { withCurrentStatus } from '@/features/competition/reportStatus'
 import { PROVINCES, type Province } from '@/features/competition/data'
 import { collapseRows } from '@/lib/motion'
 import { pruneNonBusiness } from '@/features/competition/discover'
@@ -43,7 +44,8 @@ function Analyses({ brand }: { brand: string }) {
   const step = run0.step, pct = run0.pct
   const [view, setView] = useState<CompView | null>(null)
   useLiveView(view, setView)
-  const model = run0.model as CompModel | null
+  // (con el estado actual de cada competidor: los confirmados después de generarlo salen confirmados)
+  const model = run0.model ? withCurrentStatus(run0.model as CompModel) : null
   // nuevo análisis
   const [creating, setCreating] = useState(!analyses.length)
   const [provs, setProvs] = useState<Province[]>([...PROVINCES])
@@ -69,7 +71,7 @@ function Analyses({ brand }: { brand: string }) {
     setView(evolutionView(a.id, a.provinces, await fullReports(runsOf(hist.list, a))))
   }
 
-  if (model) return <CompReportView html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />
+  if (model) return <CompReportView rid={hist.list.find((x) => x.model === run0.model)?.id} html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />
   if (view) return <CompReportView {...view} dashboard={view.model ? <CompDashboard m={view.model} /> : undefined} back={{ label: 'Volver a los análisis', onClick: () => setView(null) }} />
   return (
     <div className="space-y-4">

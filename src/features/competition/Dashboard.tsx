@@ -321,7 +321,7 @@ export function CompDashboard({ m }: { m: CompModel }) {
         <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
         <Kpi label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
         <Kpi label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? (bEntry.currency === 'USD' ? usd(bEntry.price) : `${bEntry.price} ${bEntry.currency}`) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined}
-          extra={bEntry && <div className="mt-1 text-xs text-text-2" title="Combo y página de la que se tomó el precio">«{short(bEntry.name, 30)}» · {/^https?:\/\//.test(bEntry.url || '') ? <a href={bEntry.url} target="_blank" rel="noopener" className="break-all">{bEntry.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a> : 'precio guardado en la ficha'}</div>} />
+          extra={bEntry && <div className="mt-1 text-xs text-text-2" title={/^https?:\/\//.test(bEntry.url || '') ? `Precio tomado de ${bEntry.url}` : 'Precio guardado en la ficha'}>«{short(bEntry.name, 40)}»</div>} />
         <Kpi label="Opinión positiva" value={m.social.total ? `${m.social.posPct} %` : '—'} sub={m.social.total ? `${m.social.negPct} % en contra · ${m.social.total} coment.` : 'sin seguimientos'} />
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">

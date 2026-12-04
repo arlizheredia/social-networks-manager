@@ -143,13 +143,20 @@ function adsBody(m: CompModel) {
 function dynamicsBody(m: CompModel) {
   const S = m.socialStudy
   if (!S) return ''
-  const H = [`<p>Publicaciones (fotos, textos y álbumes) y reels recientes de las cuentas de cada competidor y de otros negocios parecidos a ${esc(m.brand)} en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} publicaciones leídas), clasificadas por su dinámica. Se ordenan por <b>interacción visible</b>: reacciones + 2 × comentarios + 3 × compartidos, el dato público que tienen todos los formatos (el alcance real solo lo ve cada página).</p>`]
+  const H = [`<p>Publicaciones (fotos, textos y álbumes) y reels recientes de las cuentas de cada competidor y de otros negocios parecidos a ${esc(m.brand)} en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} publicaciones leídas), clasificadas por su dinámica. Solo cuentan las del enfoque de ${esc(m.brand)}: combos, comida, ayuda a la familia y envíos de alimentos${S.sources.offTopic ? ` (se dejaron fuera ${S.sources.offTopic} de otros temas, como recargas, viajes o trámites)` : ''}. Se ordenan por <b>interacción visible</b>: reacciones + 2 × comentarios + 3 × compartidos, el dato público que tienen todos los formatos (el alcance real solo lo ve cada página).</p>`]
   if (!S.dynamics.length) {
     H.push(`<p class="muted">No se pudieron leer publicaciones de la competencia${S.error ? `: ${esc(S.error)}` : ''}. Se leen al actualizar el análisis con la búsqueda en Internet (extensión de Chrome y sesiones de Facebook, Instagram y TikTok abiertas en el navegador).</p>`)
     return H.join('\n')
   }
-  H.push(table(['Dinámica', 'Publicaciones', 'Interacción media', 'Máxima', 'Ejemplo'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach),
-    d.examples[0] ? { html: `${esc(d.examples[0].who)} (${esc(NET[d.examples[0].network])})${R.cite(d.examples[0].url, `Publicación de ${d.examples[0].who} en ${NET[d.examples[0].network]}`)}` } : '—'])))
+  H.push(table(['Dinámica', 'Publicaciones', 'Interacción media', 'Máxima'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach)])))
+  // por competidor: lo más reciente de sus páginas oficiales y qué dinámicas usa
+  const withRecent = S.byCompetitor.filter((c) => c.content.recent?.n)
+  if (withRecent.length) H.push('<p><b>Lo más reciente de cada competidor</b> (sus páginas oficiales en Facebook, Instagram y TikTok)</p>',
+    table(['Competidor', 'Publicaciones analizadas', 'Desde', 'Dinámicas que usa', 'La que más interacción le da'], withRecent.map((c) => {
+      const r = c.content.recent!, best = [...r.dynamics].sort((a, b) => b.avg - a.avg)[0]
+      return [{ html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) }, String(r.n), r.since ? new Date(r.since).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '—',
+        r.dynamics.length ? r.dynamics.map((x) => `${x.label.toLowerCase()} (${x.n})`).join(', ') : 'sin dinámica reconocible', best ? `${best.label} · ${best.avg} de interacción media` : '—']
+    })))
   if (S.formats && S.formats.length > 1) H.push(`<p><b>Por formato:</b> ${esc(S.formats.map((f) => `${f.label.toLowerCase()}, ${f.avg} de interacción media (${f.n})`).join('; '))}.</p>`)
   if (S.takeaways.length) H.push('<p><b>Lectura</b></p>', ul(S.takeaways))
   if (S.referents?.length) H.push('<p><b>Referentes del sector</b> (negocios parecidos que venden solo por redes; no son competidores con ficha)</p>',
@@ -248,10 +255,7 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
   }
   G.networks.forEach((n) => {
     H.push(h4(n.network), `<p><b>Objetivo:</b> ${esc(n.goal)} <b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
-      table(['Provincia', 'Ejemplos de publicaciones y reels'], n.ideas.map((x) => [x.province, x.fromRivals?.length
-        // reels y publicaciones reales de la competencia, con su enlace y cómo adaptarlos
-        ? { html: '<ol>' + x.fromRivals.slice(0, 5).map((e) => `<li>${esc(e.who)}${pendTag((RM?.threats || []).some((t) => t.name === e.who && t.pending))} · ${esc(e.metrics)}${e.dynamics.length ? ` · ${esc(e.dynamics.join(', '))}` : ''}${citeRef(e.url, `Publicación de ${e.who} en ${e.network}`)}<br>«${esc(e.text.slice(0, 120) || 'Sin texto')}» · ${postLink(e.url)}<br><i>${esc(e.adapt)}</i></li>`).join('') + '</ol>' }
-        : x.examples?.length
+      table(['Provincia', 'Ideas de publicaciones y reels'], n.ideas.map((x) => [x.province, x.examples?.length
           ? { html: '<ol>' + x.examples.slice(0, 5).map((e) => `<li><b>${esc(e.format)}</b> · ${esc(e.title)}. ${esc(e.copy)}</li>`).join('') + '</ol>' }
           : x.text])))
   })
