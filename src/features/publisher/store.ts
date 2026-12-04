@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import { uid } from '@/lib/util'
 import { cleanGroupName, groupKey, normGroupUrl, parseFbUrl } from './fb'
 import type { Group, HistoryEntry, HistoryItem, PubSettings, Template } from './types'
@@ -88,7 +89,7 @@ export function cleanHistory(list: unknown): HistoryEntry[] {
       id: okId(h.id) || uid().slice(0, 36), date: okTs(h.date) || Date.now(), ...(str(h.name, 120).trim() ? { name: str(h.name, 120).trim() } : {}), url: u.url || '', text: str(h.text, 63206),
       mediaCount: clamp(h.mediaCount, 0, 999, 0), appendUrl: h.appendUrl !== false, items, ack: h.ack === true,
     }]
-  }).slice(0, 300)
+  })
 }
 
 export function cleanTemplates(list: unknown): Template[] {
@@ -146,6 +147,9 @@ export const usePublisher = create<PublisherState>()(
   persist(() => ({ ...initial }), {
     name: 'snm.publisher',
     version: 6,
+    // en IndexedDB (localStorage tiene unos 5 MB compartidos y, lleno, dejaba de guardar sin aviso); lo guardado
+    // antes en localStorage se traslada solo. Con varias pestañas, cada una se pone al día cuando otra guarda
+    storage: lazyStorage<PublisherState>(),
     // Nuevos valores por defecto: quien conservaba el valor por defecto anterior pasa al nuevo.
     // v2: ventana de trabajo «minimizada». v3: publicación automática y pausa de 15 s. v4: sin modo prueba.
     migrate: (persisted, version) => {
@@ -172,6 +176,7 @@ export const usePublisher = create<PublisherState>()(
   }),
 )
 
+syncAcrossTabs('snm.publisher', usePublisher)
 export const setPub = usePublisher.setState
 export const getPub = usePublisher.getState
 

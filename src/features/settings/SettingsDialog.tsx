@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { Button, Chip, Dialog, Icon, NumberField, Select, Toggle, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { lowEndDevice, useSettings, type LiteMode, type ThemeMode } from '@/store/settings'
@@ -8,6 +8,7 @@ import { SAFE, clamp, setLock, updateSettings, usePublisher } from '@/features/p
 import { hhmm } from '@/features/publisher/logic'
 import { setPrefs, usePrefs } from '@/features/comments/prefs'
 import { exportBackup, importBackup, wipeAll } from './backup'
+import { listSnapshots, restoreSnapshot, takeSnapshot, type SnapshotMeta } from './snapshots'
 
 type Tab = 'general' | 'ia' | 'extension' | 'publicar' | 'comentarios' | 'datos'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -30,6 +31,34 @@ function Row({ title, sub, children }: { title: ReactNode; sub?: ReactNode; chil
 const Num = (p: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onOutOfRange?: (typed: number, fixed: number) => void }) => (
   <NumberField value={p.value} min={p.min} max={p.max} step={p.step} onChange={p.onChange} onOutOfRange={p.onOutOfRange} />
 )
+
+/** Copias automáticas: cada 6 horas con la app abierta (las 10 más recientes); restaurar solo añade lo que falta. */
+function Snapshots() {
+  const [list, setList] = useState<SnapshotMeta[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = useEffectEvent(() => { listSnapshots().then(setList, () => setList([])) })
+  useEffect(() => { load() }, [])
+  const C = (m: SnapshotMeta) => [`${m.counts.difusiones} difusiones`, `${m.counts.grupos} grupos`, `${m.counts.seguimientos} seguimientos`, `${m.counts.informes} informes`, `${m.counts.competidores} competidores`, `${m.counts.influencers} influencers`].join(' · ')
+  return (
+    <div className="mb-4 rounded-2xl border border-outline-2 p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1"><div className="font-medium">Copias automáticas</div><div className="text-xs text-text-2">Cada 6 horas con la app abierta se guarda una copia de todo (difusiones, grupos, plantillas, seguimientos, comentarios, competencia, informes e influencers); se conservan las 10 más recientes. Restaurar solo añade lo que falte: no borra ni sustituye nada.</div></div>
+        <Button variant="outlined" size="sm" icon="backup" disabled={busy} onClick={async () => { setBusy(true); try { const m = await takeSnapshot(); toast(m ? 'Copia guardada' : 'No hay datos que copiar todavía'); load() } finally { setBusy(false) } }}>Hacer una copia ahora</Button>
+      </div>
+      {list == null ? <p className="text-xs text-text-2">Cargando…</p> : !list.length ? <p className="text-xs text-text-2">Aún no hay copias automáticas: la primera se hace al minuto de abrir la app.</p> : (
+        <ul className="divide-y divide-outline-2">{list.map((m) => (
+          <li key={m.key} className="flex flex-wrap items-center gap-2 py-2">
+            <div className="min-w-0 flex-1"><div className="text-sm">{new Date(m.at).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</div><div className="text-xs text-text-2">{C(m)}</div></div>
+            <Button variant="text" size="sm" icon="settings_backup_restore" disabled={busy} onClick={async () => {
+              if (!(await confirmBox('¿Restaurar esta copia?', 'Se añadirá lo que falte (difusiones, grupos, seguimientos, informes…). No se borra ni se sustituye nada de lo que tienes ahora.', 'Restaurar'))) return
+              setBusy(true); try { await restoreSnapshot(m.key); toast('Copia restaurada: se añadió lo que faltaba') } catch (e) { toast('No se pudo restaurar: ' + (e as Error).message) } finally { setBusy(false) }
+            }}>Restaurar</Button>
+          </li>
+        ))}</ul>
+      )}
+    </div>
+  )
+}
 
 export function SettingsDialog({ open, onClose, initial = 'general' }: { open: boolean; onClose: () => void; initial?: Tab }) {
   const [tab, setTab] = useState<Tab>(initial)
@@ -144,8 +173,9 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
                 <Button variant="outlined" size="sm" icon="upload" onClick={() => fileRef.current?.click()}>Restaurar</Button>
                 <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { await importBackup(f); toast('Copia restaurada') } catch (err) { toast('No se pudo restaurar: ' + (err as Error).message) } }} />
               </Row>
+              <Snapshots />
               <Row title={<span className="text-error">Borrar los datos de publicación</span>} sub="Grupos, historial, plantillas y archivos. Los seguimientos de comentarios se borran desde el Historial.">
-                <Button variant="danger" size="sm" onClick={async () => { if (await confirmBox('¿Borrar todos los datos?', 'Se borrarán tus grupos, el historial, las plantillas, los archivos y las preferencias de este navegador.', 'Borrar todo', true)) wipeAll() }}>Borrar</Button>
+                <Button variant="danger" size="sm" onClick={async () => { if (await confirmBox('¿Borrar los datos de publicación?', 'Se borrarán tus grupos, el historial de difusiones, las plantillas y los archivos (no los seguimientos, la competencia ni los informes). Antes se guarda una copia automática por si hay que recuperarlos.', 'Borrar', true)) wipeAll() }}>Borrar</Button>
               </Row>
             </>
           )}

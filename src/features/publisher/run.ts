@@ -186,7 +186,8 @@ export async function startRun(fromHistId?: string) {
       appendUrl: getPub().settings.appendUrl, ack: false,
       items: groups.map((g) => ({ gid: g.id, name: g.name, url: g.url, notes: g.notes || '', status: 'pending', at: null })),
     }
-    setPub((s) => ({ history: [entry, ...s.history].slice(0, 300) }))
+    // (sin límite: las difusiones no se borran solas)
+    setPub((s) => ({ history: [entry, ...s.history] }))
     entryId = entry.id
   }
   // Nombres actualizados de los grupos

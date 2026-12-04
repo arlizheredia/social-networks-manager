@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
 import './index.css'
+import { startSnapshots } from './features/settings/snapshots'
 
 // Iconos visibles solo cuando la fuente Material Symbols está cargada
 ;(() => {
@@ -18,3 +19,6 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 )
+
+// copias automáticas de todos los datos (cada 6 h; Ajustes › Datos › Copias automáticas)
+startSnapshots()

@@ -2,27 +2,36 @@
 import { DB } from '@/features/comments/db'
 import { getPrefs, setPrefs } from '@/features/comments/prefs'
 import { loadTR } from '@/features/comments/tracking'
-import { cleanGroups, cleanHistory, cleanSettings, cleanTemplates, getPub, setPub } from '@/features/publisher/store'
+import { cleanGroups, cleanHistory, cleanSettings, cleanTemplates, getPub, setPub, usePublisher } from '@/features/publisher/store'
 import { groupKey } from '@/features/publisher/fb'
 import { download } from '@/lib/util'
+import { useInfluencers, type Influencer } from '@/features/competition/influencers'
 import { allCompReports, saveCompReport, setComp, useCompetition, type SavedCompReport } from '@/features/competition/store'
 
-export async function exportBackup() {
+/** Todos los datos de la app (difusiones, grupos, plantillas, seguimientos y comentarios, competencia e informes). */
+export async function collectBackup() {
   const p = getPub()
-  const data = {
+  return {
     app: 'social-networks-manager', kind: 'backup', version: 1, exportedAt: new Date().toISOString(),
     publisher: { groups: p.groups, history: p.history, templates: p.templates, settings: p.settings },
     comments: { prefs: getPrefs(), db: await DB.exportAll() },
+    influencers: useInfluencers.getState().list,
     competition: await (async () => { const reports = await allCompReports(); const c = useCompetition.getState(); return { competitors: c.competitors, brand: c.brand, provinces: c.provinces, reports } })(),
   }
+}
+
+export async function exportBackup() {
+  const data = await collectBackup()
   download(`social-networks-manager-copia-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`, JSON.stringify(data), 'application/json')
 }
 
 type Any = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** Restaura fusionando (nunca borra lo existente). Acepta también copias de Facebook Publisher y Social Comments Analyzer. */
-export async function importBackup(file: File) {
-  const j: Any = JSON.parse(await file.text())
+export async function importBackup(file: File) { await mergeBackup(JSON.parse(await file.text())) }
+
+/** Añade lo de una copia a lo que hay: nunca borra ni sustituye lo existente (solo agrega lo que falta). */
+export async function mergeBackup(j: Any) {
   let comp: Any | null = null
   let groups: unknown = null, history: unknown = null, templates: unknown = null, settings: unknown = null, db: Any | null = null, prefs: Any | null = null
   if (j.app === 'social-networks-manager') { ({ groups, history, templates, settings } = j.publisher || {}); db = j.comments?.db; prefs = j.comments?.prefs; comp = j.competition || null }
@@ -32,7 +41,7 @@ export async function importBackup(file: File) {
 
   const p = getPub()
   if (groups) { const keys = new Set(p.groups.map((g) => groupKey(g.url))); setPub({ groups: [...p.groups, ...cleanGroups(groups).filter((g) => !keys.has(groupKey(g.url)))] }) }
-  if (history) { const ids = new Set(p.history.map((h) => h.id)); setPub((s) => ({ history: [...s.history, ...cleanHistory(history).filter((h) => !ids.has(h.id))].sort((a, b) => b.date - a.date).slice(0, 300) })) }
+  if (history) { const ids = new Set(p.history.map((h) => h.id)); setPub((s) => ({ history: [...s.history, ...cleanHistory(history).filter((h) => !ids.has(h.id))].sort((a, b) => b.date - a.date) })) }
   if (templates) { const ids = new Set(p.templates.map((t) => t.id)); setPub((s) => ({ templates: [...s.templates, ...cleanTemplates(templates).filter((t) => !ids.has(t.id))] })) }
   if (settings) setPub({ settings: cleanSettings(settings) })
   if (prefs) {
@@ -42,8 +51,10 @@ export async function importBackup(file: File) {
     setPrefs({ team, ...(Array.isArray(prefs.replies) && prefs.replies.length ? { replies: prefs.replies } : {}), ...(prefs.report ? { report: prefs.report } : {}) })
   }
   if (db) {
-    for (const x of db.posts || []) await DB.put('posts', x)
-    for (const x of db.trackings || []) await DB.put('trackings', x)
+    // solo lo que falta: lo que ya hay (quizá más reciente) no se pisa con la copia
+    const has = async (store: string, key: string) => !!key && !!(await DB.get(store, key))
+    for (const x of db.posts || []) if (!(await has('posts', x?.id))) await DB.put('posts', x)
+    for (const x of db.trackings || []) if (!(await has('trackings', x?.id))) await DB.put('trackings', x)
     for (const pc of db.pcomments || []) {
       const cur = await DB.pc(pc.postId)
       const m = new Map(cur.comments.map((c) => [String(c.id || c.text), c]))
@@ -51,6 +62,7 @@ export async function importBackup(file: File) {
       await DB.put('pcomments', { ...cur, ...pc, comments: [...m.values()] })
     }
     for (const r of db.results || []) {
+      if (await has('results', r?.key)) continue
       if (Array.isArray(r.comments)) await DB.saveResult(r, r.comments)
       else await DB.put('results', r)
     }
@@ -61,12 +73,27 @@ export async function importBackup(file: File) {
     const cur = useCompetition.getState()
     const names = new Set(cur.competitors.map((c) => c.name.toLowerCase()))
     setComp({ competitors: [...cur.competitors, ...(comp.competitors || []).filter((c: Any) => c?.name && !names.has(String(c.name).toLowerCase()))], ...(comp.brand && !Object.values(cur.brand.coverage).some(Boolean) ? { brand: comp.brand } : {}) })
-    for (const r of (comp.reports || []) as SavedCompReport[]) if (r?.id && r.model) await saveCompReport(r)
+    // informes: solo los que faltan (los que ya hay, quizá recreados después, no se pisan)
+    const have = new Set((await allCompReports()).map((r) => r.id))
+    for (const r of (comp.reports || []) as SavedCompReport[]) if (r?.id && r.model && !have.has(r.id)) await saveCompReport(r)
+  }
+  // influencers: solo los que faltan
+  if (Array.isArray(j.influencers)) {
+    const cur = useInfluencers.getState().list, ids = new Set(cur.map((x) => x.id))
+    const add = (j.influencers as Influencer[]).filter((x) => x?.id && !ids.has(x.id))
+    if (add.length) useInfluencers.setState({ list: [...cur, ...add] })
   }
 }
 
+/**
+ * «Borrar los datos de publicación»: solo grupos, historial de difusiones, plantillas y archivos (lo que dice el botón).
+ * Antes borraba también la competencia, los informes, los influencers y los ajustes. Se hace antes una copia
+ * automática, por si hay que recuperarlo (Ajustes › Datos › Copias automáticas).
+ */
 export async function wipeAll() {
-  Object.keys(localStorage).filter((k) => k.startsWith('snm.')).forEach((k) => localStorage.removeItem(k))
-  for (const name of ['snm-media', 'snm-comp', 'snm-state']) await new Promise<void>((r) => { const q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = () => r() })
+  try { const { takeSnapshot } = await import('./snapshots'); await takeSnapshot() } catch { /* sin copia: se borra igual */ }
+  await usePublisher.persist.clearStorage()
+  try { localStorage.removeItem('snm.publisher') } catch { /* */ }
+  await new Promise<void>((r) => { const q = indexedDB.deleteDatabase('snm-media'); q.onsuccess = q.onerror = q.onblocked = () => r() })
   location.reload()
 }
