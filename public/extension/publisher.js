@@ -205,7 +205,8 @@ async function renderedText(url, wait = 1200, province = '') {
         // primero todos los enlaces a publicaciones y reels (con la sesión abierta, la red pone antes cientos de enlaces de
         // menú, contactos y grupos, y quedaban fuera); después, los demás hasta 400
         const all = [...document.querySelectorAll('a[href]')];
-        const POSTS = /(facebook\.com\/.+\/(posts|videos|reel)\/|facebook\.com\/(reel|watch)\/|instagram\.com\/(?:[\w.]+\/)?(p|reel|reels)\/[\w-]+|tiktok\.com\/@[^/]+\/video\/\d+)/i;
+        // publicaciones (fotos, textos, álbumes) y reels de la cuenta
+        const POSTS = /(facebook\.com\/.+\/(posts|videos|reel|photos)\/|facebook\.com\/(reel|watch)\/|facebook\.com\/(photo|permalink|story)(\.php)?\/?\?(fbid|story_fbid)=|instagram\.com\/(?:[\w.]+\/)?(p|reel|reels)\/[\w-]+|tiktok\.com\/@[^/]+\/(video|photo)\/\d+)/i;
         const isPost = (a) => POSTS.test(a.href);
         return [...all.filter(isPost).slice(0, 60), ...all.filter((a) => !isPost(a)).slice(0, 400)].map((a) => ({url: a.href, label: a.textContent || ''}));
       })(), html: document.documentElement.outerHTML.slice(0, 3e6),
@@ -329,9 +330,9 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     }
     // enlaces a publicaciones y reels de la página (perfiles de redes), en su orden y con su texto (en TikTok, las
     // reproducciones de cada vídeo): para elegir las últimas con más actividad
-    const POST_RE = /(facebook\.com\/.+\/(posts|videos|reel)\/|facebook\.com\/(reel|watch)\/|instagram\.com\/(?:[\w.]+\/)?(p|reel|reels)\/[\w-]+|tiktok\.com\/@[^/]+\/video\/\d+)/i;
+    const POST_RE = /(facebook\.com\/.+\/(posts|videos|reel|photos)\/|facebook\.com\/(reel|watch)\/|facebook\.com\/(photo|permalink|story)(\.php)?\/?\?(fbid|story_fbid)=|instagram\.com\/(?:[\w.]+\/)?(p|reel|reels)\/[\w-]+|tiktok\.com\/@[^/]+\/(video|photo)\/\d+)/i;
     const postMap = new Map();
-    (links || []).forEach((l) => { const u = String(l.url || '').split('#')[0].replace(/[?&](__cft__|__tn__|igsh|is_from_webapp|sender_device)[^&]*/g, ''); if (POST_RE.test(u) && !postMap.has(u)) postMap.set(u, {url: u, label: String(l.label || '').replace(/\s+/g, ' ').trim().slice(0, 80)}); });
+    (links || []).forEach((l) => { const u = String(l.url || '').split('#')[0].replace(/[?&](__cft__|__tn__|igsh|is_from_webapp|sender_device|set|type|ref)=[^&]*/g, '').replace(/\?&/, '?').replace(/[?&]$/, ''); if (POST_RE.test(u) && !postMap.has(u)) postMap.set(u, {url: u, label: String(l.label || '').replace(/\s+/g, ' ').trim().slice(0, 80)}); });
     const posts = [...postMap.values()].slice(0, 30);
     // página de una publicación o reel: su actividad sale de los datos de la página (TikTok, Instagram y Facebook
     // los incluyen aunque no los muestren como texto): me gusta, comentarios, compartidos, reproducciones, texto y fecha
