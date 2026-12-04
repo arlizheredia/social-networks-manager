@@ -143,14 +143,17 @@ function adsBody(m: CompModel) {
 function dynamicsBody(m: CompModel) {
   const S = m.socialStudy
   if (!S) return ''
-  const H = [`<p>Publicaciones y reels recientes de las cuentas de cada competidor en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} cuentas leídas), clasificados por su dinámica. Alcance: reproducciones o, si no las hay, interacciones.</p>`]
+  const H = [`<p>Publicaciones (fotos, textos y álbumes) y reels recientes de las cuentas de cada competidor y de otros negocios parecidos a ${esc(m.brand)} en Facebook, Instagram y TikTok (${S.sources.accounts ?? 0} publicaciones leídas), clasificadas por su dinámica. Se ordenan por <b>interacción visible</b>: reacciones + 2 × comentarios + 3 × compartidos, el dato público que tienen todos los formatos (el alcance real solo lo ve cada página).</p>`]
   if (!S.dynamics.length) {
     H.push(`<p class="muted">No se pudieron leer publicaciones de la competencia${S.error ? `: ${esc(S.error)}` : ''}. Se leen al actualizar el análisis con la búsqueda en Internet (extensión de Chrome y sesiones de Facebook, Instagram y TikTok abiertas en el navegador).</p>`)
     return H.join('\n')
   }
-  H.push(table(['Dinámica', 'Publicaciones', 'Alcance medio', 'Máximo', 'Ejemplo'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach),
+  H.push(table(['Dinámica', 'Publicaciones', 'Interacción media', 'Máxima', 'Ejemplo'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach),
     d.examples[0] ? { html: `${esc(d.examples[0].who)} (${esc(NET[d.examples[0].network])})${R.cite(d.examples[0].url, `Publicación de ${d.examples[0].who} en ${NET[d.examples[0].network]}`)}` } : '—'])))
+  if (S.formats && S.formats.length > 1) H.push(`<p><b>Por formato:</b> ${esc(S.formats.map((f) => `${f.label.toLowerCase()}, ${f.avg} de interacción media (${f.n})`).join('; '))}.</p>`)
   if (S.takeaways.length) H.push('<p><b>Lectura</b></p>', ul(S.takeaways))
+  if (S.referents?.length) H.push('<p><b>Referentes del sector</b> (negocios parecidos que venden solo por redes; no son competidores con ficha)</p>',
+    table(['Negocio', 'Red', 'Publicaciones leídas', 'Interacción media', 'Lo que mejor le funciona'], S.referents.map((r) => [{ html: esc(r.name) + R.cite(r.url, `${r.name} en ${NET[r.network]}`) }, NET[r.network], String(r.posts), String(r.avgEng), r.bestDynamic || '—'])))
   if (S.top.length) {
     // por competidor (primero el de la publicación con más impacto) y, dentro de cada uno, por red: Facebook,
     // Instagram y TikTok, de más a menos actividad
@@ -174,13 +177,29 @@ function dynamicsBody(m: CompModel) {
 function byCompetitorBody(m: CompModel) {
   const S = m.socialStudy
   if (!S?.byCompetitor.length) return ''
-  return [table(['Competidor', 'Redes y seguidores', 'Contenidos', 'Ofertas', 'Comunidad'], S.byCompetitor.map((c) => [
-    { html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) },
-    { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(p.followers.toLocaleString('es')) : ''}${R.cite(p.url, `Perfil de ${c.name} en ${NET[p.network]}`)}`).join('<br>') : 'Sin perfiles encontrados' },
-    { html: c.content.posts ? `${c.content.posts} publicaci${c.content.posts === 1 ? 'ón' : 'ones'}${c.content.bestDynamic ? `; le funciona mejor: ${esc(c.content.bestDynamic.label.toLowerCase())}` : c.content.dynamics.length ? `; ${esc(c.content.dynamics.slice(0, 2).map((x) => x.label.toLowerCase()).join(', '))}` : ''}${c.content.best ? `; la de más alcance${R.cite(c.content.best.url, `Publicación de ${c.name}`)}` : ''}` : c.profiles.length ? 'Sin publicaciones leídas' : '—' },
-    [c.offers.combos ? `${c.offers.combos} combos` : '', c.offers.promos.length ? `${c.offers.promos.length} promoción${c.offers.promos.length === 1 ? '' : 'es'} en redes` : '', c.offers.ads ? `${c.offers.ads} anuncio${c.offers.ads === 1 ? '' : 's'}` : '', c.offers.telegram ? 'Telegram' : ''].filter(Boolean).join(' · ') || '—',
-    c.community.comments ? `${c.community.comments} comentarios (${c.community.pos} a favor, ${c.community.neg} en contra, ${c.community.questions} preguntas); ${c.community.replies ? `responde (${c.community.replies})` : 'no responde'}` : '—',
-  ])), '<p class="muted">Ofertas: combos con precio en su sitio, promociones y sorteos en sus redes, anuncios activos y canal de Telegram. Comunidad: comentarios de clientes en sus publicaciones de tus seguimientos.</p>'].join('\n')
+  const n = (x: number) => x.toLocaleString('es')
+  return [table(['Competidor', 'Redes y seguidores', 'Contenidos', 'Ofertas', 'Comunidad'], S.byCompetitor.map((c) => {
+    const k = c.content, o = c.offers, cm = c.community
+    return [
+      { html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) },
+      { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(n(p.followers)) : ''}${R.cite(p.url, `Perfil de ${c.name} en ${NET[p.network]}`)}`).join('<br>') : 'Sin perfiles encontrados' },
+      { html: k.posts ? [
+        `${k.posts} publicaci${k.posts === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}`,
+        k.formats?.length ? esc(k.formats.map((f) => `${f.label.toLowerCase().replace(/ \(.*\)/, '')}: ${f.n}`).join(', ')) + (k.bestFormat ? `; rinden más los ${esc(k.bestFormat.toLowerCase().replace(/ \(.*\)/, ''))}` : '') : '',
+        k.bestDynamic ? `le funciona mejor: ${esc(k.bestDynamic.label.toLowerCase())}` : k.dynamics.length ? esc(k.dynamics.slice(0, 2).map((x) => x.label.toLowerCase()).join(', ')) : '',
+        k.best ? `la de más interacción${R.cite(k.best.url, `Publicación de ${c.name}`)}` : '',
+      ].filter(Boolean).join('<br>') : c.profiles.length ? 'Sin publicaciones leídas' : '—' },
+      { html: [
+        o.social ? (o.social.n ? `${o.social.n} de ${o.social.of} publicaciones con oferta${o.social.types.length ? ` (${esc(o.social.types.join(', '))})` : ''}${o.social.prices.length ? `<br>precios anunciados: ${esc(o.social.prices.join(', '))}` : ''}` : `sin ofertas en sus ${o.social.of} publicaciones leídas`) : '',
+        o.combos ? `${o.combos} combos en su sitio` : '', o.ads ? `${o.ads} anuncio${o.ads === 1 ? '' : 's'} activo${o.ads === 1 ? '' : 's'}` : '', o.telegram ? 'Telegram' : '',
+      ].filter(Boolean).join('<br>') || '—' },
+      { html: [
+        cm.avgEng != null ? `${n(cm.avgEng)} de interacción media` : '', cm.avgComments != null ? `${n(cm.avgComments)} comentarios por publicación` : '',
+        cm.per1k != null ? `${String(cm.per1k).replace('.', ',')} interacciones por cada 1 000 seguidores` : '',
+        cm.comments ? `en tus seguimientos: ${cm.comments} comentarios (${cm.pos} a favor, ${cm.neg} en contra, ${cm.questions} preguntas); ${cm.replies ? `la página responde (${cm.replies})` : 'la página no responde'}` : '',
+      ].filter(Boolean).join('<br>') || '—' },
+    ]
+  })), '<p class="muted">Contenidos y ofertas: de sus publicaciones y reels recientes en Facebook, Instagram y TikTok (la frecuencia es aproximada, por las fechas de lo leído). Ofertas: publicaciones con precio, descuento, envío gratis, sorteo o combo nuevo. Comunidad: interacción en sus propias publicaciones y, si sigues publicaciones suyas en Seguimientos, el tono de los comentarios y si la página responde.</p>'].join('\n')
 }
 /** Comparativo en terreno y digital (detalle, en los anexos). */
 function fieldDigitalAnnex(m: CompModel) {
@@ -214,6 +233,19 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
   if (!G) return m.proposals.length ? m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`).join('\n') : ''
   const H: string[] = [`<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ejemplos reales de la competencia en cada provincia y cómo adaptarlos.</p>`,
     h4('Mensaje central'), callout(`<p>${esc(G.message)}</p>`)]
+  // fechas y eventos próximos: las dinámicas van con el momento (Navidad, Fin de año, Día de las Madres…)
+  const SE = m.seasonal || []
+  if (SE.length) {
+    const day = (t: number) => new Date(t).toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' })
+    H.push(h4('Fechas y eventos próximos'), `<p>Fechas de los próximos 60 días en Cuba y en la diáspora, con el último día para pedir (según el plazo de entrega de ${esc(m.brand)}) e ideas con las dinámicas que mejor funcionan. Empieza a publicar desde la fecha indicada.</p>`,
+      table(['Fecha', 'Faltan', 'Publicar desde', 'Último día para pedir', 'Ideas', 'Lo que ya publica el sector'], SE.map((e) => [
+        { html: `<b>${esc(e.name)}</b><br>${esc(day(e.date))}` }, `${e.daysLeft} día${e.daysLeft === 1 ? '' : 's'}`, e.startAt <= Date.now() + 864e5 ? 'Ya' : day(e.startAt), e.orderBy ? day(e.orderBy) : '—',
+        { html: '<ul>' + e.ideas.map((x) => `<li>${esc(x)}</li>`).join('') + `</ul><span class="muted">Dinámicas: ${esc(e.dynamics.join(', ').toLowerCase())}</span>` },
+        { html: e.examples.length ? e.examples.map((x) => `${esc(x.who)} (${esc(NET[x.network] || x.network)})${x.metrics ? ` · ${esc(x.metrics)}` : ''}${citeRef(x.url, `Publicación de ${x.who}`)}<br>«${esc(x.text.slice(0, 90))}»`).join('<br>') : '<span class="muted">Aún no hay publicaciones sobre esta fecha</span>' },
+      ])))
+    const next = SE.find((e) => e.orderBy && e.daysLeft <= 35)
+    if (next) H.push(callout(`<p class="kicker">Próxima campaña</p><p class="big">${esc(next.name)} en ${next.daysLeft} días: último día para pedir el ${esc(day(next.orderBy!))}.</p>`))
+  }
   G.networks.forEach((n) => {
     H.push(h4(n.network), `<p><b>Objetivo:</b> ${esc(n.goal)} <b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
       table(['Provincia', 'Ejemplos de publicaciones y reels'], n.ideas.map((x) => [x.province, x.fromRivals?.length

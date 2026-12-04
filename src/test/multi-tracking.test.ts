@@ -39,7 +39,10 @@ describe('Informe por fecha de los comentarios', () => {
     const html = reportHtml(m)
     expect(html).toContain('Evolución por día')
     expect(html).toContain('(último día)')
-    expect(html).toMatch(/Comentarios positivos destacados<\/h2><h3>Post<\/h3>/)
+    expect(html).toMatch(/Comentarios positivos destacados<\/h2><h3>Post<sup class="ref"><a href="#ref-(\d+)">\[\1\]<\/a><\/sup><\/h3>/)
+    // referencias al final, como en el informe de la competencia: la publicación analizada, con su llamada
+    expect(html).toMatch(/<h2>Referencias<\/h2>/)
+    expect(html).toContain('<li id="ref-1"><a name="ref-1"></a>Publicación: Post. <a href="https://www.facebook.com/x/posts/1">https://www.facebook.com/x/posts/1</a></li>')
   })
 
   it('la fecha del comentario manda sobre la de extracción, y el periodo anterior dura lo mismo', () => {

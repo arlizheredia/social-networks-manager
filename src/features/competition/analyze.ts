@@ -16,7 +16,8 @@ import type { Comment } from '@/features/comments/types'
 import { aiAuto, generate } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { fullCompetitor, useCompetition, type BrandProfile, type Competitor } from './store'
-import { buildSocialStudy, DYN_TXT, DYNAMICS, influencerCollabs, metricsTxt, type InfluencerCollab, type SocialStudy } from './social'
+import { upcomingEvents, fmtDay } from './calendar'
+import { buildSocialStudy, engagementOf, engagementTxt, DYN_TXT, DYNAMICS, influencerCollabs, metricsTxt, type InfluencerCollab, type SocialStudy } from './social'
 import { useInfluencers } from './influencers'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
@@ -102,6 +103,8 @@ export interface CompModel {
   noPresence?: string[]
   /** Dinámicas en redes sociales del sector con más alcance y estudio de la competencia en contenidos, ofertas y comunidad. */
   socialStudy?: SocialStudy | null
+  /** Fechas y eventos próximos con ideas de publicaciones (y lo que publicó la competencia sobre esas fechas). */
+  seasonal?: { name: string; date: number; daysLeft: number; orderBy: number | null; startAt: number; dynamics: string[]; ideas: string[]; examples: { who: string; network: string; url: string; metrics: string; text: string }[] }[]
   /** Influencers que colaboran con la competencia (si se detectan). */
   influencerCollabs?: InfluencerCollab[]
   /** Fuentes de Internet de cada dato (sección «Referencias» y llamadas [n] del informe). */
@@ -494,6 +497,25 @@ export async function buildCompetitionModel(opts: {
   socialStudy?.recs.slice(0, 2).forEach((r) => { if (!R.includes(r)) R.push(r) })
   const collabs = influencerCollabs([...comps, ...pendingWeb], useInfluencers.getState().list, useCompetition.getState().socialPosts?.posts || [])
   if (collabs.length) R.push(`Antes de contactar a influencers, revisar con quién colaboran: ${collabs.length === 1 ? 'uno ya trabaja' : `${collabs.length} ya trabajan`} con la competencia (${[...new Set(collabs.map((x) => x.competitor))].slice(0, 3).join(', ')}); buscar perfiles sin vínculo o con exclusividad para ${brand}.`)
+  // fechas y eventos próximos (60 días): ideas acordes al momento y lo que ya publica el sector sobre esas fechas
+  const sectorPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil')
+  const seasonal = upcomingEvents(Date.now(), 60, bp.deliveryHours, brand).map((e) => ({
+    name: e.name, date: e.date, daysLeft: e.daysLeft, orderBy: e.orderBy, startAt: e.startAt, dynamics: e.dynamics.map((k) => DYN_TXT[k]), ideas: e.ideas,
+    examples: sectorPosts.filter((p) => e.words.test(normL(p.text))).sort((a, b) => engagementOf(b) - engagementOf(a)).slice(0, 3)
+      .map((p) => ({ who: p.who, network: p.network, url: p.url, metrics: engagementTxt(p), text: p.text.slice(0, 140) })),
+  }))
+  const nextGift = seasonal.find((e) => e.orderBy && e.daysLeft <= 35)
+  if (nextGift) {
+    const startTxt = nextGift.startAt <= Date.now() + 864e5 ? 'desde ya' : `desde el ${fmtDay(nextGift.startAt)}`
+    const idea = nextGift.ideas[0].replace(/ con fecha límite de pedido destacada \(«[^»]*»\)/, '').replace(/\.$/, '')
+    R.splice(1, 0, `Preparar la campaña de ${nextGift.name} (faltan ${nextGift.daysLeft} días): publicar ${startTxt} y anunciar como último día para pedir el ${fmtDay(nextGift.orderBy!)}. ${idea}.`)
+    S.push(`Se acerca ${nextGift.name} (en ${nextGift.daysLeft} días): es el momento de mayor demanda de envíos y conviene anunciar ya los combos de la fecha y el último día para pedir.`)
+  }
+  // calendario de la semana: si ya toca preparar una fecha, sus publicaciones entran en la semana
+  const now7 = seasonal.find((e) => e.startAt <= Date.now() + 7 * 864e5)
+  if (now7) regional.calendar = regional.calendar.map((c, i) => (i === 1 ? { ...c, network: 'Facebook + Instagram', content: `${now7.name}: ${now7.ideas[0]}` }
+    : i === 4 ? { ...c, content: `${now7.name}: ${now7.ideas[1] || 'oferta de la fecha con cuenta atrás'}` }
+      : i === 6 && now7.orderBy ? { ...c, network: 'Instagram + TikTok', content: `Cuenta atrás: último día para pedir para ${now7.name}, el ${fmtDay(now7.orderBy)}` } : c))
   // ejemplos de la propuesta de contenidos: reels y publicaciones reales de la competencia en cada red (primero los de
   // competidores presentes en la provincia, después los de más actividad), con cómo adaptarlos a la marca
   const rivalPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && p.reach > 0 && [...comps, ...pendingWeb].some((c) => c.name === p.who))
@@ -537,7 +559,7 @@ export async function buildCompetitionModel(opts: {
     siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
-    socialStudy, noPresence, influencerCollabs: collabs,
+    socialStudy, noPresence, influencerCollabs: collabs, seasonal,
     webRefs: webRefsOf(brand, bp, [...comps, ...pendingWeb], tracks.flatMap((t) => t.postIds)),
     aiUsed: false,
   }

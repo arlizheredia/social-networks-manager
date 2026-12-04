@@ -1,7 +1,7 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
 import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
-import type { SocialPost, SocialProfile } from './social'
+import type { SocialNet, SocialPost, SocialProfile } from './social'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { createStore, del, get, keys, set } from 'idb-keyval'
@@ -119,7 +119,7 @@ export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ 
 export const provKey = (ps: readonly string[]) => PROVINCES.filter((p) => ps.includes(p)).join('|')
 export const analysisName = (ps: readonly string[]) => (ps.length === PROVINCES.length ? 'Todo el oriente' : PROVINCES.filter((p) => ps.includes(p)).join(', '))
 
-interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number> }
+interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
 export const useCompetition = create<CompState>()(persist(() => ({
   analyses: [] as Analysis[],
   competitors: [] as Competitor[],
@@ -130,17 +130,19 @@ export const useCompetition = create<CompState>()(persist(() => ({
   confirmed: [] as string[],
   webSearch: true as boolean,
   // Biblioteca de anuncios de Meta: desactivada por defecto (se activa en Opciones de las actualizaciones)
-  adLibrary: false as boolean,
+  adLibrary: true as boolean,
   // canales de Telegram: desactivados por defecto (se activan en Opciones de las actualizaciones)
   telegram: false as boolean,
 }), {
-  name: 'snm.competition', version: 9, storage: lazyStorage(),
+  name: 'snm.competition', version: 10, storage: lazyStorage(),
   migrate: (p0, v) => {
-    const p = { analyses: [], ignored: [], webSearch: true, adLibrary: false, telegram: false, ...(p0 as object) } as unknown as CompState
+    const p = { analyses: [], ignored: [], webSearch: true, adLibrary: true, telegram: false, ...(p0 as object) } as unknown as CompState
     // los canales de Telegram pasan a estar desactivados por defecto (también en las copias guardadas antes)
     if (v < 8) p.telegram = false
     // y la Biblioteca de anuncios, también (una sola vez: después se respeta lo que elija el usuario)
     if (v < 9) p.adLibrary = false
+    // la Biblioteca de anuncios vuelve a estar activada por defecto (ofertas pagadas de la competencia; una sola vez)
+    if (v < 10) p.adLibrary = true
     // la periodicidad por defecto pasa a semanal: los análisis creados con el valor anterior (cada 2 semanas) se actualizan
     if (v < 7) p.analyses = (p.analyses || []).map((a) => (!a.every || a.every === '2weeks' ? { ...a, every: 'week' as const } : a))
     // antes el valor inicial era solo Santiago y Guantánamo: pasa a todo el oriente

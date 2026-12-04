@@ -4,6 +4,11 @@ import type { ReportModel } from './report'
 import type { Comment } from './types'
 import { ASPECTS } from './aspects'
 import { badge, callout, cover, kicker, kpiRow, pctOf, rep } from '@/lib/reportUi'
+import { refRegistry } from '@/lib/refs'
+
+/* Referencias del informe que se está generando: cada publicación citada lleva su llamada [n] a la lista final. */
+let R = refRegistry()
+const citePost = (url?: string, label = '') => (url ? R.cite(url, label ? `Publicación: ${label.replace(/\s+/g, ' ').trim().slice(0, 90)}` : 'Publicación') : '')
 
 const n = (x: number) => (x ?? 0).toLocaleString('es')
 /** Publicación o reel del comentario, como referencia (con enlace si se conoce). */
@@ -11,7 +16,7 @@ const postRef = (c: Comment) => {
   const l = (c._post || '').replace(/\s+/g, ' ').trim()
   if (!l) return ''
   const t = esc(l.length > 90 ? l.slice(0, 87).replace(/\s+\S*$/, '') + '…' : l)
-  return `<br><span class="muted">En: ${c._postUrl ? `<a href="${esc(c._postUrl)}">${t}</a>` : t}</span>`
+  return `<br><span class="muted">En: ${c._postUrl ? `<a href="${esc(c._postUrl)}">${t}</a>${citePost(c._postUrl, l)}` : t}</span>`
 }
 /**
  * Destacados agrupados por publicación o reel: nombre como subtítulo y su URL visible (sirve también impreso).
@@ -26,12 +31,13 @@ function byPost(list: Comment[]) {
   })
   if (groups.size === 1 && !list[0]?._post && !list[0]?._postUrl) return list.map((c) => quote(c, false)).join('')
   return [...groups.values()].map((g) =>
-    `<h3>${esc(g.label || 'Publicación')}</h3>${g.url ? `<p class="muted meta"><a href="${esc(g.url)}">${esc(g.url)}</a></p>` : ''}` + g.items.map((c) => quote(c, false)).join('')).join('')
+    `<h3>${esc(g.label || 'Publicación')}${citePost(g.url, g.label)}</h3>${g.url ? `<p class="muted meta"><a href="${esc(g.url)}">${esc(g.url)}</a></p>` : ''}` + g.items.map((c) => quote(c, false)).join('')).join('')
 }
 const quote = (c: Comment, ref = true) => `<blockquote>«${esc(c.text.length > 280 ? c.text.slice(0, 277) + '…' : c.text)}» — <b>${esc(c.authorName || 'Anónimo')}</b>${c.reactions ? ` <span class="muted">· ${n(c.reactions)} ${c.reactions === 1 ? 'reacción' : 'reacciones'}</span>` : ''}${ref ? postRef(c) : ''}</blockquote>`
 
 /** HTML del informe (se usa igual en pantalla, Word, PDF y página web). */
 export function reportHtml(m: ReportModel) {
+  R = refRegistry()
   const H: string[] = []
   // portada: título, periodo y cliente, autor y fecha; después, las cifras clave
   H.push(cover(`Informe de comentarios${m.focus ? ` sobre ${m.focus.name}` : ''}`, [`${m.period}${m.client ? ` · ${m.client}` : ''}`, m.author ? `Elaborado por ${m.author}` : '',
@@ -74,7 +80,7 @@ export function reportHtml(m: ReportModel) {
     H.push('<h2>Evolución por día</h2><p class="muted">Comentarios de cada día del periodo, del más reciente al más antiguo. Entre paréntesis, el cambio respecto al día anterior.</p><table><thead><tr><th>Día</th><th>Comentarios</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody>' +
       m.evolution.map((e) => `<tr><td>${e.base ? '<b>' : ''}${esc(e.name)}${e.base ? '</b> <span class="muted">(último día)</span>' : ''}</td><td>${n(e.total)}${d(e.dTotal, 'up')}</td><td>${n(e.pos)}${d(e.dPos, 'up')}</td><td>${n(e.neg)}${d(e.dNeg, 'down')}</td></tr>`).join('') + '</tbody></table>')
   }
-  if (m.posts.length > 1 || (m.posts[0] && m.posts[0].url)) H.push('<h2>Por publicación</h2><table><thead><tr><th>Publicación</th><th>Red</th><th>Comentarios</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody>' + m.posts.map((p) => `<tr><td>${p.url ? `<a href="${esc(p.url)}">${esc(p.label)}</a>` : esc(p.label)}</td><td>${esc(platName(p.platform))}</td><td>${n(p.total)}</td><td class="pos">${n(p.pos)}</td><td class="neg">${n(p.neg)} (${p.negPct} %)</td></tr>`).join('') + '</tbody></table>')
+  if (m.posts.length > 1 || (m.posts[0] && m.posts[0].url)) H.push('<h2>Por publicación</h2><table><thead><tr><th>Publicación</th><th>Red</th><th>Comentarios</th><th>Positivos</th><th>Negativos</th></tr></thead><tbody>' + m.posts.map((p) => `<tr><td>${p.url ? `<a href="${esc(p.url)}">${esc(p.label)}</a>${citePost(p.url, p.label)}` : esc(p.label)}</td><td>${esc(platName(p.platform))}</td><td>${n(p.total)}</td><td class="pos">${n(p.pos)}</td><td class="neg">${n(p.neg)} (${p.negPct} %)</td></tr>`).join('') + '</tbody></table>')
   if (m.topAuthors.length) H.push('<h2>Quién más comenta</h2><ol>' + m.topAuthors.map((a) => `<li>${esc(a.name)} — ${n(a.count)}</li>`).join('') + '</ol>')
   if (m.opinions.length) {
     // agrupadas: primero las positivas (+), luego las negativas (−) y al final las neutrales
@@ -90,6 +96,9 @@ export function reportHtml(m: ReportModel) {
   if (m.questions.length) H.push('<h2>Preguntas sin responder</h2>' + m.questions.map((c) => quote(c)).join(''))
   H.push('<h2>Conclusiones</h2><ul>' + m.conclusions.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>')
   H.push('<h2>Recomendaciones</h2>' + callout('<ol>' + m.recommendations.map((x) => `<li>${esc(x)}</li>`).join('') + '</ol>'))
+  // al final, todas las publicaciones analizadas (también las que no se citaron en el texto)
+  m.posts.forEach((p) => citePost(p.url, p.label))
+  H.push(R.section('Referencias', m.generatedAt))
   return rep(H.join('\n'))
 }
 

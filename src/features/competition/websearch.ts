@@ -13,7 +13,7 @@ import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePag
 import { combosOutsideEast, extractCombos, isFoodCombo, topProducts, type Combo } from './combos'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
-import { accountMatches, countOf, isSocialNet, SOCIAL_EXT_VERSION, feedUrl, pickActive, postFromPage, postNetwork, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
+import { accountMatches, isSocialNet, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
 import { newCompetitor, sharedLogos, useCompetition, type BrandProfile, type Competitor } from './store'
 
 /** Provincia con la que se abren las tiendas que piden la ubicación para mostrar productos (la primera del análisis). */
@@ -464,6 +464,43 @@ export async function researchOnWeb(opts: {
 }
 
 /**
+ * Referentes del sector: negocios parecidos a la marca (combos y comida a domicilio en las provincias del análisis)
+ * que venden solo por Facebook o Instagram. Se buscan con pocas búsquedas nuevas por vez (las de la última semana salen
+ * de lo guardado) y se guardan; en cada actualización se leen hasta 4, los que hace más tiempo que no se leen.
+ * No son competidores con ficha: solo enriquecen el estudio de dinámicas.
+ */
+async function findReferents(comps: Competitor[], step: (s: string, pct?: number) => void) {
+  const st = useCompetition.getState()
+  const provs = st.provinces.length ? st.provinces : PROVINCES
+  const all = provs.flatMap((p) => [`combos de comida a domicilio ${p} Cuba facebook`, `combos a domicilio ${p} Cuba instagram`])
+  const done = st.webQueries || {}
+  const pick = pickQueries(all, done, 2)
+  let found = st.socialRefs || []
+  if (pick.queries.length) {
+    step('Buscando negocios parecidos en Facebook e Instagram…', 26)
+    const r = await publisherCommandRetry('search', { queries: pick.queries, parallel: 1, delay: [2500, 5000], pages: 1 }, 6 * 60_000, (msg) => step(msg))
+    const hits = (r.results as SearchHit[]) || []
+    const ran = new Set(hits.map((h) => h.query))
+    const ownUrls = new Set(comps.flatMap((c) => (c.socials || []).map((p) => p.url.toLowerCase())))
+    hits.forEach((h) => {
+      const acc = profileLink(h.url) || profileFromPost(h.url)
+      if (!acc || acc.network === 'tiktok' || ownUrls.has(acc.url.toLowerCase()) || found.some((x) => x.url === acc.url)) return
+      if (comps.some((c) => accountMatches(c, acc.handle, h.title))) return
+      // solo negocios del sector: venden o envían combos o comida y hablan de Cuba
+      const sg = signals(`${h.title} ${h.snippet}`)
+      if (sg.sells < 2 || !sg.cuba) return
+      const name = (h.title.split(/\s[|·•–-]\s|\s\(@/)[0] || acc.handle).replace(/\s*\|\s*(Facebook|Instagram).*$/i, '').trim().slice(0, 60) || acc.handle
+      found = [...found, { network: acc.network, url: acc.url, handle: acc.handle, name, at: 0 }]
+    })
+    useCompetition.setState((s) => ({ socialRefs: found.slice(-12), webQueries: { ...(s.webQueries || {}), ...Object.fromEntries(pick.queries.filter((q) => ran.has(q) && !(done[q] && Date.now() - done[q] < 7 * 864e5)).map((q) => [q, Date.now()])) } }))
+  }
+  // los que hace más tiempo que no se leen
+  const chosen = [...found].sort((a, b) => a.at - b.at).slice(0, 4)
+  if (chosen.length) useCompetition.setState((s) => ({ socialRefs: (s.socialRefs || []).map((x) => (chosen.some((c) => c.url === x.url) ? { ...x, at: Date.now() } : x)) }))
+  return chosen
+}
+
+/**
  * Dinámicas en redes sociales de la competencia, competidor por competidor:
  *  1. sus cuentas: las que enlaza su sitio y, si faltan, las que se encuentran en Google y llevan su nombre;
  *  2. sus últimas publicaciones: la sección de reels o vídeos de cada cuenta (TikTok, Instagram y Facebook);
@@ -526,26 +563,40 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
       else if (!cur.socials.some((p) => p.url === acc.url)) { const k = cur.id + '|' + acc.network, l = spare.get(k) || []; if (!l.some((x) => x.url === acc.url)) spare.set(k, [...l, { ...acc, followers: null }]) }
     })
   }
+  // 2b. referentes del sector: negocios parecidos a la marca que solo venden por Facebook o Instagram (no tienen
+  //     sitio web y no son competidores con ficha): se estudian sus dinámicas. Unas pocas búsquedas nuevas por vez.
+  const refs = await findReferents(competitors, step)
   // 3. últimas publicaciones de cada cuenta (y sus seguidores)
-  const accounts = main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 30)
+  const accounts = [
+    ...main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 30),
+    ...refs.map((r) => ({ c: newCompetitor(r.name, { id: 'ref:' + r.url, status: 'pendiente' }) as Competitor, p: { network: r.network, url: r.url, handle: r.handle, followers: null } as SocialProfile })),
+  ]
   const posts: SocialPost[] = []
   if (accounts.length) {
     step(`Abriendo las últimas publicaciones de ${accounts.length} cuenta${accounts.length === 1 ? '' : 's'} de la competencia…`, 28)
     const { parseProfile } = await import('./influencers')
-    const picks: { c: Competitor; p: SocialProfile; url: string; label: string }[] = []
+    const picks: { c: Competitor; p: SocialProfile; url: string; label: string; ref?: boolean }[] = []
     const logoNet = new Map<string, string>()
     const before = new Map(competitors.map((c) => [c.id, { logo: c.logo, logoFrom: c.logoFrom }]))
     /** Abre la página de publicaciones de cada cuenta; devuelve las que hay que probar en su lugar (la siguiente candidata de las descartadas). */
     const readFeeds = async (list: { c: Competitor; p: SocialProfile }[]) => {
       const retry: { c: Competitor; p: SocialProfile }[] = []
       // (con la foto de perfil de cada cuenta en pequeño: es el logo del competidor)
-      const rs = await publisherCommandRetry('sites', { sites: list.map(({ p }, i) => ({ key: 'a' + i, urls: [feedUrl(p)], per: 1, render: 'force', wait: p.network === 'instagram' ? 6000 : 4500 })), perSite: 1, avatars: true }, 10 * 60_000, (msg) => step(msg))
-      const feeds = new Map(((rs.ok ? (rs.sites as { key: string; pages: (SitePage & { meta?: Record<string, string>; posts?: { url: string; label: string }[] })[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
+      // (reels y muro en Facebook e Instagram: las ofertas suelen ir en fotos y textos, no en reels)
+      const rs = await publisherCommandRetry('sites', { sites: list.map(({ p }, i) => { const urls = feedUrls(p); return { key: 'a' + i, urls, per: urls.length, render: 'force', wait: p.network === 'instagram' ? 6000 : 4500 } }), perSite: 2, avatars: true }, 12 * 60_000, (msg) => step(msg))
+      type FeedPage = SitePage & { meta?: Record<string, string>; posts?: { url: string; label: string }[] }
+      const feeds = new Map(((rs.ok ? (rs.sites as { key: string; pages: FeedPage[] }[]) : []) || []).filter((x) => x.pages.length).map((x) => [x.key, { ...x.pages[0], posts: x.pages.flatMap((pg) => pg.posts || []) } as FeedPage]))
       // seguidores de cada cuenta y, de sus últimas publicaciones, las de más actividad
       list.forEach(({ c, p }, i) => {
         const pg = feeds.get('a' + i)
         if (!pg) return
         const pr = parseProfile(p.network, pg as never)
+        // referente del sector: solo sus publicaciones (si es una cuenta activa y con público)
+        if (c.id.startsWith('ref:')) {
+          if (/(this account is private|esta cuenta es privada|cuenta privada)/i.test(String(pg.text || '').slice(0, 2000)) || (pr.followers != null && pr.followers < 300)) return
+          pickFromFeed(pg.posts || [], p.network, 4).forEach((l) => picks.push({ c, p, url: l.url, label: l.label, ref: true }))
+          return
+        }
         const cur = competitors.find((x) => x.id === c.id)!
         // una cuenta privada o casi sin seguidores no es la oficial del negocio (alguien usó su nombre): se descarta,
         // no se vuelve a asociar y se prueba la siguiente que encontró Google
@@ -562,7 +613,7 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
         const pic = (pg.meta as { avatarData?: string } | undefined)?.avatarData
         const rank = (n?: string) => (n === 'facebook' ? 0 : n === 'instagram' ? 1 : 2)
         if (pic?.startsWith('data:image') && (cur.logoFrom !== 'red' || rank(p.network) <= rank(logoNet.get(cur.id)))) { cur.logo = pic; cur.logoFrom = 'red'; logoNet.set(cur.id, p.network) }
-        pickActive((pg.posts || []).filter((l) => postNetwork(l.url) === p.network), opts.perAccount ?? 5).forEach((l) => picks.push({ c, p, url: l.url, label: l.label }))
+        pickFromFeed(pg.posts || [], p.network, opts.perAccount ?? (p.network === 'tiktok' ? 4 : 6)).forEach((l) => picks.push({ c, p, url: l.url, label: l.label }))
       })
       return retry
     }
@@ -575,21 +626,22 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
       const b = before.get(c.id)
       if (b?.logo && b.logoFrom !== 'red') { c.logo = b.logo; c.logoFrom = b.logoFrom } else { delete c.logo; delete c.logoFrom }
     })
-    // 4. cada publicación elegida: actividad, texto y fecha
-    // como mucho 10 reels por red, los de más actividad (y no más de 3 del mismo competidor): son los que se abren
+    // 4. cada publicación elegida: actividad, texto y fecha. Muestra repartida entre competidores (por turnos): en
+    //    Facebook e Instagram hasta 24 por red (5 de cada uno); en TikTok, 10 (3 de cada uno); los referentes, aparte
+    const CAP = { facebook: [24, 5], instagram: [24, 5], tiktok: [10, 3] } as const
     const todo = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => {
-      const byComp = new Map<string, number>()
-      return picks.filter((x) => x.p.network === net)
-        .map((x, i) => ({ x, i, n: countOf((x.label.match(/(\d[\d.,]*\s*(?:k|mil|m)?)\s*$/i) || [])[1] || '') }))
-        .sort((a, b) => (b.n ?? -1) - (a.n ?? -1) || a.i - b.i)
-        .filter(({ x }) => { const k = (byComp.get(x.c.id) || 0) + 1; byComp.set(x.c.id, k); return k <= 3 })
-        .slice(0, 10).map(({ x }) => x)
-    })
+      const [cap, each] = CAP[net]
+      const byComp = new Map<string, typeof picks>()
+      picks.filter((x) => x.p.network === net && !x.ref).forEach((x) => byComp.set(x.c.id, [...(byComp.get(x.c.id) || []), x]))
+      const out: typeof picks = []
+      for (let k = 0; k < each && out.length < cap; k++) for (const l of byComp.values()) { if (l[k] && out.length < cap) out.push(l[k]) }
+      return out
+    }).concat(picks.filter((x) => x.ref).slice(0, 12))
     if (todo.length) {
-      step(`Leyendo ${todo.length} publicaciones y reels con más actividad…`, 60)
+      step(`Leyendo ${todo.length} publicaciones y reels de la competencia y del sector…`, 60)
       const rp = await publisherCommandRetry('sites', { sites: todo.map((t, i) => ({ key: 'r' + i, urls: [t.url], per: 1, render: t.p.network === 'facebook' || t.p.network === 'instagram' ? 'force' : true, wait: 3500 })), perSite: 1 }, 12 * 60_000, (msg) => step(msg))
       const pages = new Map(((rp.ok ? (rp.sites as { key: string; pages: (SitePage & { meta?: Record<string, string> })[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
-      todo.forEach((t, i) => { const pg = pages.get('r' + i); if (pg) posts.push(postFromPage(t.c, t.p.network, t.url, pg, t.label)) })
+      todo.forEach((t, i) => { const pg = pages.get('r' + i); if (pg) posts.push({ ...postFromPage(t.c, t.p.network, t.url, pg, t.label), ...(t.ref ? { referent: true } : {}) }) })
     }
   }
   step('Redes sociales de la competencia revisadas', 100)
