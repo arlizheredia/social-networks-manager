@@ -35,6 +35,8 @@ const ONNX_DTYPE: Record<string, string> = {
 
 export interface AIState {
   checked: boolean
+  /** No se pudo comprobar si los modelos están (el almacenamiento del navegador dio error): no significa que falten. */
+  scanFailed?: boolean
   installed: boolean
   busy: boolean
   mode: '' | 'net' | 'file'
@@ -60,10 +62,11 @@ export async function scanCache() {
     const base = (m: string) => has(m, /\/tokenizer\.json(\?|$)/) && has(m, /\/config\.json(\?|$)/)
     types.llm = t(LLM_MODEL); types.sem = t(SEM_MODEL)
     const installed = base(LLM_MODEL) && types.llm.length > 0 && base(SEM_MODEL) && types.sem.length > 0
-    setAI({ checked: true, installed })
+    setAI({ checked: true, installed, scanFailed: false })
     return installed
-  } catch {
-    setAI({ checked: true })
+  } catch (e) {
+    console.error('[Social Networks Manager] No se pudo comprobar la IA en el almacenamiento del navegador:', e)
+    setAI({ checked: true, scanFailed: true })
     return useAI.getState().installed
   }
 }

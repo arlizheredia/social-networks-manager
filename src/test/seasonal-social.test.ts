@@ -112,7 +112,10 @@ describe('Publicaciones con más impacto: relativo a cada cuenta y de los últim
     const html = compHtml({ brand: 'Kanasta24', period: 'p', provinces: ['Holguín'], network: 'Facebook', generatedAt: new Date().toISOString(), summary: [], mainRec: '', threats: [], payEco: { zelle: [], byCompetitor: [], brandHasZelle: false }, prices: [], provinceRows: [],
       social: { total: 0, pos: 0, neg: 0, neu: 0, posPct: 0, negPct: 0, authors: [], themes: [], strong: [], improve: [], reading: [] }, coverageQs: [], evidence: [], proposals: [], recommendations: [], pending: [], conclusions: [], annexes: [], detected: [], sources: { tracks: [], comments: 0 }, socialStudy: S } as never)
     expect(html).toContain('Publicaciones y reels con más impacto por competidor</b> (últimos 30 días)')
-    expect(html).toContain('Frente a lo habitual')
+    // una ficha por publicación (no una tabla de columnas estrechas)
+    expect(html).toContain('<ul class="posts">')
+    expect(html).toMatch(/×\d+(,\d)? lo habitual<\/b>/)
+    expect(html).toContain('<b>Por qué funcionó:</b>')
     expect(html).toContain('Destacada')
     expect(html).not.toContain('Lo más reciente de cada competidor')
   })

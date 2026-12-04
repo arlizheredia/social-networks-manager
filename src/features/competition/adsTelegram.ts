@@ -21,7 +21,10 @@ export const adLibraryUrl = (q: string) =>
 
 export interface Ad { page: string; start: string; text: string }
 const ID_RE = /(?:ID de la biblioteca|Identificador de la biblioteca|Library ID)\s*:?\s*\d+/i
-const START_RE = /(?:Comenz[oó] a circular el|Empez[oó] a circular el|Started running on)\s+([^\n·]+)/i
+/** Desde cuándo circula: Meta lo escribe de varias formas según el idioma y la versión de la Biblioteca. */
+const START_RE = /(?:Comenz[oó] a circular(?:se)?|Empez[oó] a circular(?:se)?|En circulaci[oó]n desde|Circulando desde|Activo desde|Se (?:empez|comenz)[oó] a (?:publicar|mostrar|circular)|Started running(?: on)?|Running since|Active since)\s*(?:el|on|desde)?\s+([^\n·]+)/i
+/** Una fecha suelta en el anuncio («12 nov 2026», «Nov 12, 2026»), si no viene la frase. */
+const DATE_RE = /\b(\d{1,2}\s+(?:de\s+)?[a-záéíóú]{3,10}\.?\s+(?:de\s+)?\d{4}|[A-Z][a-z]{2,8}\.?\s+\d{1,2},?\s+\d{4})\b/
 const DETAILS_RE = /^(Ver detalles del anuncio|Ver los detalles del anuncio|See ad details|Ver detalles del resumen|See summary details)$/i
 const SPONSORED_RE = /^(Publicidad|Patrocinado|Sponsored)$/i
 
@@ -33,7 +36,7 @@ export function parseAdLibrary(text: string): { ads: Ad[]; total: number | null 
   const parts = t.split(ID_RE).slice(1)
   const ads: Ad[] = parts.map((chunk) => {
     const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean)
-    const start = (chunk.match(START_RE)?.[1] || '').trim()
+    const start = ((chunk.match(START_RE)?.[1] || '').trim() || (chunk.match(DATE_RE)?.[1] || '')).replace(/\s*[-–]\s*.*$/, '').trim()
     const di = lines.findIndex((l) => DETAILS_RE.test(l))
     const si = lines.findIndex((l) => SPONSORED_RE.test(l))
     const page = (si > 0 ? lines[si - 1] : di >= 0 ? lines[di + 1] : '') || ''

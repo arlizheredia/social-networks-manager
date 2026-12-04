@@ -47,8 +47,23 @@ export function priceRange(prices: CompModel['prices']) {
   })
   return [...g.values()]
 }
-/** Tabla del informe; «hl» marca las filas a destacar (la de la marca). */
-const table = (head: string[], rows: Cell[][], hl?: (i: number) => boolean) => `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr${hl?.(i) ? ' class="hl"' : ''}>${r.map((c) => `<td>${typeof c === 'string' ? esc(c) : c.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+/** Texto visible de una celda (para medir su largo). */
+const cellText = (c: Cell) => (typeof c === 'string' ? c : c.html.replace(/<[^>]+>/g, '')).trim()
+/**
+ * Tabla del informe; «hl» marca las filas a destacar (la de la marca). Las tablas anchas con texto largo (5 columnas o
+ * más, o 4 con celdas largas) se muestran como fichas, una por fila, con cada dato etiquetado: en columnas estrechas el
+ * texto quedaba apilado y no se leía. Las de datos cortos (números, puntuaciones) siguen siendo tabla.
+ */
+const table = (head: string[], rows: Cell[][], hl?: (i: number) => boolean) => {
+  const rest = rows.flatMap((r) => r.slice(1).map(cellText))
+  const avg = rest.length ? rest.reduce((a, t) => a + t.length, 0) / rest.length : 0
+  const long = rest.some((t) => t.length > 60)
+  if ((head.length >= 5 && (avg > 14 || long)) || (head.length === 4 && long && avg > 30)) {
+    return '<ul class="cards">' + rows.map((r, i) => `<li${hl?.(i) ? ' class="hl"' : ''}><p class="card-t">${typeof r[0] === 'string' ? esc(r[0]) : r[0].html}</p>`
+      + r.slice(1).map((c, k) => (cellText(c) && cellText(c) !== '—' ? `<p class="card-r"><span class="card-k">${esc(head[k + 1])}:</span> ${typeof c === 'string' ? esc(c) : c.html}</p>` : '')).join('') + '</li>').join('') + '</ul>'
+  }
+  return `<table><thead><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr${hl?.(i) ? ' class="hl"' : ''}>${r.map((c) => `<td>${typeof c === 'string' ? esc(c) : c.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+}
 /** De dónde salió un combo: la página del sitio (enlace) o un precio guardado en la ficha. */
 const comboSource = (url: string) => (/^https?:\/\//.test(url || '') ? { html: R.cite(url, 'Página de combos') + ` <a href="${esc(url)}">${esc(url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` } : 'Precio guardado en la ficha')
 const NET: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
@@ -64,9 +79,11 @@ function comparisonBody(m: CompModel) {
   const rows = m.comparison || []
   if (rows.length < 2) return ''
   const H = [`<p>${esc(m.brand)} frente a cada competidor, con los datos de su sitio, de Google y de los comentarios. «—»: dato no encontrado.</p>`,
-    table(['', 'Provincias', 'Pagos', 'Zelle', 'Entrega', 'Combo desde', 'Reseñas', 'Combos públicos'], rows.map((r) => [
+    table(['', 'Provincias', 'Pagos', 'Zelle', 'Entrega', 'Combo desde', 'Reseñas', 'Combos leídos'], rows.map((r) => [
       nameCell(r.kind === 'marca' ? `${r.name} (marca)` : r.name, r.kind === 'por confirmar' ? ' (sin confirmar)' : ''), r.provinces ? `${r.provinces} de ${m.provinces.length}` : '—', r.payments.length ? r.payments.join(', ') : '—', yesNo(r.zelle), r.hours ? hrs(r.hours) : '—',
-      r.minPrice ? `${r.minPrice.value} ${r.minPrice.currency}` : '—', r.rating != null ? `${r.rating}/5` : '—', yesNo(r.publicPrices),
+      r.minPrice ? `${r.minPrice.value} ${r.minPrice.currency}` : '—', r.rating != null ? `${r.rating}/5` : '—',
+      // cuántos combos con precio se leyeron (antes solo «Sí/No»); los informes anteriores sin el dato, como antes
+      r.combosRead != null ? (r.combosRead ? String(r.combosRead) : { html: '<span class="neg">0</span>' }) : yesNo(r.publicPrices),
     ]), (i) => rows[i].kind === 'marca')]
   if (m.payEco.zelle.length) H.push(`<p><b>Pagos:</b> ${m.payEco.zelle.length > 1 ? 'operar con Zelle es el estándar del mercado, no una ventaja' : 'Zelle aparece en la competencia directa'} (${esc(join(m.payEco.zelle))}).${m.payEco.brandHasZelle ? '' : ` ${esc(m.brand)} no lo comunica: queda fuera del primer filtro de decisión.`}</p>`)
   return H.join('\n')
@@ -134,7 +151,7 @@ function adsBody(m: CompModel) {
   if (!m.adsTg?.ads.length && !m.adsTg?.telegram.length) return ''
   const H: string[] = []
   if (m.adsTg.ads.length) H.push('<p>Anuncios activos en Facebook e Instagram (Biblioteca de anuncios de Meta): quién invierte ahora en captar clientes y con qué ofertas.</p>',
-    table(['Competidor', 'Anuncios activos', 'Desde', 'Oferta anunciada'], m.adsTg.ads.map((a) => [{ html: esc(a.name) + R.citeAll(m.webRefs?.competitors.find((c) => c.name === a.name)?.urls.filter((u) => /facebook\.com\/ads/.test(u.url))) }, String(a.active), a.since || '—', a.prices || a.sample.slice(0, 140) || '—'])))
+    table(['Competidor', 'Anuncios activos', 'Circulando desde', 'Oferta anunciada'], m.adsTg.ads.map((a) => [{ html: esc(a.name) + R.citeAll(m.webRefs?.competitors.find((c) => c.name === a.name)?.urls.filter((u) => /facebook\.com\/ads/.test(u.url))) }, String(a.active), a.since || '—', a.prices || a.sample.slice(0, 140) || '—'])))
   if (m.adsTg.telegram.length) H.push('<p>Canales públicos de Telegram con catálogo y precios.</p>',
     table(['Competidor', 'Canal', 'Combos publicados', 'Precios'], m.adsTg.telegram.map((t) => [t.name, { html: esc(t.channel) + R.cite(t.url, `Canal de Telegram de ${t.name}: ${t.channel}`) }, String(t.combos || '—'), t.prices || '—'])))
   return H.join('\n')
@@ -166,13 +183,11 @@ function dynamicsBody(m: CompModel) {
       const r = c.content.recent
       H.push(`<p class="lead"><b>${esc(c.name)}</b>${pendTag(c.pending)}${citeComp(c.name)}${r?.n ? ` <span class="muted">· ${r.n} publicaci${r.n === 1 ? 'ón analizada' : 'ones analizadas'}${r.since ? ` desde el ${esc(day(r.since))}` : ''}</span>` : ''}</p>`,
         c.content.lesson ? `<p>${esc(c.content.lesson)}</p>` : '',
-        table(['Publicación', 'Interacción', 'Frente a lo habitual', 'Por qué funcionó', 'Texto'], c.content.highlights!.map((h) => [
-          `${day(h.postedAt)} · ${NET[h.network]} · ${h.format === 'reel' ? 'reel o vídeo' : 'publicación'}`,
-          h.metrics || String(h.engagement),
-          { html: `${esc(x(h.ratio))}${(h.ratio ?? 0) >= 2 ? ' ' + badge('Destacada', 'good') : ''}${h.per1k != null ? `<br><span class="muted">${esc(String(h.per1k).replace('.', ','))} por cada 1 000 seguidores</span>` : ''}` },
-          [h.why.join(', '), h.dynamics.length ? `(${h.dynamics.join(', ').toLowerCase()})` : ''].filter(Boolean).join(' ') || '—',
-          { html: `${h.text ? `«${esc(h.text.slice(0, 90))}${h.text.length > 90 ? '…' : ''}»` : '<span class="muted">Sin texto (no se pudo leer su descripción)</span>'}<br>${postLink(h.url)}` },
-        ])))
+        // una ficha por publicación (antes una tabla de cinco columnas estrechas, difícil de leer)
+        '<ul class="posts">' + c.content.highlights!.map((h) => `<li><p class="lead"><b>${esc(day(h.postedAt))} · ${esc(NET[h.network])} · ${h.format === 'reel' ? 'reel o vídeo' : 'publicación'}</b>${(h.ratio ?? 0) >= 2 ? ' ' + badge('Destacada', 'good') : ''}</p>`
+          + `<p>${esc(h.metrics || String(h.engagement))}${h.ratio != null ? ` · <b>${esc(x(h.ratio))} lo habitual</b>` : ''}${h.per1k != null ? ` · ${esc(String(h.per1k).replace('.', ','))} por cada 1 000 seguidores` : ''}</p>`
+          + (h.why.length ? `<p><b>Por qué funcionó:</b> ${esc(h.why.join(', '))}</p>` : '')
+          + `<p>${h.text ? `«${esc(h.text.slice(0, 160))}${h.text.length > 160 ? '…' : ''}»` : '<span class="muted">Sin texto (no se pudo leer su descripción)</span>'} · ${postLink(h.url)}</p></li>`).join('') + '</ul>')
     })
   } else {
     if (S.top.length) {

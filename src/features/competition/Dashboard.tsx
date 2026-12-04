@@ -326,7 +326,7 @@ export function CompDashboard({ m }: { m: CompModel }) {
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel title="Mapa de posicionamiento" sub="Precio del combo de entrada frente al plazo de entrega" className="lg:col-span-2" tableFirst
-          table={{ head: ['Marca / competidor', 'Combo de entrada', 'Entrega', 'Provincias', 'Amenaza'], rows: rows.filter((r) => r.minPrice || r.hours).map((r) => [r.name, r.minPrice ? usd(r.minPrice.value) : '—', r.hours ? hrs(r.hours) : '—', r.provinces, r.threat ?? '—']) }}>
+          table={{ head: ['Marca / competidor', 'Combo de entrada', 'Entrega', 'Provincias', 'Amenaza'], rows: rows.filter((r) => r.minPrice || r.hours).map((r) => [r.name, r.minPrice ? (r.minPrice.currency === 'USD' ? usd(r.minPrice.value) : `${r.minPrice.value} ${r.minPrice.currency}`) : '—', r.hours ? hrs(r.hours) : '—', r.provinces, r.threat ?? '—']) }}>
           <PositionMap rows={rows} />
         </Panel>
         {!!C?.ladder?.length && (

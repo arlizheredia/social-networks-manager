@@ -177,3 +177,20 @@ describe('Competidores sin confirmar en el informe', () => {
     expect(html).not.toMatch(/\(por confirmar\)/)
   })
 })
+
+describe('Comparativa: combo desde y combos leídos', () => {
+  it('sin precios en dólares, el combo más barato en su moneda; y cuántos combos se leyeron', async () => {
+    const { compHtml } = await import('@/features/competition/html')
+    const combo = (name: string, price: number, currency: string) => ({ name, price, currency, weightLb: null, items: [], perLb: null, bestSeller: false, url: 'https://esencialpack.com/combos' })
+    const bp = { coverage: { Holguín: '14 municipios' }, payments: [], deliveryHours: 0, publicPrices: false, reviews: '' }
+    const m = await buildCompetitionModel({ from: '2026-11-14', to: '2026-11-20', provinces: ['Holguín'], tids: [], brandProfile: bp, competitors: [
+      newCompetitor('Esencial Pack', { status: 'confirmado', provinces: ['Holguín'], combos: [combo('Combo cárnico', 77.69, 'EUR'), combo('Combo básico', 45.5, 'EUR')] as never }),
+    ] })
+    const r = m.comparison!.find((x) => x.name === 'Esencial Pack')!
+    expect(r.minPrice).toMatchObject({ value: 45.5, currency: 'EUR' })
+    expect(r.combosRead).toBe(2)
+    const html = compHtml(m)
+    expect(html).toContain('<th>Combos leídos</th>')
+    expect(html).toContain('45.5 EUR')
+  })
+})

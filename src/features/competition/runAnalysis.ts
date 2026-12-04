@@ -160,7 +160,7 @@ export function useAnalysisScheduler() {
  * Versión de la estructura del informe: al cambiarla (secciones nuevas, criterios…), los informes guardados se
  * recrean solos al abrirlos.
  */
-export const REPORT_V = 7
+export const REPORT_V = 8
 /** Informes que se están recreando (id → true), para mostrarlo en la vista. */
 export const useRecreating = create<Record<string, boolean>>(() => ({}))
 /** Huella de los datos con que se recrea: fichas de competidores, descartados, marca y redes leídas. */

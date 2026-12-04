@@ -165,6 +165,36 @@ export function comboPagesOf(ps: SitePage[], site = '') {
     return /combo|oferta|paquete|jaba|canasta|cesta|kit/i.test(path) || extractCombos(p.title + '\n' + p.text, p.url).length >= 2
   }).map((p) => p.url.split('#')[0])
 }
+/**
+ * Direcciones habituales de la página de combos en las tiendas de envíos a Cuba (WordPress/WooCommerce, Shopify,
+ * Odoo…): se prueban cuando la portada no enlaza la página de combos (menús que se pintan con JavaScript).
+ */
+export const COMBO_PATHS = ['/combos/', '/combos-comida-cuba/', '/combos-comida/', '/combos-alimentos/', '/combos-de-comida/', '/combos-cuba/', '/categoria-producto/combos/', '/product-category/combos/', '/collections/combos', '/shop/category/combos', '/tienda/combos/']
+/** ¿Una página probada es de verdad una página de combos? (con combos con precio y no un «no encontrada») */
+export const isComboPage = (p: Pick<SitePage, 'url' | 'title' | 'text'>) => {
+  const t = (p.title + '\n' + p.text).slice(0, 20000)
+  if (/(p[aá]gina no encontrada|page not found|\b404\b|no se encontr[oó] (la p[aá]gina|nada)|nothing (was )?found)/i.test(t.slice(0, 3000))) return false
+  return /combo/i.test(t) && (extractCombos(t, p.url).length >= 1 || pricedItems(t).length >= 2)
+}
+/**
+ * Prueba en el sitio de cada competidor sin páginas de combos conocidas las direcciones habituales (una vez al mes) y
+ * devuelve las que tienen combos: así se encuentran aunque la portada no las enlace.
+ */
+async function probeComboPages(list: Competitor[], step: (s: string, pct?: number) => void): Promise<Map<string, string[]>> {
+  const todo = list.filter((c) => /^https?:/.test(c.url || '') && !(c.catalogUrls || []).length && !(c.combos || []).length && Date.now() - (c.combosProbedAt || 0) > 30 * 864e5).slice(0, 8)
+  const found = new Map<string, string[]>()
+  if (!todo.length) return found
+  step(`Buscando la página de combos en el sitio de ${todo.length} competidor${todo.length === 1 ? '' : 'es'}…`, 52)
+  const sites = todo.flatMap((c) => { const o = new URL(c.url).origin; return COMBO_PATHS.map((path, i) => ({ key: `p:${c.id}:${i}`, urls: [o + path], per: 1 })) })
+  const rs = await publisherCommandRetry('sites', { sites, perSite: 1 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
+  const got = (rs?.ok ? (rs.sites as { key: string; pages: SitePage[] }[]) : []) || []
+  todo.forEach((c) => {
+    const pages = got.filter((x) => x.key.startsWith(`p:${c.id}:`)).flatMap((x) => x.pages || []).filter(isComboPage)
+    found.set(c.id, [...new Set(pages.map((p) => p.url))].slice(0, 2))
+  })
+  return found
+}
+
 /** Páginas de combos de la ficha: primero las que indicó el usuario, después las encontradas (como mucho 5). */
 export function mergeCatalog(c: Pick<Competitor, 'catalogUrls' | 'manual'>, found: string[]) {
   const key = (u: string) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').toLowerCase()
@@ -179,7 +209,11 @@ const siteLogo = (c: Pick<Competitor, 'logo' | 'logoFrom'>, ps: SitePage[]) => {
   return /^https?:\/\//.test(icon || '') ? { logo: icon, logoFrom: 'sitio' as const } : {}
 }
 /** Direcciones que se leen de su sitio: la portada primero (es la que se mide), después sus páginas de combos. */
-const siteSeeds = (c: Pick<Competitor, 'url' | 'catalogUrls'>) => [...new Set([c.url, ...(c.catalogUrls || [])].filter((u): u is string => !!u && /^https?:/.test(u)))]
+/** Páginas de preguntas frecuentes o de formas de pago entre las leídas (para leerlas siempre). */
+const FAQ_RE = /pregunta|faq|frecuente|formas?-de-pago|metodos?-de-pago|como-comprar|como-pagar/i
+export const infoPagesOf = (ps: SitePage[], prev: string[] = []) => [...new Set([...prev, ...ps.map((p) => p.url).filter((u) => FAQ_RE.test(u))])].slice(0, 3)
+/** Lo que se lee de su sitio: portada, páginas de combos y su página de preguntas frecuentes o formas de pago. */
+const siteSeeds = (c: Pick<Competitor, 'url' | 'catalogUrls' | 'infoUrls'>) => [...new Set([c.url, ...(c.catalogUrls || []), ...(c.infoUrls || []).slice(0, 1)].filter((u): u is string => !!u && /^https?:/.test(u)))]
 
 /** Mezcla en la ficha lo encontrado en Google (resultados) y en su sitio (páginas), sin tocar lo corregido a mano. */
 export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Competitor {
@@ -193,6 +227,7 @@ export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Comp
     ...c,
     // sus páginas de combos: las indicadas por el usuario y las encontradas en su sitio
     catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)),
+    infoUrls: infoPagesOf(ps, c.infoUrls),
     ...siteLogo(c, ps),
     // sus redes sociales: los enlaces de su sitio y de su ficha
     socials: siteProfiles({ ...c, socials: profilesFrom(c.refUrls || [], c.socials || []) }, ps.flatMap((p) => p.social || [])), ...(ps.length ? { socialSiteAt: Date.now() } : {}),
@@ -280,11 +315,18 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   // Google no lo devolvió: se prueban los dominios con su nombre (labodegadelchago.com…)
   if (!url) { const own = await findOwnSite(c, step); if (own) url = own.url }
   let ps: SitePage[] = []
+  // sin página de combos conocida: se prueban las direcciones habituales de su sitio
+  let catalogUrls = c.catalogUrls
+  if (url && !(catalogUrls || []).length && !refs.some((u) => /combo/i.test(u))) {
+    const pr = await probeComboPages([{ ...c, url, combosProbedAt: 0 }], step).catch(() => null)
+    const f = pr?.get(c.id) || []
+    if (f.length) catalogUrls = f
+  }
   // primero las referencias (tal cual, incluidas páginas de Facebook o dinámicas: se abren en una pestaña), luego su sitio
   const sites = [
     ...(refs.length ? [{ key: 'ref', urls: refs.slice(0, 6), per: Math.min(8, refs.length + 2), render: true }] : []),
     // su sitio: la portada, sus páginas de combos (las indicadas y las encontradas antes) y las páginas de los resultados
-    ...(url ? [{ key: 'site', urls: [...new Set([...siteSeeds({ url, catalogUrls: c.catalogUrls }), ...hs.filter((h) => rootDomain(host(h.url)) === rootDomain(host(url))).map((h) => h.url)])].slice(0, 6), per: 6 }] : []),
+    ...(url ? [{ key: 'site', urls: [...new Set([...siteSeeds({ url, catalogUrls, infoUrls: c.infoUrls }), ...hs.filter((h) => rootDomain(host(h.url)) === rootDomain(host(url))).map((h) => h.url)])].slice(0, 6), per: 6 }] : []),
   ]
   if (sites.length) {
     step(refs.length ? `Leyendo las direcciones de referencia de ${c.name}…` : `Leyendo el sitio de ${c.name}…`, 60)
@@ -293,7 +335,7 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   }
   step('Actualizando la ficha…', 95)
   const site = siteAuditOf(ps, [url])
-  const competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url }, hs, ps), ...(site ? { site } : {}) } : c
+  const competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url, catalogUrls, combosProbedAt: catalogUrls !== c.catalogUrls ? Date.now() : c.combosProbedAt }, hs, ps), ...(site ? { site } : {}) } : c
   return { competitor, hits: hs.length, pages: ps.length, error: r.ok ? (hs.length || ps.length ? '' : 'El buscador no devolvió resultados sobre este competidor.') : String(r.error || 'No se pudo buscar en Google.') }
 }
 
@@ -391,12 +433,19 @@ export async function researchOnWeb(opts: {
   if (attach.size) opts = { ...opts, competitors: opts.competitors.map((x) => (attach.has(x.id) ? { ...x, url: attach.get(x.id)! } : x)) }
   const fresh = cands.filter((c) => !known.has(c.domain) && !owner(c)).slice(0, opts.maxNew ?? 15)
   // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
-  const withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
+  let withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
+  // sin página de combos conocida: se prueban las direcciones habituales (…/combos/, …/combos-comida-cuba/…)
+  const probed = await probeComboPages(withSite, step).catch(() => new Map<string, string[]>())
+  if (probed.size) {
+    const upd = (c: Competitor) => (probed.has(c.id) ? { ...c, combosProbedAt: Date.now(), catalogUrls: mergeCatalog(c, probed.get(c.id)!) } : c)
+    opts = { ...opts, competitors: opts.competitors.map(upd) }
+    withSite = withSite.map(upd)
+  }
   const sites = [
     ...(brandOrigins.length || opts.brandProfile.catalogUrls?.length ? [{ key: 'brand', urls: [...brandOrigins.slice(0, 2), ...(opts.brandProfile.catalogUrls || []).slice(0, 4)], per: 8 }] : []),
     ...fresh.map((c) => ({ key: c.domain, urls: [c.url], per: 1 })),
     // los confirmados con sitio: su portada y sus páginas de combos (la extensión sigue primero los enlaces de combos)
-    ...withSite.map((c) => ({ key: 'id:' + c.id, urls: siteSeeds(c), per: 3 })),
+    ...withSite.map((c) => ({ key: 'id:' + c.id, urls: siteSeeds(c), per: 4 })),
   ]
   let pages = new Map<string, SitePage[]>()
   if (sites.length) {
@@ -441,7 +490,7 @@ export async function researchOnWeb(opts: {
       prices: [], coverage: Object.entries(p.coverage).map(([k, x]) => `${k}: ${x}`).join('; '), reputation: p.reviews ? `Reseñas: ${p.reviews}` : '',
       model: v.why, source: 'web', status: 'pendiente', detectedAt: Date.now(), lastSeen: Date.now(), mentions: 0,
       combos: combosOf(ps.length ? ps : c.hits.map((h) => ({ url: h.url, title: h.title, text: h.snippet }))), site: siteAuditOf(ps, [c.url]),
-      web: { query: c.hits[0]?.query || '', snippet: c.hits[0]?.snippet || '', evidence: p.evidence }, socials: siteProfiles({ name: c.name, aliases: [], url: c.url }, ps.flatMap((x) => x.social || [])), catalogUrls: comboPagesOf(ps, c.url).slice(0, 5), ...siteLogo({}, ps),
+      web: { query: c.hits[0]?.query || '', snippet: c.hits[0]?.snippet || '', evidence: p.evidence }, socials: siteProfiles({ name: c.name, aliases: [], url: c.url }, ps.flatMap((x) => x.social || [])), catalogUrls: comboPagesOf(ps, c.url).slice(0, 5), infoUrls: infoPagesOf(ps), ...siteLogo({}, ps),
     }))
     found.push(v.name)
   }
@@ -453,7 +502,7 @@ export async function researchOnWeb(opts: {
       payments: man.has('payments') ? c.payments : [...new Set([...c.payments, ...p.payments])],
       deliveryHours: man.has('deliveryHours') || !p.deliveryHours ? c.deliveryHours : p.deliveryHours, lastSeen: Date.now(), site: siteAuditOf(ps, [c.url]) || c.site || null, socials: siteProfiles(c, ps.flatMap((x) => x.social || [])),
       // sus páginas de combos y sus combos (rehechos con lo leído; lo corregido a mano se respeta)
-      catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), ...siteLogo(c, ps),
+      catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), infoUrls: infoPagesOf(ps, c.infoUrls), ...siteLogo(c, ps),
       ...(man.has('combos') || !combosOf(ps).length ? {} : { combos: combosOf(ps) }) }
     refreshed.push(c.name)
   })

@@ -45,6 +45,13 @@ const CSS = (mono: boolean) => `
   span.badge { font-size: 9pt; padding: 1pt 6pt; border-radius: 8pt; white-space: nowrap; background: ${mono ? '#fff' : '#d3e3fd'}; color: ${mono ? '#000' : '#041e49'}; ${mono ? 'border: 1px solid #000;' : ''} }
   span.badge.bad { background: ${mono ? '#fff' : '#f9dedc'}; color: ${mono ? '#000' : '#8c1d18'}; } span.badge.warn { background: ${mono ? '#fff' : '#ffefc2'}; color: ${mono ? '#000' : '#5c4300'}; } span.badge.good { background: ${mono ? '#fff' : '#c4eed0'}; color: ${mono ? '#000' : '#0a3818'}; }
   .rep th { background: ${mono ? '#fff' : '#0b57d0'}; color: ${mono ? '#000' : '#fff'}; } .rep tr.hl td { background: ${mono ? '#fff' : '#eef3fd'}; }
+  /* fichas (tablas anchas con texto largo: una ficha por fila) y tablas más legibles */
+  ul.cards { list-style: none; padding-left: 0; margin: 6pt 0 12pt; }
+  ul.cards li { margin: 0 0 8pt; padding: 6pt 10pt; border-left: 3pt solid ${mono ? '#000' : '#a8c7fa'}; background: ${mono ? '#fff' : '#f6f8fc'}; }
+  ul.cards li.hl { border-left-color: ${mono ? '#000' : '#0b57d0'}; }
+  p.card-t { font-weight: bold; margin: 0 0 3pt; } p.card-r { margin: 0 0 2pt; font-size: 11pt; } span.card-k { color: ${mono ? '#000' : '#5f6368'}; }
+  ul.posts { padding-left: 16pt; } ul.posts li { margin-bottom: 8pt; } ul.posts li p { margin: 0 0 2pt; }
+  .rep th, .rep td { font-size: 10.5pt; line-height: 1.3; }
   .rep h2, .rep p.h2 { border-bottom: 2pt solid ${mono ? '#000' : '#0b57d0'}; }
   blockquote { margin-top: 4pt; margin-right: 0; margin-bottom: 8pt; margin-left: 0; padding-top: 4pt; padding-bottom: 4pt; padding-left: 10pt; padding-right: 10pt; border-left: 3px solid #c4c7c5; }
 `

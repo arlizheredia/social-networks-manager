@@ -6,10 +6,10 @@ import { AIDialog } from './AIDialog'
 
 /** Estado de la IA única de la app, siempre visible en la barra superior. */
 export function AIStatusChip() {
-  const { installed, busy, pct, task, checked } = useAI()
+  const { installed, busy, pct, task, checked, scanFailed } = useAI()
   const [open, setOpen] = useState(false)
   if (!checked) return null
-  const label = busy ? `Instalando IA ${pct} %` : task ? `${task.label}${task.pct != null ? ` ${task.pct} %` : '…'}` : installed ? 'IA lista' : 'Instalar IA'
+  const label = busy ? `Instalando IA ${pct} %` : task ? `${task.label}${task.pct != null ? ` ${task.pct} %` : '…'}` : installed ? 'IA lista' : scanFailed ? 'IA: no se pudo comprobar' : 'Instalar IA'
   return (
     <>
       <button

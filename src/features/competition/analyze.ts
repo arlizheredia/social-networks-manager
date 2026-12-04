@@ -55,6 +55,8 @@ export interface CompRow {
   name: string; kind: 'marca' | 'competidor' | 'por confirmar'
   threat: number | null; provinces: number; payments: string[]; zelle: boolean; hours: number
   minPrice: { value: number; currency: string; product: string } | null; rating: number | null; publicPrices: boolean
+  /** Combos con precio leídos de su sitio (de los que entregan en la región). */
+  combosRead?: number
   /** Provincias con presencia (para la matriz del panel). */
   provList?: Province[]
 }
@@ -394,12 +396,16 @@ export async function buildCompetitionModel(opts: {
   if (!comps.length) pending.push('No se detectó competencia en los comentarios del periodo: añade a un seguimiento publicaciones de la competencia para que la IA cree sus fichas.')
 
   /* ---------- 9. Comparativa, resumen y conclusiones ---------- */
-  const minP = (ps: { price: number; currency: string; product: string }[]) => { const u = ps.filter((p) => p.currency === 'USD' && p.price >= 10); return u.length ? u.reduce((a, b) => (b.price < a.price ? b : a)) : null }
+  // el más barato en dólares; si no tiene precios en dólares, el más barato en su moneda (euros…): antes salía «—»
+  const minP = (ps: { price: number; currency: string; product: string }[]) => {
+    const ok = ps.filter((p) => p.price >= 10), u = ok.filter((p) => p.currency === 'USD'), l = u.length ? u : ok
+    return l.length ? l.reduce((a, b) => (b.price < a.price ? b : a)) : null
+  }
   const asP = (l?: Combo[]) => (l || []).map((x) => ({ price: x.price, currency: x.currency, product: x.name }))
-  const rowOf = (c: Competitor, kind: CompRow['kind']): CompRow => { const t = scoreOf(c), mp = minP([...c.prices.filter((x) => isProductName(x.product)), ...asP(c.combos)]); return { name: c.name, kind, threat: t.score, provinces: t.provinces.length || c.provinces.filter((x) => provs.includes(x)).length, payments: t.payments, zelle: t.payments.includes('Zelle'), hours: c.deliveryHours || 0, minPrice: mp ? { value: mp.price, currency: mp.currency, product: mp.product } : null, rating: c.rating, publicPrices: c.prices.length + (c.combos?.length || 0) >= 2, provList: (t.provinces.length ? t.provinces : c.provinces.filter((x) => provs.includes(x))) } }
+  const rowOf = (c: Competitor, kind: CompRow['kind']): CompRow => { const t = scoreOf(c), mp = minP([...c.prices.filter((x) => isProductName(x.product)), ...asP(c.combos)]); return { name: c.name, kind, threat: t.score, provinces: t.provinces.length || c.provinces.filter((x) => provs.includes(x)).length, payments: t.payments, zelle: t.payments.includes('Zelle'), hours: c.deliveryHours || 0, minPrice: mp ? { value: mp.price, currency: mp.currency, product: mp.product } : null, rating: c.rating, publicPrices: c.prices.length + (c.combos?.length || 0) >= 2, combosRead: (c.combos || []).filter((x) => x.area !== 'fuera').length, provList: (t.provinces.length ? t.provinces : c.provinces.filter((x) => provs.includes(x))) } }
   const bMin = minP([...(bp.prices || []).filter((x) => isProductName(x.product)), ...asP(bp.combos)])
   const comparison: CompRow[] = [
-    { name: brand, kind: 'marca' as const, threat: null, provinces: provs.filter((x) => bp.coverage[x]).length, payments: bp.payments, zelle: bp.payments.includes('Zelle'), hours: bp.deliveryHours || 0, minPrice: bMin ? { value: bMin.price, currency: bMin.currency, product: bMin.product } : null, rating: null, publicPrices: bp.publicPrices, provList: provs.filter((x) => bp.coverage[x]) },
+    { name: brand, kind: 'marca' as const, threat: null, provinces: provs.filter((x) => bp.coverage[x]).length, payments: bp.payments, zelle: bp.payments.includes('Zelle'), hours: bp.deliveryHours || 0, minPrice: bMin ? { value: bMin.price, currency: bMin.currency, product: bMin.product } : null, rating: null, publicPrices: bp.publicPrices, combosRead: (bp.combos || []).length, provList: provs.filter((x) => bp.coverage[x]) },
     ...comps.map((c) => rowOf(c, 'competidor')).sort((a, b) => (b.threat || 0) - (a.threat || 0)),
     ...pendingWeb.map((c) => rowOf(c, 'por confirmar')).sort((a, b) => (b.threat || 0) - (a.threat || 0)),
   ].slice(0, 12)
@@ -461,7 +467,8 @@ export async function buildCompetitionModel(opts: {
   }
   const rivalsC = comparison.filter((r) => r.kind !== 'marca')
   const hrsR = rivalsC.map((r) => r.hours).filter(Boolean).sort((a, b) => a - b), medH = hrsR.length ? hrsR[Math.floor(hrsR.length / 2)] : 0
-  const pricesR = rivalsC.map((r) => r.minPrice?.value).filter((v): v is number => v != null).sort((a, b) => a - b)
+  // (solo en dólares: no se mezclan monedas en la mediana)
+  const pricesR = rivalsC.filter((r) => r.minPrice?.currency === 'USD').map((r) => r.minPrice!.value).sort((a, b) => a - b)
   const trait = (r: CompRow) => [r.zelle ? 'acepta Zelle' : '', r.hours ? `entrega en ${hoursTxt(r.hours)}` : '', r.minPrice ? `combos desde ${r.minPrice.value} ${r.minPrice.currency}` : '', r.rating != null ? `${r.rating}/5 en reseñas` : ''].filter(Boolean).join(', ')
   const S: string[] = []
   // 1) redes

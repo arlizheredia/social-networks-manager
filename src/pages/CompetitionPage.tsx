@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Banner, Button, Card, CardHead, Icon, IconButton, Input, PageHead, RunTime, Select, Switch, Tabs, confirmBox, toast } from '@/components/ui'
+import { useEffect, useRef, useState } from 'react'
+import { Banner, Button, Card, CardHead, Icon, IconButton, Input, MenuItem, PageHead, Popover, RunTime, Select, Switch, Tabs, confirmBox, toast } from '@/components/ui'
 import { fmtDur, typicalDuration } from '@/lib/eta'
 import { usePrefs } from '@/features/comments/prefs'
 import { countTxt, useTR } from '@/features/comments/tracking'
@@ -11,6 +11,7 @@ import { CompDashboard } from '@/features/competition/Dashboard'
 import { EVERY_TXT, analysisName, createAnalysis, trashCompetitors, fullReport, fullReports, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
 import { updateAnalysis } from '@/features/competition/runAnalysis'
 import { withCurrentStatus } from '@/features/competition/reportStatus'
+import { exportCompetition, importCompetition } from '@/features/competition/transfer'
 import { PROVINCES, type Province } from '@/features/competition/data'
 import { collapseRows } from '@/lib/motion'
 import { pruneNonBusiness } from '@/features/competition/discover'
@@ -143,6 +144,33 @@ function Analyses({ brand }: { brand: string }) {
   )
 }
 
+/** Exportar e importar todos los datos de Competencia (importar solo añade lo que falta: no borra ni sustituye nada). */
+function CompetitionData() {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  return (
+    <>
+      {/* el mismo botón que en Grupos y Publicaciones: flechas con un menú */}
+      <Popover align="right" trigger={(o) => <IconButton icon={busy ? 'progress_activity' : 'import_export'} label="Importar / exportar los datos de Competencia" className={busy ? 'animate-spin self-center' : 'self-center'} disabled={busy} onClick={o} />}>
+        {(close) => <>
+          <MenuItem icon="upload_file" onClick={() => { close(); fileRef.current?.click() }}>Importar (añade lo que falte; no borra ni sustituye nada)</MenuItem>
+          <MenuItem icon="data_object" onClick={async () => { close(); setBusy(true); try { const n = await exportCompetition(); toast(`Exportados: ${n.competidores} competidores, ${n.informes} informes y ${n.influencers} influencers`, 'download') } catch (e) { toast('No se pudo exportar: ' + (e as Error).message) } finally { setBusy(false) } }}>Exportar todo (JSON): competidores, marca, análisis, informes e influencers</MenuItem>
+        </>}
+      </Popover>
+      <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={async (e) => {
+        const f = e.target.files?.[0]; e.target.value = ''
+        if (!f) return
+        setBusy(true)
+        try {
+          const n = await importCompetition(JSON.parse(await f.text()))
+          const parts = [n.competidores && `${n.competidores} competidores`, n.analisis && `${n.analisis} análisis`, n.informes && `${n.informes} informes`, n.influencers && `${n.influencers} influencers`].filter(Boolean)
+          toast(parts.length ? `Importado: se añadieron ${parts.join(', ')} (lo que ya tenías no cambia)` : 'Importado: ya tenías todo lo del archivo', 'upload')
+        } catch (err) { toast('No se pudo importar: ' + (err as Error).message) } finally { setBusy(false) }
+      }} />
+    </>
+  )
+}
+
 export default function CompetitionPage() {
   const brand = usePrefs((p) => p.report.client || p.report.terms.split(',')[0] || 'tu marca')
   const infBusy = useInfluencers((s) => !!s.busy), infPct = useInfluencers((s) => s.pct), nInf = useInfluencers((s) => s.list.filter((x) => x.status === 'revisar' && x.score >= 45).length)
@@ -154,7 +182,8 @@ export default function CompetitionPage() {
   useEffect(() => { const cs = useCompetition.getState().competitors, ok = pruneNonBusiness(cs); if (ok.length !== cs.length) { trashCompetitors(cs.filter((c) => !ok.includes(c)), 'limpiada sola: no parece un negocio'); setComp({ competitors: ok }) } }, [])
   return (
     <div>
-      <PageHead title="Competencia" sub={<>Informes de la competencia de <b className="font-medium">{brand}</b> en las provincias del oriente, con lo que dicen tus seguimientos de comentarios.</>} />
+      <PageHead title="Competencia" sub={<>Informes de la competencia de <b className="font-medium">{brand}</b> en las provincias del oriente, con lo que dicen tus seguimientos de comentarios.</>}
+        actions={<CompetitionData />} />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'new', label: running ? `Análisis · ${runPct} %` : 'Análisis', short: running ? `${runPct} %` : 'Análisis', icon: running ? 'progress_activity' : 'radar' }, { id: 'comps', label: researching ? 'Competidores · buscando…' : 'Competidores', short: researching ? 'Buscando…' : 'Competidores', icon: researching ? 'progress_activity' : 'storefront', badge: nComps || undefined }, { id: 'infl', label: infBusy ? `Influencers · ${infPct} %` : 'Influencers', short: infBusy ? `${infPct} %` : 'Influencers', icon: infBusy ? 'progress_activity' : 'campaign', badge: nInf || undefined }]} />
       <div key={tab} className="anim-page">{tab === 'new' ? <Analyses brand={brand} /> : tab === 'comps' ? <CompetitorsTab brand={brand} /> : <InfluencersTab />}</div>
       <p className="mt-4 flex items-center gap-1 text-xs text-text-2"><Icon name="history" className="!text-[16px]" />Cada actualización queda también en Historial › Análisis de la competencia.</p>

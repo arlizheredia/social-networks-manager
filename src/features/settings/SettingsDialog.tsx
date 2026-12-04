@@ -55,11 +55,14 @@ function FolderBackup() {
   )
 }
 
+const NONE_C: { item: { id: string; name: string }; at: number; why: string }[] = []
+const NONE_I: { item: { id: string; name: string; handle: string }; at: number; why: string }[] = []
 /** Papelera: lo eliminado (seguimientos, competidores, influencers) se conserva y se puede restaurar. */
-function Trash() {
+export function Trash() {
   const tracks = useTR((s) => s.trash)
-  const comps = useCompetition((s) => s.trash || [])
-  const infs = useInfluencers((s) => s.trash || [])
+  // (una lista vacía fija: devolver «[]» nuevo en cada lectura hace que React vuelva a pintar sin fin)
+  const comps = useCompetition((s) => s.trash) || NONE_C
+  const infs = useInfluencers((s) => s.trash) || NONE_I
   const day = (t: number | string) => new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
   const rows = [
     ...tracks.map((t) => ({ k: 't' + t.id, kind: 'Seguimiento', name: t.name, why: 'eliminado', at: Date.parse(t.deletedAt || '') || 0, restore: () => restoreTracking(t.id) })),

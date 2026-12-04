@@ -65,6 +65,10 @@ export interface Competitor {
   socials?: SocialProfile[]
   /** Cuentas descartadas (privadas o casi sin seguidores: no son las del negocio): no se vuelven a asociar. */
   socialsRejected?: string[]
+  /** Cuándo se probaron en su sitio las direcciones habituales de la página de combos (una vez al mes). */
+  combosProbedAt?: number
+  /** Páginas de su sitio con preguntas frecuentes o formas de pago (pagos, monedas, envíos): se leen siempre. */
+  infoUrls?: string[]
   /** Cuándo se buscaron sus redes en su sitio (iconos y enlaces de la portada). */
   socialSiteAt?: number
   /** Cuándo se intentaron leer sus redes por última vez (para repartir los turnos entre competidores). */
@@ -321,21 +325,29 @@ export interface SavedCompReport {
 let store_: ReturnType<typeof createStore> | null = null
 const st = () => (store_ ||= createStore('snm-comp', 'reports'))
 export const useCompHistory = create<{ list: SavedCompReport[]; loaded: boolean }>(() => ({ list: [], loaded: false }))
-export async function loadCompHistory() {
+export async function loadCompHistory(attempt = 1): Promise<void> {
   try {
     // de uno en uno: en memoria solo se queda el modelo del último informe de cada análisis (no todos a la vez)
     const ks = await keys(st())
     const all: SavedCompReport[] = [], newest = new Map<string, number>()
     for (const k of ks) {
-      const r = await get<SavedCompReport>(k, st())
-      if (!r) continue
+      // un informe que no se pueda leer no impide leer los demás (antes la lista entera quedaba vacía)
+      let r: SavedCompReport | undefined
+      try { r = await get<SavedCompReport>(k, st()) } catch (e) { console.error('[Social Networks Manager] No se pudo leer el informe', k, e); continue }
+      if (!r || typeof r !== 'object' || !r.id) continue
       const g = groupOf(r), i = newest.get(g)
       if (i == null || r.createdAt > all[i].createdAt) { if (i != null) all[i] = { ...all[i], model: null }; newest.set(g, all.length); all.push(r) }
       else all.push({ ...r, model: null })
     }
     syncAnalyses(all)
     useCompHistory.setState({ list: slim(all.sort((a, b) => b.createdAt - a.createdAt)), loaded: true })
-  } catch { useCompHistory.setState({ loaded: true }) }
+  } catch (e) {
+    console.error('[Social Networks Manager] No se pudieron leer los informes de la competencia:', e)
+    // se reintenta (p. ej. la base estaba cerrándose); sin perder lo que ya hubiera en memoria
+    if (attempt < 3) { await new Promise((r) => setTimeout(r, 1500 * attempt)); return loadCompHistory(attempt + 1) }
+    useCompHistory.setState({ loaded: true })
+    void import('@/components/ui/Toast').then((m) => m.toast('No se pudieron leer los informes de la competencia (siguen guardados). Recarga la página para intentarlo de nuevo.', 'warning')).catch(() => {})
+  }
 }
 /**
  * Memoria: cada informe guarda su modelo completo (cientos de KB). En memoria solo se queda el del último informe de

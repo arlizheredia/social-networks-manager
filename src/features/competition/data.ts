@@ -35,6 +35,10 @@ export const PAYMENTS: { name: string; re: RegExp; strong?: boolean }[] = [
   { name: 'MLC', re: /\bmlc\b/ },
   { name: 'Efectivo', re: /\b(efectivo|cash)\b/ },
   { name: 'Criptomonedas', re: /\b(bitcoin|usdt|cripto|criptomonedas?|binance)\b/ },
+  // moneda en que se cobra («Los pagos se podrán realizar en Dólares USD»)
+  { name: 'Pago en USD', re: /(pag(o|os|ar|a|an|ue)|moneda|cobr(o|a|amos)|abon(o|a|ar))\b[^.\n]{0,80}\b(dolares?|usd|us\$)|\b(dolares?|usd)\b[^.\n]{0,40}\b(pago|pagos|moneda|se acepta|aceptamos)/ },
+  { name: 'Pago en EUR', re: /(pag(o|os|ar|a|an|ue)|moneda|cobr(o|a|amos)|abon(o|a|ar))\b[^.\n]{0,80}\b(euros?|eur)\b/ },
+  { name: 'Pago en CUP', re: /(pag(o|os|ar|a|an|ue)|moneda|cobr(o|a|amos)|abon(o|a|ar))\b[^.\n]{0,80}\b(pesos cubanos|cup|moneda nacional)\b/ },
   { name: 'Pago contra entrega', re: /(contra ?entrega|pag(o|as|an) (al|cuando) (recibir|llegue)|primero se entrega|luego se paga|pagas despues)/ },
 ]
 
