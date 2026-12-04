@@ -55,8 +55,8 @@ export function cleanGroups(list: unknown): Group[] {
     return [{
       id: okId(g.id) || uid().slice(0, 36), name: nm || slug,
       nameFixed: g.nameFixed === true || (!!raw && nm !== raw.replace(/\s+/g, ' ').trim()) || !nm,
-      // una sola etiqueta por grupo (p. ej. la provincia): se conserva la primera
-      url, tags: (Array.isArray(g.tags) ? g.tags : []).map((t) => str(t, 40).trim()).filter(Boolean).slice(0, 1),
+      // se muestra y se usa una sola etiqueta por grupo (la primera), pero las demás se conservan: no se borran al cargar
+      url, tags: (Array.isArray(g.tags) ? g.tags : []).map((t) => str(t, 40).trim()).filter(Boolean).slice(0, 20),
       notes: str(g.notes, 500), active: g.active !== false, approval: g.approval === true,
       lastShared: okTs(g.lastShared), created: okTs(g.created) || Date.now(),
     }]

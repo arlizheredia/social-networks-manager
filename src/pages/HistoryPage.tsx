@@ -116,7 +116,7 @@ function TrackingHistory() {
         {ids.length > 0 && <>
           <Button variant="outlined" icon="forum" onClick={async () => { if (await openTrackingComments(ids)) nav('/comentarios/explorar') }}>Ver comentarios ({ids.length})</Button>
           <Button icon="summarize" onClick={() => nav(`/informes?t=${ids.join(',')}`)}>Crear informe ({ids.length})</Button>
-          <Button variant="text" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar seguimientos?', `Se eliminarán ${ids.length} seguimiento(s) y sus resultados.`, 'Eliminar', true)) { await collapseRows(ids); for (const id of ids) await deleteTracking(id); setSel(new Set()) } }}>Eliminar</Button>
+          <Button variant="text" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar seguimientos?', `${ids.length} seguimiento(s) irán a la papelera con sus comentarios: se pueden restaurar en Ajustes › Datos.`, 'Eliminar', true)) { await collapseRows(ids); for (const id of ids) await deleteTracking(id); setSel(new Set()) } }}>Eliminar</Button>
         </>}
       </div>
       {list.length > 0 && (
@@ -135,7 +135,7 @@ function TrackingHistory() {
             <div className="min-w-[min(100%,12rem)] flex-1"><div className="truncate font-medium">{t.name}{runs.includes(t.id) ? <span className="ml-2 rounded bg-primary-container px-1.5 text-xs text-on-primary-container">actualizándose</span> : t.status !== 'done' && <span className="ml-2 rounded bg-warn-container px-1.5 text-xs text-warn" title="La última actualización quedó a medias: conserva los comentarios ya guardados">última actualización a medias</span>}</div><div className="text-xs text-text-2">{trackWhen(t)} · {countTxt(pr.n, 'publicación', 'publicaciones')} · {countTxt(pr.comments, 'comentario', 'comentarios')}</div></div>
             <IconButton icon="forum" label="Ver comentarios" onClick={async () => { if (await openTrackingComments([t.id])) nav('/comentarios/explorar') }} />
             <IconButton icon="summarize" label="Crear informe" onClick={() => nav(`/informes?t=${t.id}`)} />
-            <IconButton icon="delete" label="Eliminar" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Se borrarán sus resultados.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }} />
+            <IconButton icon="delete" label="Eliminar" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Irá a la papelera con sus comentarios: se puede restaurar en Ajustes › Datos.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }} />
           </div>
         ) })}
         {!list.length && <p className="p-6 text-center text-text-2">No hay seguimientos en esas fechas.</p>}

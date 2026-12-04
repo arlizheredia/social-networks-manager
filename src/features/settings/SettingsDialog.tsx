@@ -8,7 +8,10 @@ import { SAFE, clamp, setLock, updateSettings, usePublisher } from '@/features/p
 import { hhmm } from '@/features/publisher/logic'
 import { setPrefs, usePrefs } from '@/features/comments/prefs'
 import { exportBackup, importBackup, wipeAll } from './backup'
-import { listSnapshots, restoreSnapshot, takeSnapshot, type SnapshotMeta } from './snapshots'
+import { chooseFolder, folderStatus, folderSupported, forgetFolder, listSnapshots, regrantFolder, restoreSnapshot, takeSnapshot, type SnapshotMeta } from './snapshots'
+import { restoreTracking, useTR } from '@/features/comments/tracking'
+import { restoreCompetitor, useCompetition } from '@/features/competition/store'
+import { restoreInfluencer, useInfluencers } from '@/features/competition/influencers'
 
 type Tab = 'general' | 'ia' | 'extension' | 'publicar' | 'comentarios' | 'datos'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -32,6 +35,53 @@ const Num = (p: { value: number; min: number; max: number; step?: number; onChan
   <NumberField value={p.value} min={p.min} max={p.max} step={p.step} onChange={p.onChange} onOutOfRange={p.onOutOfRange} />
 )
 
+/** Copias también en una carpeta del equipo: sobreviven aunque se borren los datos del navegador. */
+function FolderBackup() {
+  const [st, setSt] = useState<Awaited<ReturnType<typeof folderStatus>>>(null)
+  const load = useEffectEvent(() => { folderStatus().then(setSt, () => setSt(null)) })
+  useEffect(() => { load() }, [])
+  if (!folderSupported()) return <p className="mb-2 text-xs text-text-2">Para guardar las copias también en una carpeta de tu equipo (y no perderlas si se borran los datos del navegador), usa Chrome o Edge de escritorio. Mientras, usa «Exportar» de vez en cuando.</p>
+  const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok); load() } catch (e) { if ((e as Error).name !== 'AbortError') toast('No se pudo: ' + (e as Error).message) } }
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-surface-2 p-2 text-xs">
+      <Icon name="folder" className="!text-[18px] text-primary" />
+      <span className="min-w-0 flex-1 text-text-2">{!st ? 'Guárdalas también en una carpeta de tu equipo: así no se pierden aunque se borren los datos del navegador.'
+        : st.granted ? `Se guardan también en la carpeta «${st.name}»${st.lastAt ? ` · última: ${new Date(st.lastAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}` : ''}.`
+          : `Carpeta «${st.name}»: el navegador pide permiso de nuevo para seguir guardando en ella.`}</span>
+      {!st && <Button size="sm" variant="tonal" icon="create_new_folder" onClick={() => run(chooseFolder, 'Copia guardada en la carpeta elegida')}>Elegir carpeta</Button>}
+      {st && !st.granted && <Button size="sm" variant="tonal" icon="lock_open" onClick={() => run(async () => { if (!(await regrantFolder())) throw new Error('permiso denegado') }, 'Permiso concedido: copia guardada en la carpeta')}>Permitir</Button>}
+      {st && <Button size="sm" variant="text" onClick={() => run(forgetFolder, 'Ya no se guardan copias en esa carpeta')}>Dejar de usarla</Button>}
+    </div>
+  )
+}
+
+/** Papelera: lo eliminado (seguimientos, competidores, influencers) se conserva y se puede restaurar. */
+function Trash() {
+  const tracks = useTR((s) => s.trash)
+  const comps = useCompetition((s) => s.trash || [])
+  const infs = useInfluencers((s) => s.trash || [])
+  const day = (t: number | string) => new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
+  const rows = [
+    ...tracks.map((t) => ({ k: 't' + t.id, kind: 'Seguimiento', name: t.name, why: 'eliminado', at: Date.parse(t.deletedAt || '') || 0, restore: () => restoreTracking(t.id) })),
+    ...comps.map((t) => ({ k: 'c' + t.item.id, kind: 'Competidor', name: t.item.name, why: t.why, at: t.at, restore: async () => restoreCompetitor(t.item.id) })),
+    ...infs.map((t) => ({ k: 'i' + t.item.id, kind: 'Influencer', name: t.item.name || '@' + t.item.handle, why: t.why, at: t.at, restore: async () => restoreInfluencer(t.item.id) })),
+  ].sort((a, b) => b.at - a.at)
+  return (
+    <div className="mb-4 rounded-2xl border border-outline-2 p-3">
+      <div className="font-medium">Papelera</div>
+      <div className="mb-2 text-xs text-text-2">Lo que eliminas o la app limpia sola (seguimientos con sus comentarios, competidores, influencers) no se borra: queda aquí y se puede restaurar.</div>
+      {!rows.length ? <p className="text-xs text-text-2">La papelera está vacía.</p> : (
+        <ul className="max-h-64 divide-y divide-outline-2 overflow-y-auto">{rows.slice(0, 200).map((r) => (
+          <li key={r.k} className="flex flex-wrap items-center gap-2 py-1.5">
+            <div className="min-w-0 flex-1"><div className="truncate text-sm">{r.name}</div><div className="text-xs text-text-2">{r.kind} · {r.why}{r.at ? ` · ${day(r.at)}` : ''}</div></div>
+            <Button variant="text" size="sm" icon="restore_from_trash" onClick={async () => { await r.restore(); toast(`«${r.name}» restaurado`) }}>Restaurar</Button>
+          </li>
+        ))}</ul>
+      )}
+    </div>
+  )
+}
+
 /** Copias automáticas: cada 6 horas con la app abierta (las 10 más recientes); restaurar solo añade lo que falta. */
 function Snapshots() {
   const [list, setList] = useState<SnapshotMeta[] | null>(null)
@@ -45,6 +95,7 @@ function Snapshots() {
         <div className="min-w-0 flex-1"><div className="font-medium">Copias automáticas</div><div className="text-xs text-text-2">Cada 6 horas con la app abierta se guarda una copia de todo (difusiones, grupos, plantillas, seguimientos, comentarios, competencia, informes e influencers); se conservan las 10 más recientes. Restaurar solo añade lo que falte: no borra ni sustituye nada.</div></div>
         <Button variant="outlined" size="sm" icon="backup" disabled={busy} onClick={async () => { setBusy(true); try { const m = await takeSnapshot(); toast(m ? 'Copia guardada' : 'No hay datos que copiar todavía'); load() } finally { setBusy(false) } }}>Hacer una copia ahora</Button>
       </div>
+      <FolderBackup />
       {list == null ? <p className="text-xs text-text-2">Cargando…</p> : !list.length ? <p className="text-xs text-text-2">Aún no hay copias automáticas: la primera se hace al minuto de abrir la app.</p> : (
         <ul className="divide-y divide-outline-2">{list.map((m) => (
           <li key={m.key} className="flex flex-wrap items-center gap-2 py-2">
@@ -174,6 +225,7 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
                 <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { await importBackup(f); toast('Copia restaurada') } catch (err) { toast('No se pudo restaurar: ' + (err as Error).message) } }} />
               </Row>
               <Snapshots />
+              <Trash />
               <Row title={<span className="text-error">Borrar los datos de publicación</span>} sub="Grupos, historial, plantillas y archivos. Los seguimientos de comentarios se borran desde el Historial.">
                 <Button variant="danger" size="sm" onClick={async () => { if (await confirmBox('¿Borrar los datos de publicación?', 'Se borrarán tus grupos, el historial de difusiones, las plantillas y los archivos (no los seguimientos, la competencia ni los informes). Antes se guarda una copia automática por si hay que recuperarlos.', 'Borrar', true)) wipeAll() }}>Borrar</Button>
               </Row>

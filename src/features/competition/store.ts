@@ -122,7 +122,7 @@ export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ 
 export const provKey = (ps: readonly string[]) => PROVINCES.filter((p) => ps.includes(p)).join('|')
 export const analysisName = (ps: readonly string[]) => (ps.length === PROVINCES.length ? 'Todo el oriente' : PROVINCES.filter((p) => ps.includes(p)).join(', '))
 
-interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
+interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Papelera: fichas eliminadas, descartadas o limpiadas solas (no se pierden: se pueden restaurar en Ajustes › Datos). */ trash?: { item: Competitor; at: number; why: string }[]; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
 export const useCompetition = create<CompState>()(persist(() => ({
   analyses: [] as Analysis[],
   competitors: [] as Competitor[],
@@ -189,14 +189,24 @@ export function upsertCompetitor(c0: Competitor) {
   setComp((s) => ({ competitors: s.competitors.some((x) => x.id === c.id) ? s.competitors.map((x) => (x.id === c.id ? c : x)) : [...s.competitors, c] }))
 }
 /** Elimina una ficha (si se vuelve a encontrar en una búsqueda, se crea de nuevo). */
-export const removeCompetitor = (id: string) => setComp((s) => ({ competitors: s.competitors.filter((x) => x.id !== id) }))
+/** Lleva fichas a la papelera (no se borran: se pueden restaurar). */
+const toTrash = (s: CompState, items: Competitor[], why: string) => [...items.map((item) => ({ item, at: Date.now(), why })), ...(s.trash || []).filter((t) => !items.some((x) => x.id === t.item.id))].slice(0, 2000)
+export const trashCompetitors = (items: Competitor[], why: string) => { if (items.length) setComp((s) => ({ trash: toTrash(s, items, why) })) }
+/** Restaura una ficha de la papelera (y deja de estar descartada). */
+export const restoreCompetitor = (id: string) => setComp((s) => {
+  const t = (s.trash || []).find((x) => x.item.id === id)
+  if (!t) return {}
+  const names = new Set([t.item.name, ...t.item.aliases].map((n) => n.toLowerCase()))
+  return { competitors: [...s.competitors.filter((x) => x.id !== id), t.item], trash: (s.trash || []).filter((x) => x.item.id !== id), ignored: s.ignored.filter((n) => !names.has(n.toLowerCase())) }
+})
+export const removeCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.filter((x) => x.id !== id), ...(c ? { trash: toTrash(s, [c], 'eliminada') } : {}) } })
 /** Descarta una ficha: no se vuelve a crear aunque se detecte otra vez. */
-export const deleteCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.filter((x) => x.id !== id), ignored: c ? [...new Set([...s.ignored, c.name, ...c.aliases])] : s.ignored,
+export const deleteCompetitor = (id: string) => setComp((s) => { const c = s.competitors.find((x) => x.id === id); return { competitors: s.competitors.filter((x) => x.id !== id), ...(c ? { trash: toTrash(s, [c], 'descartada: no es un competidor') } : {}), ignored: c ? [...new Set([...s.ignored, c.name, ...c.aliases])] : s.ignored,
   // descartarlo («no es un competidor») olvida también que se confirmó
   confirmed: c ? s.confirmed.filter((k) => !confirmKeys(c).includes(k)) : s.confirmed } })
 
 /** Borra todas las fichas de competidores y los descartados; la próxima búsqueda en Internet empieza de cero. */
-export const clearCompetitors = () => setComp({ competitors: [], ignored: [], lastWeb: null })
+export const clearCompetitors = () => setComp((s) => ({ competitors: [], ignored: [], lastWeb: null, trash: toTrash(s, s.competitors, 'borrado de todos los competidores') }))
 /**
  * Guarda la lista que produjo un proceso largo (actualizar un análisis, buscar en Internet) sin pisar lo que el usuario
  * hizo mientras tanto: los confirmados siguen confirmados, lo corregido a mano se conserva, lo eliminado o descartado no
@@ -229,6 +239,14 @@ export function commitCompetitors(list: Competitor[], base: Competitor[]) {
         return { ...c, ...Object.fromEntries(man.map((k) => [k, (u as unknown as Record<string, unknown>)[k]])), manual: man, status: u.status === 'confirmado' || c.status === 'confirmado' ? 'confirmado' as const : c.status, verifiedAt: u.verifiedAt ?? c.verifiedAt }
       })
     s.competitors.forEach((c) => { if (!baseIds.has(c.id) && !out.some((x) => x.id === c.id)) out.push(c) }) // creada durante el proceso
+    // un competidor que había y no viene en el resultado (y no se unió a otro, cuyo nombre pasa a ser uno de sus
+    // nombres) se conserva: un proceso nunca borra fichas, solo el usuario
+    const low = (x: string) => cleanName(x).toLowerCase()
+    s.competitors.forEach((c) => {
+      if (!baseIds.has(c.id) || out.some((x) => x.id === c.id)) return
+      const merged = out.some((x) => low(x.name) === low(c.name) || x.aliases.some((a) => low(a) === low(c.name)))
+      if (!merged) out.push(c)
+    })
     // los que el usuario ya confirmó alguna vez llegan confirmados
     return { competitors: applyConfirmed(out, s.confirmed || []) }
   })

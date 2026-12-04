@@ -66,7 +66,8 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
             // una pestaña con la versión anterior de la app pudo seguir guardando en localStorage: si esa copia tiene
             // más datos, se recupera (y se libera ese espacio)
             const old = (() => { try { return localStorage.getItem(name) } catch { return null } })()
-            if (old && old.length > raw.length * 1.2) { try { v = JSON.parse(old) as StorageValue<S>; await idbSet(name, old, idb); localStorage.removeItem(name) } catch { /* se queda la de IndexedDB */ } }
+            // (la de IndexedDB se guarda aparte antes, por si la recuperada fuera más antigua: nada se pierde)
+            if (old && old.length > raw.length * 1.2) { try { v = JSON.parse(old) as StorageValue<S>; await idbSet(name + '.antes', raw, idb); await idbSet(name, old, idb); localStorage.removeItem(name) } catch { /* se queda la de IndexedDB */ } }
             else if (old) { try { localStorage.removeItem(name) } catch { /* */ } }
             // copia de lo que había al abrir la app (para recuperarlo si algo saliera mal durante la sesión)
             void idbSet(name + '.inicio', raw, idb).catch(() => {})
@@ -74,6 +75,8 @@ export function lazyStorage<S>(delay = 1000): PersistStorage<S> {
         } catch (e) {
           // no se pudo leer: en esta sesión no se escribe, para no pisar lo guardado con un estado vacío
           failed.add(name); console.error('[Social Networks Manager] No se pudieron leer los datos guardados:', e)
+          // los datos siguen guardados; mientras no se lean, lo que se cambie no se guarda (para no pisarlos): se avisa
+          void import('@/components/ui/Toast').then((m) => m.toast('No se pudieron leer los datos guardados en este navegador (siguen guardados). Recarga la página: hasta entonces, los cambios no se guardan para no sobrescribirlos.', 'warning')).catch(() => {})
           return readLocal(name)
         }
         if (!v) {

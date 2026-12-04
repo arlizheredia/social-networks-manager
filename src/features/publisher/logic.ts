@@ -28,7 +28,7 @@ export const selectedGroups = (s: PublisherState = getPub()) => {
   const sel = computeSel(s)
   return activeGroups(s).filter((g) => sel.has(g.id))
 }
-export const allTags = (list: Group[]) => [...new Set(list.flatMap((g) => g.tags))].sort((a, b) => a.localeCompare(b, 'es'))
+export const allTags = (list: Group[]) => [...new Set(list.map((g) => g.tags[0]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'))
 
 /* ---------- Límites de seguridad ---------- */
 export function doneTimes(history: HistoryEntry[]) {

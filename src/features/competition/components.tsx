@@ -9,7 +9,7 @@ import { ReportArticle } from '@/components/ReportArticle'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
-import { analysisName, fullReport, fullReports, runsOf, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
+import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
@@ -213,7 +213,7 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
 
 /**
  * Redes sociales de la competencia: sus cuentas y sus reels y publicaciones con más impacto (con tus sesiones abiertas
- * en el navegador). Se acumulan las de los últimos 90 días, sin repetir y con la actividad más reciente.
+ * en el navegador). Se acumulan las del último año (hasta 1000), sin repetir y con la actividad más reciente.
  */
 export async function runSocialResearch(onStep?: (s: string, pct?: number) => void) {
   const base = useCompetition.getState().competitors
@@ -221,11 +221,11 @@ export async function runSocialResearch(onStep?: (s: string, pct?: number) => vo
   commitCompetitors(so.competitors, base)
   // (sin repetir: la misma publicación con otra dirección cuenta una vez; la leída ahora sustituye a la anterior)
   const now = new Set(so.posts.map((p) => postKey(p.url)))
-  const keep = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 90 * 864e5 && !now.has(postKey(p.url)))
+  const keep = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 365 * 864e5 && !now.has(postKey(p.url)))
   // (lo leído con versiones anteriores de la lectura se descarta)
   const prev = useCompetition.getState().socialPosts
   const keep2 = prev?.v === SOCIAL_V ? keep : []
-  setComp({ socialPosts: { at: Date.now(), v: SOCIAL_V, error: so.error || '', posts: uniquePosts([...so.posts, ...keep2]).sort((a, b) => b.reach - a.reach).slice(0, 200) } })
+  setComp({ socialPosts: { at: Date.now(), v: SOCIAL_V, error: so.error || '', posts: uniquePosts([...so.posts, ...keep2]).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 1000) } })
   return so
 }
 
@@ -376,7 +376,8 @@ export function CompetitorsTab({ brand }: { brand: string }) {
   const filling = useFilling()
   // fichas detectadas que no son negocios («EL COMBO PA CUANDO» y otras frases de los comentarios) se quitan al abrir
   // y las «por confirmar» que repiten a un competidor que ya tienes (con otro nombre o por su sitio)
-  useEffect(() => { const s = useCompetition.getState(), pruned = pruneNonBusiness(s.competitors), next = dedupePending(pruned); if (pruned.length !== s.competitors.length || next !== pruned) setComp({ competitors: next }) }, [])
+  // (las limpiadas van a la papelera: se pueden restaurar)
+  useEffect(() => { const s = useCompetition.getState(), pruned = pruneNonBusiness(s.competitors), next = dedupePending(pruned); trashCompetitors(s.competitors.filter((c) => !pruned.includes(c)), 'limpiada sola: no parece un negocio'); trashCompetitors(pruned.filter((c) => !next.some((x) => x.id === c.id)), 'unida a otra ficha (repetida)'); if (pruned.length !== s.competitors.length || next !== pruned) setComp({ competitors: next }) }, [])
   // búsqueda por nombre (también por sus otros nombres y su sitio), sin acentos ni mayúsculas
   const [q, setQ] = useState('')
   const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -420,7 +421,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                 <div className="flex w-full items-center gap-1 sm:ml-auto sm:w-auto">
                 <Button size="sm" className="grow sm:grow-0" icon="check" onClick={() => { confirmCompetitor(c.id); toast(`«${c.name}» confirmado como competidor: entrará en el informe la próxima vez que actualices el análisis`) }}>Confirmar</Button>
                 <IconButton size="sm" icon="edit" label="Corregir ficha" onClick={() => setEdit(c)} />
-                <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Se borra su ficha. Si vuelve a aparecer en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
+                <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Su ficha va a la papelera (se puede restaurar en Ajustes › Datos). Si vuelve a aparecer en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
                 <IconButton size="sm" icon="block" label="Descartar: no es un competidor (no volverá a aparecer)" onClick={async () => { await collapseRows([c.id]); deleteCompetitor(c.id); toast(`«${c.name}» descartado`) }} />
                 </div>
               </div>
@@ -450,7 +451,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                 </div>
                 <div className="ml-auto flex shrink-0 items-center">
                 <IconButton size="sm" icon="edit" label="Corregir ficha" onClick={() => setEdit(c)} />
-                <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Se borra su ficha y sus datos. Si vuelve a aparecer en los comentarios o en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
+                <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Su ficha va a la papelera con sus datos (se puede restaurar en Ajustes › Datos). Si vuelve a aparecer en los comentarios o en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
                 <IconButton size="sm" icon="block" label="Descartar: no es un competidor (no volverá a aparecer)" onClick={async () => { if (await confirmBox('¿Descartar este competidor?', `«${c.name}» se quitará y la IA no lo volverá a crear aunque aparezca en los comentarios.`, 'Descartar', true)) { await collapseRows([c.id]); deleteCompetitor(c.id) } }} />
                 </div>
               </div>

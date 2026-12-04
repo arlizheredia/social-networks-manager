@@ -59,7 +59,7 @@ function TrackDialog({ open, onClose, postIds, edit }: { open: boolean; onClose:
         <div className="mb-3 flex gap-2">
           <Select className="flex-1" value={add} onChange={(e) => setAdd(e.target.value)} aria-label="Añadir publicación">
             <option value="">Añadir una publicación…</option>
-            {posts.filter((p) => !ids.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{postLabel(p)}</option>)}
+            {posts.filter((p) => !p.hidden && !ids.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{postLabel(p)}</option>)}
           </Select>
           <Button variant="tonal" icon="add" disabled={!add} onClick={() => { setIds([...ids, add]); setAdd('') }}>Añadir</Button>
         </div>
@@ -91,11 +91,12 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   const [many, setMany] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const list = posts.filter((p) => !q || (postLabel(p) + ' ' + p.url).toLowerCase().includes(q.toLowerCase()))
+  // (las ocultas siguen en sus seguimientos, pero no en la lista)
+  const list = posts.filter((p) => !p.hidden && (!q || (postLabel(p) + ' ' + p.url).toLowerCase().includes(q.toLowerCase())))
   const ids = [...sel].filter((id) => posts.some((p) => p.id === id))
   const fileRef = useRef<HTMLInputElement>(null)
   /** Se exportan las seleccionadas; sin selección, todas. */
-  const toExport = ids.length ? posts.filter((p) => sel.has(p.id)) : posts
+  const toExport = ids.length ? posts.filter((p) => sel.has(p.id)) : posts.filter((p) => !p.hidden)
   return (
     <Card>
       <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" />
@@ -131,7 +132,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
             <input type="checkbox" aria-label="Seleccionar todas" className="ml-[13px] size-4 shrink-0 accent-[var(--primary)]" checked={list.length > 0 && list.every((p) => sel.has(p.id))} onChange={(e) => setSel(e.target.checked ? new Set(list.map((p) => p.id)) : new Set())} />
             <div className="min-w-[min(100%,10rem)] flex-1"><Input icon="search" className="!h-10" placeholder="Buscar publicación" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             {ids.length > 0 && <>
-              <Button size="sm" variant="text" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar publicaciones?', `Se quitarán ${ids.length} de la lista. Los comentarios ya guardados se conservan en los seguimientos.`, 'Eliminar', true)) { await collapseRows(ids); await deletePosts(ids); setSel(new Set()) } }}>Eliminar</Button>
+              <Button size="sm" variant="text" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar publicaciones?', `Se quitarán ${ids.length} de la lista. Las que están en un seguimiento se conservan en él (con su enlace y sus comentarios) y se pueden seguir extrayendo.`, 'Eliminar', true)) { await collapseRows(ids); await deletePosts(ids); setSel(new Set()) } }}>Eliminar</Button>
               <Button size="sm" icon="track_changes" onClick={() => onTrack(ids)}>Crear seguimiento ({ids.length})</Button>
             </>}
           </div>
@@ -189,7 +190,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
             <Button variant="outlined" icon="summarize" disabled={!pr.comments} onClick={() => nav(`/informes?t=${t.id}`)}>Crear informe</Button>
             {!isRun && onEdit && <Button variant="text" icon="edit" onClick={onEdit}>Editar</Button>}
             {!isRun && t.status !== 'draft' && <Button variant="text" icon="inventory_2" onClick={async () => { await collapseRows([t.id]); await finishTracking(t); toast(`«${t.name}» archivado: sigue en el historial y en los informes`) }}>Archivar</Button>}
-            {!isRun && <Button variant="text" icon="delete" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Se borrarán sus resultados. Los comentarios de una publicación solo se borran si ningún otro seguimiento los usa.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }}>Eliminar</Button>}
+            {!isRun && <Button variant="text" icon="delete" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Irá a la papelera con sus comentarios: se puede restaurar en Ajustes › Datos.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }}>Eliminar</Button>}
           </div>
           <div className="space-y-1">
             {t.postIds.map((id) => {

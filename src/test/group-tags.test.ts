@@ -20,8 +20,10 @@ describe('Etiqueta de los grupos (una por grupo)', () => {
     expect(setGroupTag(['1'], null)).toBe(1)
     expect(usePublisher.getState().groups.map((x) => x.tags)).toEqual([[], ['Santiago de Cuba'], ['Santiago de Cuba']])
   })
-  it('los grupos guardados con varias etiquetas conservan solo la primera', () => {
-    expect(cleanGroups([{ ...g('5', 'X'), tags: ['Holguín', 'Ventas'] }])[0].tags).toEqual(['Holguín'])
+  it('los grupos guardados con varias etiquetas las conservan (no se borran al cargar); se usa la primera', async () => {
+    expect(cleanGroups([{ ...g('5', 'X'), tags: ['Holguín', 'Ventas'] }])[0].tags).toEqual(['Holguín', 'Ventas'])
+    const { allTags } = await import('@/features/publisher/logic')
+    expect(allTags(cleanGroups([{ ...g('5', 'X'), tags: ['Holguín', 'Ventas'] }]))).toEqual(['Holguín'])
   })
   it('agrupa por etiqueta, en orden, y deja al final los que no tienen', () => {
     const secs = groupsByTag([g('1', 'B', ['Holguín']), g('2', 'A', ['Holguín']), g('3', 'C', ['Ventas']), g('4', 'D')])

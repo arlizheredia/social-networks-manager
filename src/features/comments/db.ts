@@ -6,7 +6,7 @@ import { reopening } from '@/lib/idbStore'
 import { norm } from './text'
 import type { Meta, Platform, RawComment } from './types'
 
-export interface Post { id: string; url: string; platform: Platform; name: string; title: string; author: string; addedAt: string; method: 'auto' | 'api' | 'extension'; notes: string }
+export interface Post { id: string; url: string; platform: Platform; name: string; title: string; author: string; addedAt: string; method: 'auto' | 'api' | 'extension'; notes: string; /** Quitada de la lista pero usada en algún seguimiento: se conserva (su enlace y nombre) sin mostrarse en la lista. */ hidden?: boolean }
 export type ItemStatus = 'pending' | 'running' | 'done' | 'error' | 'skipped'
 export interface TrackItem {
   status: ItemStatus; count: number; total?: number | null; saved?: number; phase?: '' | 'opening' | 'extracting' | 'retry'; error?: string; method?: string
@@ -23,7 +23,7 @@ export interface TrackItem {
 }
 export interface Tracking {
   id: string; createdAt: string; status: 'draft' | 'running' | 'paused' | 'done'; name: string; date: string; postIds: string[]
-  items: Record<string, TrackItem>; fbOrder: 'all' | 'pert' | 'rec'; fbLimit: number; startedAt?: string; finishedAt?: string; inHist?: boolean; /** Cuándo empezó la vuelta de extracción en curso (tiempo transcurrido y restante). */ runAt?: number
+  items: Record<string, TrackItem>; fbOrder: 'all' | 'pert' | 'rec'; fbLimit: number; startedAt?: string; finishedAt?: string; inHist?: boolean; /** En la papelera (eliminado por el usuario): se conserva con sus comentarios y se puede restaurar. */ deletedAt?: string; /** Cuándo empezó la vuelta de extracción en curso (tiempo transcurrido y restante). */ runAt?: number
   halt?: { post: string; error: string; at: string }
   /** se interrumpió al recargar o cerrar la página: se ofrece continuar */
   interrupted?: boolean

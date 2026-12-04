@@ -43,12 +43,17 @@ export async function mergeBackup(j: Any) {
   if (groups) { const keys = new Set(p.groups.map((g) => groupKey(g.url))); setPub({ groups: [...p.groups, ...cleanGroups(groups).filter((g) => !keys.has(groupKey(g.url)))] }) }
   if (history) { const ids = new Set(p.history.map((h) => h.id)); setPub((s) => ({ history: [...s.history, ...cleanHistory(history).filter((h) => !ids.has(h.id))].sort((a, b) => b.date - a.date) })) }
   if (templates) { const ids = new Set(p.templates.map((t) => t.id)); setPub((s) => ({ templates: [...s.templates, ...cleanTemplates(templates).filter((t) => !ids.has(t.id))] })) }
-  if (settings) setPub({ settings: cleanSettings(settings) })
+  // los ajustes actuales no se sustituyen (solo si la app aún no tenía ninguno guardado: copia en un navegador nuevo)
+  if (settings && !p.groups.length && !p.history.length) setPub({ settings: cleanSettings(settings) })
   if (prefs) {
     const cur = getPrefs()
     const team = [...cur.team]
     ;(prefs.team || []).forEach((m: Any) => { if (m?.name && !team.some((x) => x.name.toLowerCase() === String(m.name).toLowerCase())) team.push({ name: m.name, ...(m.id ? { id: m.id } : {}) }) })
-    setPrefs({ team, ...(Array.isArray(prefs.replies) && prefs.replies.length ? { replies: prefs.replies } : {}), ...(prefs.report ? { report: prefs.report } : {}) })
+    // respuestas guardadas: se añaden las que faltan (no se sustituyen las actuales); los datos del informe solo si
+    // aún no hay ninguno
+    const replies = [...(cur.replies || [])]
+    ;(Array.isArray(prefs.replies) ? prefs.replies : []).forEach((r: Any) => { const k = JSON.stringify(r); if (!replies.some((x) => JSON.stringify(x) === k)) replies.push(r as (typeof replies)[number]) })
+    setPrefs({ team, replies, ...(prefs.report && !cur.report?.client && !cur.report?.author ? { report: prefs.report } : {}) })
   }
   if (db) {
     // solo lo que falta: lo que ya hay (quizá más reciente) no se pisa con la copia

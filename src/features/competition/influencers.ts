@@ -81,6 +81,13 @@ export const relevant = (x: Pick<Influencer, 'goal' | 'brandMention' | 'kind' | 
 export const MIN_FOLLOWERS = 1000
 /** Audiencia y provincia: con pocos seguidores (o sin el dato) o sin provincia, no se propone. */
 export const enoughReach = (x: Pick<Influencer, 'followers' | 'provinces'>) => (x.followers ?? 0) >= MIN_FOLLOWERS && x.provinces.length > 0
+/** Algo que el usuario hizo con el perfil (añadirlo, editarlo, contactarlo, notas, código, publicaciones): no se pierde. */
+const touched = (x: Influencer) => !!x.manual || !!x.edited?.length || x.status !== 'revisar' || !!x.notes || !!x.code || !!x.postUrls?.length
+/**
+ * Los que ya están en la lista se conservan: ningún proceso los quita por cambiar las reglas o su puntuación. Solo
+ * salen los perfiles que ya no existen (no disponibles) con los que el usuario no hizo nada.
+ */
+const keepExisting = (x: Influencer) => !(x.gone || useInfluencers.getState().gone.includes(x.id)) || touched(x)
 const keepPerson = (x: Influencer) => !x.gone && x.network in NET_TXT && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || !!x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
 
 export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' }
@@ -179,17 +186,25 @@ export function contactsFrom(text: string, links: string[] = [], self?: { networ
 
 /** Resumen de la última búsqueda: resultados de Google, perfiles reconocidos y los que no lo son (para añadirlos a mano). */
 export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number }
-interface InfState { list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[]; /** parejas de perfiles que el usuario dijo que no son la misma persona */ notSame: string[] }
+interface InfState { /** Papelera: eliminados, no disponibles o unidos a otro (se pueden restaurar en Ajustes › Datos). */ trash?: { item: Influencer; at: number; why: string }[]; list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[]; /** parejas de perfiles que el usuario dijo que no son la misma persona */ notSame: string[] }
 export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[], notSame: [] as string[] }), {
-  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone, notSame: s.notSame }),
+  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone, notSame: s.notSame, trash: (s as InfState).trash }),
   merge: (saved, cur) => ({ ...cur, ...(saved as Partial<InfState>), notSame: (saved as Partial<InfState>)?.notSame || [] }),
 }))
 const setInf = useInfluencers.setState
 syncAcrossTabs('snm.influencers', useInfluencers)
 export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
-export const removeInfluencer = (id: string) => setInf((s) => ({ list: s.list.filter((x) => x.id !== id) }))
+/** Lleva influencers a la papelera (no se borran: se pueden restaurar). */
+const infTrash = (s: InfState, items: Influencer[], why: string) => [...items.map((item) => ({ item, at: Date.now(), why })), ...(s.trash || []).filter((t) => !items.some((x) => x.id === t.item.id))].slice(0, 3000)
+export const trashInfluencers = (items: Influencer[], why: string) => { if (items.length) setInf((s) => ({ trash: infTrash(s, items, why) })) }
+export const restoreInfluencer = (id: string) => setInf((s) => {
+  const t = (s.trash || []).find((x) => x.item.id === id)
+  if (!t) return {}
+  return { list: [t.item, ...s.list.filter((x) => x.id !== id)], trash: (s.trash || []).filter((x) => x.item.id !== id), gone: s.gone.filter((g) => g !== id) }
+})
+export const removeInfluencer = (id: string) => setInf((s) => { const x = s.list.find((y) => y.id === id); return { list: s.list.filter((y) => y.id !== id), ...(x ? { trash: infTrash(s, [x], 'eliminado') } : {}) } })
 /** Borra toda la lista (y la fecha de la última búsqueda, para que la próxima empiece de cero). */
-export const clearInfluencers = () => setInf({ list: [], lastSearch: null })
+export const clearInfluencers = () => setInf((s) => ({ list: [], lastSearch: null, trash: infTrash(s, s.list, 'lista vaciada') }))
 
 /* ---------- Datos de provincia ---------- */
 const DEMONYM: Record<Province, string[]> = {
@@ -631,7 +646,7 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
   let found = await candidatesFromComments({ rivals: opts.rivals, brand: opts.brand })
   let blocked = false, error = ''
   let summary: SearchSummary = { results: 0, profiles: 0, added: 0, blocked: false, others: [] }
-  const before = new Set(useInfluencers.getState().list.map((x) => x.id))
+  const before = new Set(useInfluencers.getState().list.map((x) => x.id)), t0 = Date.now()
   if (useExtension.getState().publisher || opts.send) {
     // primero las de la marca (personas que ya hablan de ella) y después las de cada provincia
     const qs: { p?: Province; q: string }[] = [...brandQueries(opts.brand), ...baseQueries(), ...directoryQueries(), ...influencerQueries(opts.provinces)]
@@ -679,10 +694,17 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
   const goneNow = list.filter((x) => x.gone).map((x) => x.id)
   if (goneNow.length) setInf((st) => ({ gone: [...new Set([...st.gone, ...goneNow])].slice(-500) }))
   summary.gone = goneNow.length
-  // solo personas: los negocios y medios no entran (salvo los añadidos a mano o con los que ya se trabaja)
-  list = list.filter(keepPerson)
+  // los nuevos: solo personas (los negocios y medios no entran); los que ya estaban se conservan
+  trashInfluencers(list.filter((x) => before.has(x.id) && !keepExisting(x)), 'perfil no disponible')
+  list = list.filter((x) => (before.has(x.id) ? keepExisting(x) : keepPerson(x)))
   summary.added = list.filter((x) => !before.has(x.id)).length
-  setInf({ list, lastSearch: { at: Date.now(), key: opts.provinces.join('|'), summary }, busy: null, pct: 0 })
+  // la búsqueda dura minutos: lo que el usuario cambió mientras tanto manda (lo editado, lo añadido y lo eliminado)
+  const now = useInfluencers.getState().list, nowIds = new Set(now.map((x) => x.id))
+  const merged = [
+    ...list.filter((x) => !before.has(x.id) || nowIds.has(x.id)).map((x) => { const u = now.find((y) => y.id === x.id); return u && (u.updatedAt || 0) > t0 ? u : x }),
+    ...now.filter((x) => !before.has(x.id) && !list.some((y) => y.id === x.id)),
+  ].sort((a, b) => b.score - a.score)
+  setInf({ list: merged, lastSearch: { at: Date.now(), key: opts.provinces.join('|'), summary }, busy: null, pct: 0 })
   // la foto, el nombre real y los contactos del perfil necesitan la extensión 2.3.8 o superior
   const ver = useExtension.getState().publisher
   if (!opts.send && ver && !versionAtLeast(ver, '2.4.2')) error = [error, `Para ver la foto, el nombre y los contactos de cada perfil y buscar sin que Google pida verificación, actualiza la extensión de Chrome a la versión 2.4.2 o superior (tienes la ${ver}; Ajustes › Extensión).`].filter(Boolean).join(' ')
@@ -896,7 +918,9 @@ export function reclassifyAll() {
   const list = useInfluencers.getState().list
   // un nombre que en realidad es la categoría («Organización de eventos») pasa a la categoría
   const fixName = (x: Influencer) => (x.edited?.includes('name') ? {} : x.name && UI_NAME.test(x.name.trim()) ? { name: prettyHandle(x.handle) } : x.name && CATEGORY.test(x.name.trim()) ? { name: prettyHandle(x.handle), category: x.category || x.name.trim() } : {})
-  const next = list.map((x) => classify({ ...x, ...fixName(x), kind: x.kind === 'embajador' ? 'embajador' : 'persona', ...(x.profV !== PROF_V && x.network !== 'facebook' ? { avatar: undefined } : {}) })).filter(keepPerson).sort((a, b) => b.score - a.score)
+  // (reclasifica, pero no quita a nadie de la lista: antes los que dejaban de cumplir las reglas desaparecían)
+  trashInfluencers(list.filter((x) => !keepExisting(x)), 'perfil no disponible')
+  const next = list.map((x) => classify({ ...x, ...fixName(x), kind: x.kind === 'embajador' ? 'embajador' : 'persona', ...(x.profV !== PROF_V && x.network !== 'facebook' ? { avatar: undefined } : {}) })).filter(keepExisting).sort((a, b) => b.score - a.score)
   if (next.length !== list.length || next.some((x, i) => x.kind !== list[i]?.kind || x.score !== list[i]?.score)) setInf({ list: next })
 }
 

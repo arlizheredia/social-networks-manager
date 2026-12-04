@@ -21,6 +21,8 @@ import type { Parsed, Platform, RawComment } from './types'
 export interface Sessions { facebook: boolean; instagram: boolean; tiktok: boolean; known: boolean }
 interface TRState {
   posts: Post[]; tracks: Tracking[]
+  /** papelera: seguimientos eliminados (con sus comentarios), que se pueden restaurar */
+  trash: Tracking[]
   /** seguimientos en curso (pueden ser varios: se turnan en la ventana de extracción) */
   runs: string[]
   /** el primero en curso (compatibilidad) */
@@ -31,7 +33,7 @@ interface TRState {
   win: string | null
   loaded: boolean; sessions: Sessions; tick: number
 }
-export const useTR = create<TRState>(() => ({ posts: [], tracks: [], runs: [], running: null, bgIds: [], win: null, loaded: false, sessions: { facebook: false, instagram: false, tiktok: false, known: false }, tick: 0 }))
+export const useTR = create<TRState>(() => ({ posts: [], tracks: [], trash: [], runs: [], running: null, bgIds: [], win: null, loaded: false, sessions: { facebook: false, instagram: false, tiktok: false, known: false }, tick: 0 }))
 /**
  * Repinta el progreso de los seguimientos. La extensión puede avisar varias veces por segundo: se agrupa en un repintado
  * cada 250 ms (800 ms en modo ligero) para no saturar equipos de pocas prestaciones.
@@ -46,9 +48,28 @@ const bump = () => {
 
 export const countTxt = (n: number, one: string, many: string) => `${n.toLocaleString('es')} ${n === 1 ? one : many}`
 
+/** Rehace una publicación con lo guardado de sus comentarios (enlace, título y autor) o de su última extracción. */
+async function rebuildPost(pid: string, tracks: Tracking[]): Promise<Post | null> {
+  const pc = await DB.pc(pid)
+  let url = pc.url || '', title = pc.title || '', author = pc.postAuthor || ''
+  if (!url) {
+    const tids = tracks.filter((t) => t.postIds.includes(pid)).map((t) => t.id)
+    for (const tid of tids) { const r = (await DB.resultsOfRaw(tid)).filter((x) => x.postId === pid && x.meta?.url).pop(); if (r) { url = r.meta.url || ''; title ||= r.meta.title || ''; author ||= r.meta.postAuthor || ''; break } }
+  }
+  if (!url) return null
+  return { id: pid, url, platform: detectPlatform(url) || 'facebook', name: '', title, author, addedAt: pc.updatedAt || new Date().toISOString(), method: 'extension', notes: 'Recuperada de sus comentarios guardados' }
+}
+
 export async function loadTR() {
   try {
     const [posts, tracks] = await Promise.all([DB.all<Post>('posts'), DB.all<Tracking>('trackings')])
+    // publicaciones de algún seguimiento que faltan (se borraron de la lista): se reconstruyen con el enlace y el título
+    // guardados junto a sus comentarios, para que el seguimiento vuelva a mostrarlas y se puedan extraer de nuevo
+    const known = new Set(posts.map((p) => p.id))
+    for (const pid of [...new Set(tracks.flatMap((t) => t.postIds))].filter((id) => !known.has(id))) {
+      const rebuilt = await rebuildPost(pid, tracks).catch(() => null)
+      if (rebuilt) { await DB.put('posts', rebuilt).catch(() => {}); posts.push(rebuilt); known.add(pid) }
+    }
     posts.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''))
     tracks.sort((a, b) => trackTs(b) - trackTs(a))
     // un seguimiento que quedó «en curso» al recargar o cerrar la página pasa a «en pausa» sin perder lo recogido:
@@ -73,7 +94,7 @@ export async function loadTR() {
     if (orphans.length) stopOrphans(orphans)
     // una sola vez: fecha de extracción e índice para los comentarios guardados antes de existir
     try { if (!localStorage.getItem('snm.extractedAt.v1')) { await DB.backfillExtractedAt(); localStorage.setItem('snm.extractedAt.v1', '1') } } catch { /* */ }
-    useTR.setState({ posts, tracks, loaded: true })
+    useTR.setState({ posts, tracks: tracks.filter((t) => !t.deletedAt), trash: tracks.filter((t) => !!t.deletedAt), loaded: true })
   } catch (e) {
     useTR.setState({ loaded: true })
     toast('No se pudo abrir el almacenamiento del navegador: ' + (e as Error).message)
@@ -90,6 +111,9 @@ export async function addPosts(urls: string[], name = '') {
     const plat = detectPlatform(u)
     if (!plat) { bad++; continue }
     const url = canonUrl(u)
+    // si estaba oculta (quitada antes de la lista), vuelve a la lista con sus datos
+    const hid = posts.findIndex((p) => p.url === url && p.hidden)
+    if (hid >= 0) { const p = { ...posts[hid], hidden: false, ...(urls.length === 1 && name ? { name } : {}) }; await DB.put('posts', p); posts.splice(hid, 1); posts.unshift(p); added++; continue }
     if (posts.some((p) => p.url === url)) { dup++; continue }
     const p: Post = { id: uid('p_'), url, platform: plat, name: urls.length === 1 && name ? name : '', title: '', author: '', addedAt: new Date().toISOString(), method: 'auto', notes: '' }
     await DB.put('posts', p)
@@ -148,6 +172,7 @@ export async function importPosts(items: PostIn[]) {
       if (!ex.notes && it.notes) ch.notes = it.notes
       if (!ex.title && it.title) ch.title = it.title
       if (!ex.author && it.author) ch.author = it.author
+      if (ex.hidden) ch.hidden = false   // importarla de nuevo la devuelve a la lista
       if (Object.keys(ch).length) { const np = { ...ex, ...ch }; await DB.put('posts', np); posts[posts.indexOf(ex)] = np; updated++ } else dup++
       continue
     }
@@ -176,9 +201,18 @@ export function exportPosts(list: Post[], kind: 'json' | 'csv') {
 }
 
 export async function updatePost(p: Post) { await DB.put('posts', p); useTR.setState((s) => ({ posts: s.posts.map((x) => (x.id === p.id ? p : x)) })) }
+/**
+ * Quita publicaciones de la lista: se ocultan, no se borran (un seguimiento que las use conserva su enlace y su nombre y
+ * se pueden volver a extraer). Antes se borraban y el seguimiento quedaba con su identificador.
+ */
 export async function deletePosts(ids: string[]) {
-  for (const id of ids) await DB.del('posts', id)
-  useTR.setState((s) => ({ posts: s.posts.filter((p) => !ids.includes(p.id)) }))
+  // (nunca se borran: se ocultan de la lista; su enlace y su nombre se conservan)
+  const hide: Post[] = []
+  for (const id of ids) {
+    const p = useTR.getState().posts.find((x) => x.id === id)
+    if (p) { const h = { ...p, hidden: true }; await DB.put('posts', h); hide.push(h) }
+  }
+  useTR.setState((s) => ({ posts: [...s.posts.filter((p) => !ids.includes(p.id)), ...hide] }))
 }
 
 /* ---------- Seguimientos ---------- */
@@ -202,7 +236,25 @@ export async function saveTracking(data: { id?: string; name: string; date?: str
   return t
 }
 export async function putTracking(t: Tracking) { await DB.put('trackings', t); bump() }
-export async function deleteTracking(id: string) { await DB.delTracking(id); useTR.setState((s) => ({ tracks: s.tracks.filter((t) => t.id !== id) })) }
+/**
+ * «Eliminar» un seguimiento lo lleva a la papelera: deja de verse en las listas, informes y análisis, pero se conserva
+ * con todos sus comentarios y se puede restaurar (Ajustes › Datos › Papelera). Antes se borraba con sus comentarios.
+ */
+export async function deleteTracking(id: string) {
+  const t = useTR.getState().tracks.find((x) => x.id === id)
+  if (!t) return
+  const d = { ...t, deletedAt: new Date().toISOString() }
+  await DB.put('trackings', d)
+  useTR.setState((s) => ({ tracks: s.tracks.filter((x) => x.id !== id), trash: [d, ...s.trash.filter((x) => x.id !== id)] }))
+}
+/** Saca un seguimiento de la papelera. */
+export async function restoreTracking(id: string) {
+  const t = useTR.getState().trash.find((x) => x.id === id)
+  if (!t) return
+  const r = { ...t }; delete r.deletedAt
+  await DB.put('trackings', r)
+  useTR.setState((s) => ({ trash: s.trash.filter((x) => x.id !== id), tracks: [r, ...s.tracks].sort((a, b) => trackTs(b) - trackTs(a)) }))
+}
 
 export const hasResult = (it?: TrackItem) => !!it && (it.status === 'done' || (it.saved ?? 0) > 0 || (!!it.partial && it.count > 0))
 /**

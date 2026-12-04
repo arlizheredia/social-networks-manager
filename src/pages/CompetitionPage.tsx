@@ -8,7 +8,7 @@ import { NeedsAI } from '@/features/ai/AIDialog'
 import { type CompModel } from '@/features/competition/analyze'
 import { compHtml, compTitle } from '@/features/competition/html'
 import { CompDashboard } from '@/features/competition/Dashboard'
-import { EVERY_TXT, analysisName, createAnalysis, fullReport, fullReports, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
+import { EVERY_TXT, analysisName, createAnalysis, trashCompetitors, fullReport, fullReports, deleteAnalysis, loadCompHistory, nextRunAt, provKey, runsOf, setAnalysisEvery, setComp, setRun, useCompHistory, useCompRun, useCompetition, type Analysis, type Every } from '@/features/competition/store'
 import { updateAnalysis } from '@/features/competition/runAnalysis'
 import { withCurrentStatus } from '@/features/competition/reportStatus'
 import { PROVINCES, type Province } from '@/features/competition/data'
@@ -150,7 +150,8 @@ export default function CompetitionPage() {
   const nComps = useCompetition((s) => s.competitors.length)
   const running = useCompRun((s) => !!s.step), researching = useCompRun((s) => !!s.research), runPct = useCompRun((s) => s.pct)
   // fichas creadas antes de filtrar personas: se quitan las que no son negocios
-  useEffect(() => { const cs = useCompetition.getState().competitors, ok = pruneNonBusiness(cs); if (ok.length !== cs.length) setComp({ competitors: ok }) }, [])
+  // (las limpiadas van a la papelera: se pueden restaurar)
+  useEffect(() => { const cs = useCompetition.getState().competitors, ok = pruneNonBusiness(cs); if (ok.length !== cs.length) { trashCompetitors(cs.filter((c) => !ok.includes(c)), 'limpiada sola: no parece un negocio'); setComp({ competitors: ok }) } }, [])
   return (
     <div>
       <PageHead title="Competencia" sub={<>Informes de la competencia de <b className="font-medium">{brand}</b> en las provincias del oriente, con lo que dicen tus seguimientos de comentarios.</>} />
