@@ -1,5 +1,5 @@
 {
-  "version": "2.6.7",
+  "version": "2.6.8",
   "files": [
     {
       "name": "background.js",
@@ -47,7 +47,7 @@
     },
     {
       "name": "manifest.json",
-      "sha256": "178af8ea81efe6a83055ea4ef00eb6611af9b69691ad2ea39328d654c585d534"
+      "sha256": "848a4cfaaa0663b14f01c0575a80ad92244b6205e761f7a3a0d39cfba6e6f635"
     },
     {
       "name": "permiso.html",
@@ -59,7 +59,7 @@
     },
     {
       "name": "publisher.js",
-      "sha256": "bc036da8bbc6d63097a3e1b6c3f0adac743418760cea4245f82154547aa1e44c"
+      "sha256": "2de34020473626a6cc751b5a84f8b561fc30c2526f6b2771a593e8d8e6fcdd9e"
     },
     {
       "name": "update.html",
