@@ -102,7 +102,8 @@ function TrackingHistory() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const list = tracks.filter((t) => inHistory(t) && !runs.includes(t.id) && activeIn(t, from, to))
+  // (también los que se están actualizando: siguen siendo seguimientos realizados, con sus comentarios)
+  const list = tracks.filter((t) => inHistory(t) && activeIn(t, from, to))
   const ids = [...sel].filter((id) => list.some((t) => t.id === id))
   if (!loaded) return <SkeletonList rows={3} />
   if (!tracks.some(inHistory)) return <Card><Empty icon={<Icon name="track_changes" />} title="Todavía no hay seguimientos completados">Créalos en Comentarios › Seguimiento.<div className="mt-3"><Button icon="forum" onClick={() => nav('/comentarios')}>Ir a Comentarios</Button></div></Empty></Card>
@@ -131,7 +132,7 @@ function TrackingHistory() {
         {list.map((t) => { const pr = trackProgress(t); return (
           <div key={t.id} id={'seg-' + t.id} data-row-id={t.id} className={cn('flex flex-wrap items-center gap-3 px-4 py-3 transition-colors', focus === t.id && 'bg-primary-container/50 first:rounded-t-3xl last:rounded-b-3xl')}>
             <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={sel.has(t.id)} onChange={(e) => { const s = new Set(sel); e.target.checked ? s.add(t.id) : s.delete(t.id); setSel(s) }} />
-            <div className="min-w-[min(100%,12rem)] flex-1"><div className="truncate font-medium">{t.name}{t.status === 'paused' && <span className="ml-2 rounded bg-warn-container px-1.5 text-xs text-warn">parcial</span>}</div><div className="text-xs text-text-2">{trackWhen(t)} · {countTxt(pr.n, 'publicación', 'publicaciones')} · {countTxt(pr.comments, 'comentario', 'comentarios')}</div></div>
+            <div className="min-w-[min(100%,12rem)] flex-1"><div className="truncate font-medium">{t.name}{runs.includes(t.id) ? <span className="ml-2 rounded bg-primary-container px-1.5 text-xs text-on-primary-container">actualizándose</span> : t.status !== 'done' && <span className="ml-2 rounded bg-warn-container px-1.5 text-xs text-warn" title="La última actualización quedó a medias: conserva los comentarios ya guardados">última actualización a medias</span>}</div><div className="text-xs text-text-2">{trackWhen(t)} · {countTxt(pr.n, 'publicación', 'publicaciones')} · {countTxt(pr.comments, 'comentario', 'comentarios')}</div></div>
             <IconButton icon="forum" label="Ver comentarios" onClick={async () => { if (await openTrackingComments([t.id])) nav('/comentarios/explorar') }} />
             <IconButton icon="summarize" label="Crear informe" onClick={() => nav(`/informes?t=${t.id}`)} />
             <IconButton icon="delete" label="Eliminar" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Se borrarán sus resultados.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }} />

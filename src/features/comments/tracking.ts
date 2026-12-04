@@ -205,7 +205,13 @@ export async function putTracking(t: Tracking) { await DB.put('trackings', t); b
 export async function deleteTracking(id: string) { await DB.delTracking(id); useTR.setState((s) => ({ tracks: s.tracks.filter((t) => t.id !== id) })) }
 
 export const hasResult = (it?: TrackItem) => !!it && (it.status === 'done' || (it.saved ?? 0) > 0 || (!!it.partial && it.count > 0))
-export const inHistory = (t: Tracking) => t.status === 'done' || (t.status === 'paused' && t.inHist === true && t.postIds.some((id) => hasResult(t.items[id])))
+/**
+ * ¿Está en el Historial (y entra en los informes y en el análisis de la competencia)? Si se completó alguna vez o
+ * tiene comentarios guardados. Antes solo contaban los «terminados»: un seguimiento ya completado que se volvía a
+ * extraer (actualización continua) y se quedaba en pausa (página recargada, error de conexión, una publicación que
+ * fallaba) desaparecía de todas partes aunque conservara sus comentarios.
+ */
+export const inHistory = (t: Tracking) => t.status === 'done' || ((t.status === 'paused' || t.status === 'running') && (t.inHist === true || !!t.finishedAt || !!t.rounds?.length || t.postIds.some((id) => hasResult(t.items[id]))))
 export function trackProgress(t: Tracking) {
   const ids = t.postIds, n = ids.length || 1
   let done = 0, frac = 0, hasRunning = false
@@ -620,7 +626,7 @@ export async function runTracking(tid: string) {
   else if (RUN.stopReq || left) { t.status = 'paused'; toast(pr.comments ? `Seguimiento en pausa: ${countTxt(pr.comments, 'comentario guardado', 'comentarios guardados')}. Pulsa Continuar cuando quieras.` : `Seguimiento en pausa: ${pr.done} de ${pr.n} publicaciones`) }
   else if (pr.errors) { t.status = 'paused'; toast(countTxt(pr.errors, 'publicación no se pudo extraer', 'publicaciones no se pudieron extraer') + ': reinténtalas o finaliza el seguimiento') }
   else {
-    t.status = 'done'; t.finishedAt = new Date().toISOString()
+    t.status = 'done'; t.finishedAt = new Date().toISOString(); t.inHist = true
     const nuevos = t.postIds.reduce((a, id) => a + (t.items[id]?.newCount || 0), 0)
     toast(pr.comments ? `✓ Seguimiento «${t.name}» actualizado: ${countTxt(nuevos, 'comentario nuevo', 'comentarios nuevos')} · ${countTxt(pr.comments, 'comentario', 'comentarios')} en total.` : '⚠ El seguimiento terminó sin comentarios: reintenta las publicaciones.', undefined, { label: 'Ver en el historial', href: historyLink(t.id) })
   }

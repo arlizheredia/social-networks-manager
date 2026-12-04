@@ -54,11 +54,11 @@ function WhatsAppDialog({ m, open, onClose }: { m: ReportModel; open: boolean; o
 
 function CommentsReport() {
   const [params] = useSearchParams()
-  const { tracks, runs } = useTR()
+  const { tracks } = useTR()
   const prefs = usePrefs()
   const aiReady = useAI((s) => s.installed)
   const explore = useExplore()
-  const done = tracks.filter((t) => inHistory(t) && !runs.includes(t.id))
+  const done = tracks.filter((t) => inHistory(t))
   const [source, setSource] = useState<'tracks' | 'open'>('tracks')
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [opts, setOpts] = useState({ ...prefs.report })
