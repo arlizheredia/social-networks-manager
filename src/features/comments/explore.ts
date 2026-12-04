@@ -1,6 +1,12 @@
 /** Comentarios abiertos para explorar: carga, filtros, búsqueda con IA y respuesta. */
 import { create } from 'zustand'
-import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval'
+import { get as kvGet, set as kvSet, del as kvDel } from 'idb-keyval'
+import { createStore } from '@/lib/idbStore'
+// (el almacén por defecto de idb-keyval, con reconexión si el navegador cierra la base)
+const kv = createStore('keyval-store', 'keyval')
+const idbGet = <T,>(k: IDBValidKey) => kvGet<T>(k, kv)
+const idbSet = (k: IDBValidKey, v: unknown) => kvSet(k, v, kv)
+const idbDel = (k: IDBValidKey) => kvDel(k, kv)
 import { toast } from '@/components/ui'
 import { generate, parseJsonLoose, withTask } from '@/features/ai/engine'
 import { computeTeam, fkey, focusKeywords, focusMatch, focusTextOf, semanticScores, focusIsBrand } from './analysis'

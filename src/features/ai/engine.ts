@@ -7,7 +7,8 @@
  */
 import { isLite } from '@/store/settings'
 import { create } from 'zustand'
-import { createStore, getMany, setMany } from 'idb-keyval'
+import { getMany, setMany } from 'idb-keyval'
+import { createStore } from '@/lib/idbStore'
 
 export const AI_LIB = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1'
 export const LLM_MODEL = 'onnx-community/Qwen2.5-0.5B-Instruct'

@@ -12,7 +12,8 @@
  * - Con la app abierta en varias pestañas, cuando una guarda, las demás vuelven a leer lo guardado.
  * Sin IndexedDB (p. ej. en las pruebas) se usa localStorage, como antes.
  */
-import { createStore, get as idbGet, set as idbSet, del as idbDel, type UseStore } from 'idb-keyval'
+import { get as idbGet, set as idbSet, del as idbDel, type UseStore } from 'idb-keyval'
+import { createStore } from './idbStore'
 import type { PersistStorage, StorageValue } from 'zustand/middleware'
 
 const idb: UseStore | null = typeof indexedDB !== 'undefined' ? createStore('snm-state', 'kv') : null

@@ -2,6 +2,7 @@
  * Almacenamiento de seguimientos en IndexedDB. Usa la misma base «sca-db» (v2) que Social Comments Analyzer:
  * en el mismo dominio, la app unificada ve directamente las publicaciones, seguimientos y comentarios ya guardados.
  */
+import { reopening } from '@/lib/idbStore'
 import { norm } from './text'
 import type { Meta, Platform, RawComment } from './types'
 
@@ -60,22 +61,19 @@ export function mergeComments(cached: RawComment[], incoming: RawComment[], now:
   return { merged: [...m.values()], keys, fresh }
 }
 
-let dbp: Promise<IDBDatabase> | null = null
-function open() {
-  return (dbp ||= new Promise((res, rej) => {
-    const r = indexedDB.open('sca-db', 2)
-    r.onupgradeneeded = (e) => {
-      const d = r.result
-      if (!d.objectStoreNames.contains('posts')) d.createObjectStore('posts', { keyPath: 'id' })
-      if (!d.objectStoreNames.contains('trackings')) d.createObjectStore('trackings', { keyPath: 'id' })
-      if (!d.objectStoreNames.contains('results')) { const s = d.createObjectStore('results', { keyPath: 'key' }); s.createIndex('tid', 'tid') }
-      if (!d.objectStoreNames.contains('pcomments')) d.createObjectStore('pcomments', { keyPath: 'postId' })
-      if (e.oldVersion >= 1 && e.oldVersion < 2) migrate(r.transaction!)
-    }
-    r.onsuccess = () => res(r.result)
-    r.onerror = () => rej(r.error || new Error('No se pudo abrir la base de datos del navegador.'))
-  }))
-}
+/** Base de los comentarios; si el navegador cierra la conexión, se reabre y la operación se repite. */
+const withDb = reopening(() => {
+  const r = indexedDB.open('sca-db', 2)
+  r.onupgradeneeded = (e) => {
+    const d = r.result
+    if (!d.objectStoreNames.contains('posts')) d.createObjectStore('posts', { keyPath: 'id' })
+    if (!d.objectStoreNames.contains('trackings')) d.createObjectStore('trackings', { keyPath: 'id' })
+    if (!d.objectStoreNames.contains('results')) { const s = d.createObjectStore('results', { keyPath: 'key' }); s.createIndex('tid', 'tid') }
+    if (!d.objectStoreNames.contains('pcomments')) d.createObjectStore('pcomments', { keyPath: 'postId' })
+    if (e.oldVersion >= 1 && e.oldVersion < 2) migrate(r.transaction!)
+  }
+  return r
+})
 /** Migración v1 → v2: los comentarios pasan al almacén de su publicación y el resultado conserva solo las claves. */
 function migrate(tx: IDBTransaction) {
   const rs = tx.objectStore('results'), pcs = tx.objectStore('pcomments'), acc = new Map<string, Map<string, RawComment>>()
@@ -93,8 +91,7 @@ function migrate(tx: IDBTransaction) {
   }
 }
 async function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest | void): Promise<T> {
-  const d = await open()
-  return new Promise((res, rej) => {
+  return withDb((d) => new Promise<T>((res, rej) => {
     const t = d.transaction(store, mode, { durability: 'relaxed' }), s = t.objectStore(store)
     let out: T
     const r = fn(s)
@@ -102,7 +99,7 @@ async function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectS
     t.oncomplete = () => res(out)
     t.onerror = () => rej(t.error)
     t.onabort = () => rej(t.error || new Error('Operación cancelada (¿sin espacio?)'))
-  })
+  }))
 }
 
 export const DB = {
@@ -152,8 +149,7 @@ export const DB = {
     }
   },
   async resultsOfRaw(tid: string): Promise<Result[]> {
-    const d = await open()
-    return new Promise((res, rej) => { const r = d.transaction('results').objectStore('results').index('tid').getAll(tid); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+    return withDb((d) => new Promise<Result[]>((res, rej) => { const r = d.transaction('results').objectStore('results').index('tid').getAll(tid); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) }))
   },
   async resultsOf(tid: string) { return DB.resolve(await DB.resultsOfRaw(tid)) },
   /** Al eliminar un seguimiento, los comentarios de una publicación solo se borran si ningún otro los usa. */

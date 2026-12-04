@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { createStore, del, entries, set, clear } from 'idb-keyval'
+import { del, entries, set, clear } from 'idb-keyval'
+import { createStore } from '@/lib/idbStore'
 import { uid } from '@/lib/util'
 import type { MediaItem } from './types'
 

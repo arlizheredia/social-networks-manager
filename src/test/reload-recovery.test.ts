@@ -9,6 +9,7 @@ vi.mock('idb-keyval', () => ({
   del: async (k: string, s: string) => { kv.delete(s + '/' + k) },
   entries: async () => [], clear: async () => {}, getMany: async () => [], setMany: async () => {},
 }))
+vi.mock('@/lib/idbStore', async (orig) => ({ ...(await orig<object>()), createStore: (db: string) => db }))
 const tables: Record<string, Map<string, any>> = { posts: new Map(), trackings: new Map(), results: new Map() }
 vi.mock('@/features/comments/db', async (orig) => {
   const a = await orig<typeof import('@/features/comments/db')>()
