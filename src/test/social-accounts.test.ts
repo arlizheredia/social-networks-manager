@@ -45,3 +45,19 @@ describe('Cuentas de la competencia en redes', () => {
     expect(r.competitors.every((c) => c.socialSiteAt)).toBe(true)
   })
 })
+
+describe('Turnos entre competidores', () => {
+  it('con muchos competidores, cada actualización lee primero a los que no se han leído', async () => {
+    const { researchSocial } = await import('@/features/competition/websearch')
+    const { newCompetitor } = await import('@/features/competition/store')
+    const comps = Array.from({ length: 20 }, (_, i) => newCompetitor(`Tienda Numero ${i}`, { status: 'confirmado', socials: [{ network: 'facebook', url: `https://www.facebook.com/tienda${i}`, handle: `tienda${i}`, followers: null }] }))
+    const r1 = await researchSocial({ competitors: comps })
+    const tried1 = r1.competitors.filter((c) => c.socialTriedAt).map((c) => c.name)
+    expect(tried1).toHaveLength(15)
+    const r2 = await researchSocial({ competitors: r1.competitors })
+    // los 5 que faltaban entran en la segunda
+    const now2 = Math.max(...r2.competitors.map((c) => c.socialTriedAt || 0))
+    const tried2 = r2.competitors.filter((c) => c.socialTriedAt === now2).map((c) => c.name)
+    expect(comps.map((c) => c.name).filter((n) => !tried1.includes(n)).every((n) => tried2.includes(n))).toBe(true)
+  })
+})

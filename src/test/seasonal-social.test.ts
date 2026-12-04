@@ -130,3 +130,14 @@ describe('Publicaciones leídas sin texto', () => {
     expect(k.highlights!.map((h) => h.url.split('/').pop())).toEqual(['1', '4', '2'])
   })
 })
+
+describe('Páginas de Facebook con dirección «/p/Nombre-número/» y sin usuario', () => {
+  it('se reconocen (Pa Mi Gente) y sus reels se abren con «&sk=reels_tab»', async () => {
+    const { profileLink, accountMatches } = await import('@/features/competition/social')
+    const p = profileLink('https://www.facebook.com/p/Pa-Mi-Gente-Envios-a-Cuba-100089123456789/')!
+    expect(p).toMatchObject({ network: 'facebook', handle: 'Pa Mi Gente Envios a Cuba', url: 'https://www.facebook.com/p/Pa-Mi-Gente-Envios-a-Cuba-100089123456789/' })
+    expect(accountMatches({ name: 'Pa Mi Gente', aliases: [], url: '' }, p.handle)).toBe(true)
+    expect(feedUrls(p as never)).toEqual(['https://www.facebook.com/profile.php?id=100089123456789&sk=reels_tab', 'https://www.facebook.com/profile.php?id=100089123456789'])
+    expect(feedUrls({ network: 'facebook', url: 'https://www.facebook.com/profile.php?id=61550000000', handle: '61550000000' })[0]).toBe('https://www.facebook.com/profile.php?id=61550000000&sk=reels_tab')
+  })
+})

@@ -67,6 +67,8 @@ export interface Competitor {
   socialsRejected?: string[]
   /** Cuándo se buscaron sus redes en su sitio (iconos y enlaces de la portada). */
   socialSiteAt?: number
+  /** Cuándo se intentaron leer sus redes por última vez (para repartir los turnos entre competidores). */
+  socialTriedAt?: number
 }
 export interface AdsInfo { at: number; url: string; active: number; since: string; samples: string[]; prices: PriceRef[] }
 export interface TelegramInfo { at: number; url: string; title: string; samples: string[]; prices: PriceRef[]; combos: number }

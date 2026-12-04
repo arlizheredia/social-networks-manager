@@ -514,7 +514,12 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
   // sus cuentas en Facebook, Instagram y TikTok: las ya encontradas y las que haya en su ficha (su enlace o sus direcciones de referencia)
   let competitors = opts.competitors.map((c) => ({ ...c, socials: profilesFrom([c.url || '', ...(c.refUrls || [])], (c.socials || []).filter((p) => isSocialNet(p.network))) }))
   // confirmados primero; después los sin confirmar (también entran en el informe)
-  const main = [...competitors].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || (b.mentions || 0) - (a.mentions || 0)).slice(0, opts.maxCompetitors ?? 12)
+  // por turnos: primero los que nunca se leyeron (o sin cuentas encontradas) y los que hace más tiempo que no se leen;
+  // confirmados antes que los sin confirmar. Así, con muchos competidores, todos se cubren en pocas actualizaciones
+  // (antes eran siempre los mismos 12 y el resto nunca se leía)
+  const lastRead = (c: Competitor) => Math.max(c.socialTriedAt || 0, ...(c.socials || []).map((p) => p.at || 0))
+  const main = [...competitors].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || lastRead(a) - lastRead(b) || (b.mentions || 0) - (a.mentions || 0)).slice(0, opts.maxCompetitors ?? 15)
+  { const now = Date.now(); main.forEach((c0) => { const c = competitors.find((x) => x.id === c0.id); if (c) c.socialTriedAt = now }) }
   let error = ''
   // 1. sus redes en su propio sitio: los iconos y enlaces de la portada (mucho más rápido que buscarlas en Google, y
   //    son las oficiales). Una vez por semana, solo si le falta alguna red; si la portada no las muestra sin abrirla
@@ -568,7 +573,7 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
   const refs = await findReferents(competitors, step)
   // 3. últimas publicaciones de cada cuenta (y sus seguidores)
   const accounts = [
-    ...main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 30),
+    ...main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 40),
     ...refs.map((r) => ({ c: newCompetitor(r.name, { id: 'ref:' + r.url, status: 'pendiente' }) as Competitor, p: { network: r.network, url: r.url, handle: r.handle, followers: null } as SocialProfile })),
   ]
   const posts: SocialPost[] = []

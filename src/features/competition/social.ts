@@ -168,6 +168,9 @@ export function socialQueries(comps: Pick<Competitor, 'name'>[] = []) {
 /** Enlace a un perfil (no a una publicación): red y usuario. */
 export function profileLink(url: string): { network: SocialNet; handle: string; url: string } | null {
   // páginas de Facebook sin nombre de usuario: «profile.php?id=123» y «people/Nombre/123»
+  // páginas nuevas de Facebook: «facebook.com/p/Pa-Mi-Gente-Envios-a-Cuba-100089…/» (nombre con guiones y número)
+  const pp = String(url || '').match(/^https?:\/\/(?:[\w-]+\.)?(?:facebook|fb)\.com\/p\/([^/?#]+?)-(\d{8,})\/?(?:[?#].*)?$/i)
+  if (pp) return { network: 'facebook', handle: decodeURIComponent(pp[1]).replace(/-/g, ' '), url: `https://www.facebook.com/p/${pp[1]}-${pp[2]}/` }
   const id = String(url || '').match(/^https?:\/\/(?:[\w-]+\.)?(?:facebook|fb)\.com\/(?:profile\.php\?(?:[^#]*&)?id=(\d{5,})|people\/([^/?#]+)\/(\d{5,}))/i)
   if (id) return { network: 'facebook', handle: id[2] ? decodeURIComponent(id[2]).replace(/-/g, ' ') : id[1], url: id[1] ? `https://www.facebook.com/profile.php?id=${id[1]}` : `https://www.facebook.com/people/${id[2]}/${id[3]}/` }
   const u = String(url || '').split(/[?#]/)[0].replace(/\/$/, '')
@@ -433,6 +436,9 @@ export function feedUrl(p: Pick<SocialProfile, 'network' | 'url' | 'handle'>) {
  * álbumes: donde suelen publicar las ofertas); en TikTok, el perfil.
  */
 export function feedUrls(p: Pick<SocialProfile, 'network' | 'url' | 'handle'>) {
+  // páginas de Facebook sin usuario («profile.php?id=…», «/p/Nombre-123…/»): sus reels están en «&sk=reels_tab»
+  const fbId = p.network === 'facebook' ? (p.url.match(/profile\.php\?(?:[^#]*&)?id=(\d{5,})/) || p.url.match(/facebook\.com\/(?:p|people)\/[^/?#]+?[-/](\d{8,})\/?$/) || [])[1] : ''
+  if (fbId) return [`https://www.facebook.com/profile.php?id=${fbId}&sk=reels_tab`, `https://www.facebook.com/profile.php?id=${fbId}`]
   const base = p.url.replace(/\/$/, '')
   return p.network === 'instagram' || p.network === 'facebook' ? [`${base}/reels/`, p.network === 'instagram' ? `${base}/` : base] : [base]
 }
