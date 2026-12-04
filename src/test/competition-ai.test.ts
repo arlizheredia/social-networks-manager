@@ -133,7 +133,11 @@ describe('Propuesta de contenidos por provincia y red social', () => {
     expect(nets[0].ideas.find((x) => x.province === 'Holguín')!.examples!.map((e) => e.title).join(' ')).toMatch(/Holguín/)
     const html = compHtml(m)
     expect(html).toContain('Ideas de publicaciones y reels')
-    expect(html).toMatch(/<ol><li><b>Reel 20–30 s<\/b> · Así llega un combo a /)
+    expect(html).toMatch(/<ul><li><b>Reel 20–30 s<\/b> · Así llega un combo a /)
+    // agrupado por provincia primero y, dentro, por red social
+    const part = html.slice(html.indexOf('Por red social'))
+    expect(part.indexOf('<h4>Holguín</h4>')).toBeGreaterThan(0)
+    expect(part.indexOf('<h4>Holguín</h4>')).toBeLessThan(part.indexOf('<b>Instagram</b>', part.indexOf('<h4>Holguín</h4>')))
   })
 })
 

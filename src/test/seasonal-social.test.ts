@@ -88,3 +88,45 @@ describe('Cada publicación una sola vez', () => {
     expect(p).toHaveLength(2)
   })
 })
+
+describe('Publicaciones con más impacto: relativo a cada cuenta y de los últimos 30 días', () => {
+  it('compara con la media de su cuenta, marca las destacadas, explica por qué funcionaron y deja fuera lo antiguo', async () => {
+    const day = 864e5, now = Date.now()
+    const c = newCompetitor('Cubakilos', { status: 'confirmado', socials: [{ network: 'facebook', url: 'https://www.facebook.com/cubakilos', handle: 'cubakilos', followers: 20000 }] })
+    const P = (n: number, text: string, r: number, cm: number, ago: number): SocialPost => ({ url: `https://www.facebook.com/cubakilos/posts/${n}`, network: 'facebook', who: 'Cubakilos', text, dynamics: dynamicsOf(text), reactions: r, comments: cm, shares: 0, views: null, reach: r + 2 * cm, source: 'perfil', at: now, postedAt: now - ago * day })
+    const posts = [
+      P(1, 'SORTEO de un combo para tu mamá: comenta y etiqueta a tu familia en Cuba', 900, 300, 3),   // la que destaca
+      P(2, 'Combo cárnico a 45 USD con envío a Holguín', 100, 10, 6),
+      P(3, 'Combo de aseo con entrega a domicilio', 80, 5, 10),
+      P(4, 'Combo navideño de hace dos meses, el más visto', 5000, 900, 60),                        // fuera de la ventana
+    ]
+    const S = buildSocialStudy({ brand: 'Kanasta24', posts, comps: [c], comments: [] })!
+    const k = S.byCompetitor[0].content
+    expect(k.highlights!.map((h) => h.url.split('/').pop())).toEqual(['1', '2', '3'])
+    const h = k.highlights![0]
+    expect(h.ratio).toBeGreaterThanOrEqual(1.8) // mediana de la cuenta 810: la viral antigua no dispara la referencia
+    expect(h.per1k).toBe(75)  // (900 + 2 × 300) / 20 000 × 1 000
+    expect(h.why).toEqual(expect.arrayContaining(['sorteo', 'pide comentar o etiquetar']))
+    expect(k.lesson).toMatch(/^Le funciona: /)
+    const { compHtml } = await import('@/features/competition/html')
+    const html = compHtml({ brand: 'Kanasta24', period: 'p', provinces: ['Holguín'], network: 'Facebook', generatedAt: new Date().toISOString(), summary: [], mainRec: '', threats: [], payEco: { zelle: [], byCompetitor: [], brandHasZelle: false }, prices: [], provinceRows: [],
+      social: { total: 0, pos: 0, neg: 0, neu: 0, posPct: 0, negPct: 0, authors: [], themes: [], strong: [], improve: [], reading: [] }, coverageQs: [], evidence: [], proposals: [], recommendations: [], pending: [], conclusions: [], annexes: [], detected: [], sources: { tracks: [], comments: 0 }, socialStudy: S } as never)
+    expect(html).toContain('Publicaciones y reels con más impacto por competidor</b> (últimos 30 días)')
+    expect(html).toContain('Frente a lo habitual')
+    expect(html).toContain('Destacada')
+    expect(html).not.toContain('Lo más reciente de cada competidor')
+  })
+})
+
+describe('Publicaciones leídas sin texto', () => {
+  it('cuentan en contenidos e impacto (no se sabe su tema); las de otros temas no', () => {
+    const now = Date.now()
+    const c = newCompetitor('Cuballama', { status: 'confirmado', socials: [{ network: 'facebook', url: 'https://www.facebook.com/cuballama', handle: 'cuballama', followers: 640000 }] })
+    const P = (n: number, text: string, r: number): SocialPost => ({ url: `https://www.facebook.com/cuballama/posts/${n}`, network: 'facebook', who: 'Cuballama', text, dynamics: dynamicsOf(text), reactions: r, comments: 2, shares: 0, views: null, reach: r + 4, source: 'perfil', at: now, postedAt: now - n * 864e5 })
+    const S = buildSocialStudy({ brand: 'Kanasta24', posts: [P(1, '', 300), P(2, '', 40), P(3, 'Recarga doble con saldo y datos', 900), P(4, 'Combo de pollo con envío a Holguín', 60)], comps: [c], comments: [] })!
+    const k = S.byCompetitor[0].content
+    expect(k.read).toEqual({ all: 4, onTopic: 1, noText: 2 })
+    // la de recargas (aunque sea la de más interacción) no sale; las sin texto sí
+    expect(k.highlights!.map((h) => h.url.split('/').pop())).toEqual(['1', '4', '2'])
+  })
+})

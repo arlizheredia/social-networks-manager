@@ -149,34 +149,49 @@ function dynamicsBody(m: CompModel) {
     return H.join('\n')
   }
   H.push(table(['Dinámica', 'Publicaciones', 'Interacción media', 'Máxima'], S.dynamics.map((d) => [d.label, String(d.posts), String(d.avgReach), String(d.maxReach)])))
-  // por competidor: lo más reciente de sus páginas oficiales y qué dinámicas usa
-  const withRecent = S.byCompetitor.filter((c) => c.content.recent?.n)
-  if (withRecent.length) H.push('<p><b>Lo más reciente de cada competidor</b> (sus páginas oficiales en Facebook, Instagram y TikTok)</p>',
-    table(['Competidor', 'Publicaciones analizadas', 'Desde', 'Dinámicas que usa', 'La que más interacción le da'], withRecent.map((c) => {
-      const r = c.content.recent!, best = [...r.dynamics].sort((a, b) => b.avg - a.avg)[0]
-      return [{ html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) }, String(r.n), r.since ? new Date(r.since).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '—',
-        r.dynamics.length ? r.dynamics.map((x) => `${x.label.toLowerCase()} (${x.n})`).join(', ') : 'sin dinámica reconocible', best ? `${best.label} · ${best.avg} de interacción media` : '—']
-    })))
   if (S.formats && S.formats.length > 1) H.push(`<p><b>Por formato:</b> ${esc(S.formats.map((f) => `${f.label.toLowerCase()}, ${f.avg} de interacción media (${f.n})`).join('; '))}.</p>`)
   if (S.takeaways.length) H.push('<p><b>Lectura</b></p>', ul(S.takeaways))
   if (S.referents?.length) H.push('<p><b>Referentes del sector</b> (negocios parecidos que venden solo por redes; no son competidores con ficha)</p>',
     table(['Negocio', 'Red', 'Publicaciones leídas', 'Interacción media', 'Lo que mejor le funciona'], S.referents.map((r) => [{ html: esc(r.name) + R.cite(r.url, `${r.name} en ${NET[r.network]}`) }, NET[r.network], String(r.posts), String(r.avgEng), r.bestDynamic || '—'])))
-  if (S.top.length) {
-    // por competidor (primero el de la publicación con más impacto) y, dentro de cada uno, por red: Facebook,
-    // Instagram y TikTok, de más a menos actividad
-    const ORDER = ['facebook', 'instagram', 'tiktok'], best = new Map<string, number>()
-    // las con más actividad de cada competidor (con su fecha) y las del sector (hasta 10 por red)
-    const all = [...S.byCompetitor.flatMap((c) => (c.content.top || []).map((p) => ({ ...p, who: c.name }))), ...S.top.map((p) => ({ ...p, postedAt: null as number | null }))]
-    const seen = new Set<string>()
-    const pool = all.filter((p) => !seen.has(p.url) && !!seen.add(p.url))
-    // impacto: interacción (reacciones + comentarios + compartidos); los informes guardados antes, por alcance
-    const eng = (p: { engagement?: number; reach: number }) => p.engagement ?? p.reach
-    pool.forEach((p) => best.set(p.who, Math.max(best.get(p.who) || 0, eng(p))))
-    const rows = pool.sort((a, b) => (best.get(b.who)! - best.get(a.who)!) || a.who.localeCompare(b.who) || ORDER.indexOf(a.network) - ORDER.indexOf(b.network) || eng(b) - eng(a))
-    H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red: primero las que combinan más reacciones y comentarios</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
-      i && rows[i - 1].who === p.who ? '' : { html: `${esc(p.who)}${pendTag((m.socialStudy?.byCompetitor || []).some((c) => c.name === p.who && c.pending))}` },
-      i && rows[i - 1].who === p.who && rows[i - 1].network === p.network ? '' : NET[p.network], p.postedAt ? new Date(p.postedAt).toLocaleDateString('es', { timeZone: 'UTC' }) : '—', p.metrics, p.dynamics.join(', ') || '—',
-      { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}${R.cite(p.url, `Publicación de ${p.who} en ${NET[p.network]}`)}<br>${postLink(p.url)}` }])))
+  // publicaciones con más impacto: por competidor, las de los últimos 30 días que más superan la media de su cuenta
+  const hl = S.byCompetitor.filter((c) => c.content.highlights?.length)
+  if (hl.length) {
+    const day = (t: number | null) => (t ? new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '—')
+    const x = (r: number | null) => (r == null ? '—' : `×${String(r).replace('.', ',')}`)
+    // primero los competidores con la publicación que más supera lo habitual
+    const sorted = [...hl].sort((a, b) => (b.content.highlights![0].ratio ?? -1) - (a.content.highlights![0].ratio ?? -1) || b.content.highlights![0].engagement - a.content.highlights![0].engagement)
+    H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> (últimos 30 días)</p>',
+      '<p class="muted">Impacto relativo: cuántas veces supera la interacción habitual de su propia cuenta en esa red (la mediana; ×2 = el doble de lo habitual), así se comparan negocios grandes y pequeños; y su interacción por cada 1 000 seguidores. «Destacada»: dos o más veces lo habitual.</p>')
+    sorted.forEach((c) => {
+      const r = c.content.recent
+      H.push(`<p class="lead"><b>${esc(c.name)}</b>${pendTag(c.pending)}${citeComp(c.name)}${r?.n ? ` <span class="muted">· ${r.n} publicaci${r.n === 1 ? 'ón analizada' : 'ones analizadas'}${r.since ? ` desde el ${esc(day(r.since))}` : ''}</span>` : ''}</p>`,
+        c.content.lesson ? `<p>${esc(c.content.lesson)}</p>` : '',
+        table(['Publicación', 'Interacción', 'Frente a lo habitual', 'Por qué funcionó', 'Texto'], c.content.highlights!.map((h) => [
+          `${day(h.postedAt)} · ${NET[h.network]} · ${h.format === 'reel' ? 'reel o vídeo' : 'publicación'}`,
+          h.metrics || String(h.engagement),
+          { html: `${esc(x(h.ratio))}${(h.ratio ?? 0) >= 2 ? ' ' + badge('Destacada', 'good') : ''}${h.per1k != null ? `<br><span class="muted">${esc(String(h.per1k).replace('.', ','))} por cada 1 000 seguidores</span>` : ''}` },
+          [h.why.join(', '), h.dynamics.length ? `(${h.dynamics.join(', ').toLowerCase()})` : ''].filter(Boolean).join(' ') || '—',
+          { html: `${h.text ? `«${esc(h.text.slice(0, 90))}${h.text.length > 90 ? '…' : ''}»` : '<span class="muted">Sin texto (no se pudo leer su descripción)</span>'}${R.cite(h.url, `Publicación de ${c.name} en ${NET[h.network]}`)}<br>${postLink(h.url)}` },
+        ])))
+    })
+  } else {
+    if (S.top.length) {
+      // por competidor (primero el de la publicación con más impacto) y, dentro de cada uno, por red: Facebook,
+      // Instagram y TikTok, de más a menos actividad
+      const ORDER = ['facebook', 'instagram', 'tiktok'], best = new Map<string, number>()
+      // las con más actividad de cada competidor (con su fecha) y las del sector (hasta 10 por red)
+      const all = [...S.byCompetitor.flatMap((c) => (c.content.top || []).map((p) => ({ ...p, who: c.name }))), ...S.top.map((p) => ({ ...p, postedAt: null as number | null }))]
+      const seen = new Set<string>()
+      const pool = all.filter((p) => !seen.has(p.url) && !!seen.add(p.url))
+      // impacto: interacción (reacciones + comentarios + compartidos); los informes guardados antes, por alcance
+      const eng = (p: { engagement?: number; reach: number }) => p.engagement ?? p.reach
+      pool.forEach((p) => best.set(p.who, Math.max(best.get(p.who) || 0, eng(p))))
+      const rows = pool.sort((a, b) => (best.get(b.who)! - best.get(a.who)!) || a.who.localeCompare(b.who) || ORDER.indexOf(a.network) - ORDER.indexOf(b.network) || eng(b) - eng(a))
+      H.push('<p><b>Publicaciones y reels con más impacto por competidor</b> ordenadas por red: primero las que combinan más reacciones y comentarios</p>', table(['Competidor', 'Red', 'Fecha', 'Actividad', 'Dinámica', 'Publicación'], rows.map((p, i) => [
+        i && rows[i - 1].who === p.who ? '' : { html: `${esc(p.who)}${pendTag((m.socialStudy?.byCompetitor || []).some((c) => c.name === p.who && c.pending))}` },
+        i && rows[i - 1].who === p.who && rows[i - 1].network === p.network ? '' : NET[p.network], p.postedAt ? new Date(p.postedAt).toLocaleDateString('es', { timeZone: 'UTC' }) : '—', p.metrics, p.dynamics.join(', ') || '—',
+        { html: `${esc(p.text.slice(0, 100) || 'Sin texto')}${R.cite(p.url, `Publicación de ${p.who} en ${NET[p.network]}`)}<br>${postLink(p.url)}` }])))
+    }
   }
   return H.join('\n')
 }
@@ -190,8 +205,9 @@ function byCompetitorBody(m: CompModel) {
     return [
       { html: esc(c.name) + pendTag(c.pending) + citeComp(c.name) },
       { html: c.profiles.length ? c.profiles.map((p) => `${esc(NET[p.network])}${p.followers != null ? ': ' + esc(n(p.followers)) : ''}${R.cite(p.url, `Perfil de ${c.name} en ${NET[p.network]}`)}`).join('<br>') : 'Sin perfiles encontrados' },
-      { html: k.posts ? [
-        `${k.posts} publicaci${k.posts === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}`,
+      { html: (k.read?.all || k.posts) ? [
+        k.read ? `${k.read.all} publicaci${k.read.all === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}<br><span class="muted">${k.read.onTopic} sobre combos y envíos${k.read.noText ? ` · ${k.read.noText} sin texto` : ''}${k.read.all - k.read.onTopic - k.read.noText > 0 ? ` · ${k.read.all - k.read.onTopic - k.read.noText} de otros temas` : ''}</span>`
+          : `${k.posts} publicaci${k.posts === 1 ? 'ón leída' : 'ones leídas'}${k.perWeek ? ` · unas ${String(k.perWeek).replace('.', ',')} por semana` : ''}`,
         k.formats?.length ? esc(k.formats.map((f) => `${f.label.toLowerCase().replace(/ \(.*\)/, '')}: ${f.n}`).join(', ')) + (k.bestFormat ? `; rinden más los ${esc(k.bestFormat.toLowerCase().replace(/ \(.*\)/, ''))}` : '') : '',
         k.bestDynamic ? `le funciona mejor: ${esc(k.bestDynamic.label.toLowerCase())}` : k.dynamics.length ? esc(k.dynamics.slice(0, 2).map((x) => x.label.toLowerCase()).join(', ')) : '',
         k.best ? `la de más interacción${R.cite(k.best.url, `Publicación de ${c.name}`)}` : '',
@@ -253,11 +269,16 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
     const next = SE.find((e) => e.orderBy && e.daysLeft <= 35)
     if (next) H.push(callout(`<p class="kicker">Próxima campaña</p><p class="big">${esc(next.name)} en ${next.daysLeft} días: último día para pedir el ${esc(day(next.orderBy!))}.</p>`))
   }
-  G.networks.forEach((n) => {
-    H.push(h4(n.network), `<p><b>Objetivo:</b> ${esc(n.goal)} <b>Formatos:</b> ${esc(n.formats.join('; '))}. <b>Frecuencia:</b> ${esc(n.frequency)}.</p>`,
-      table(['Provincia', 'Ideas de publicaciones y reels'], n.ideas.map((x) => [x.province, x.examples?.length
-          ? { html: '<ol>' + x.examples.slice(0, 5).map((e) => `<li><b>${esc(e.format)}</b> · ${esc(e.title)}. ${esc(e.copy)}</li>`).join('') + '</ol>' }
-          : x.text])))
+  // cada red en una línea (objetivo, formatos, frecuencia) y después, por provincia, las ideas de cada red
+  H.push(h4('Por red social'), table(['Red', 'Objetivo', 'Formatos', 'Frecuencia'], G.networks.map((n) => [{ html: `<b>${esc(n.network)}</b>` }, n.goal, n.formats.join('; '), n.frequency])))
+  const provs = [...new Set(G.networks.flatMap((n) => n.ideas.map((x) => x.province)))]
+  provs.forEach((p) => {
+    H.push(h4(p), table(['Red', 'Ideas de publicaciones y reels'], G.networks.map((n) => {
+      const x = n.ideas.find((i) => i.province === p)
+      return [{ html: `<b>${esc(n.network)}</b>` }, !x ? '—' : x.examples?.length
+        ? { html: '<ul>' + x.examples.slice(0, 5).map((e) => `<li><b>${esc(e.format)}</b> · ${esc(e.title)}. <span class="muted">${esc(e.copy)}</span></li>`).join('') + '</ul>' }
+        : x.text]
+    })))
   })
   H.push(h4('Calendario de la semana'), table(['Día', 'Red', 'Contenido'], G.calendar.map((c) => [c.day, c.network, c.content])))
   if (m.proposals.length) H.push(h4('Publicaciones listas para Facebook'), ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))

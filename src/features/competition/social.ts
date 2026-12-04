@@ -20,9 +20,9 @@ import { isFoodCombo } from './combos'
 import { pricesIn } from './data'
 
 /** Versión de la extensión que lee los reels de Facebook, Instagram y TikTok con su actividad. */
-export const SOCIAL_EXT_VERSION = '2.6.6'
+export const SOCIAL_EXT_VERSION = '2.6.7'
 /** Versión de la lectura de redes: si cambia, las redes de la competencia se vuelven a leer aunque se leyeran hace poco. */
-export const SOCIAL_V = 5
+export const SOCIAL_V = 6
 /** Redes que se estudian: Facebook, Instagram y TikTok. */
 export type SocialNet = 'facebook' | 'instagram' | 'tiktok'
 export const SOCIAL_TXT: Record<SocialNet, string> = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' }
@@ -91,6 +91,9 @@ export function isOnTopic(text: string) {
   const on = (t.match(ON_TOPIC) || []).length, off = (t.match(OFF_TOPIC) || []).length
   return on > 0 && on > off
 }
+
+/** Solo se deja fuera lo que claramente es de otro tema (recargas, viajes…); sin texto no se sabe: cuenta. */
+export const notOffTopic = (text: string) => !String(text || '').trim() || isOnTopic(text)
 
 /* ---------- Alcance visible ---------- */
 /** «1,2 mil» → 1200; «12.3K» → 12300; «2 M» → 2 000 000; «345» → 345. */
@@ -214,11 +217,21 @@ export interface SocialStudy {
     pending?: boolean
     profiles: { network: SocialNet; url: string; followers: number | null }[]
     content: { posts: number; networks: string[]; dynamics: { label: string; n: number }[]; best?: { url: string; reach: number; text: string }
+      /** De lo leído: cuántas son del enfoque de la marca y cuántas sin texto (no se pudo leer su descripción). */
+      read?: { all: number; onTopic: number; noText: number }
       /** Publicaciones por semana (aproximado, por las fechas de lo leído). */
       perWeek?: number | null
       /** Formatos: cuántas de cada uno y su interacción media; y el que mejor le funciona. */
       formats?: { key: 'reel' | 'publicacion'; label: string; n: number; avg: number }[]
       bestFormat?: string
+      /**
+       * Sus publicaciones con más impacto de los últimos 30 días (hasta 3): cuántas veces superan lo habitual de su
+       * propia cuenta en esa red (la mediana de su interacción), su interacción por cada 1 000 seguidores y qué las hizo
+       * funcionar.
+       */
+      highlights?: { url: string; network: SocialNet; format: 'reel' | 'publicacion'; postedAt: number | null; engagement: number; metrics: string; ratio: number | null; per1k: number | null; dynamics: string[]; why: string[]; text: string }[]
+      /** Lectura en una línea: lo que mejor le funciona. */
+      lesson?: string
       /** Lo más reciente de sus páginas oficiales: desde qué fecha y sus dinámicas con la interacción media de cada una. */
       recent?: { n: number; since: number | null; dynamics: { label: string; n: number; avg: number }[] }
       /** Sus publicaciones y reels con más actividad (de sus cuentas). */
@@ -326,6 +339,10 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
     const bestDynamic = byDyn[0]
     // contenidos: frecuencia (por las fechas de lo leído) y formatos
     const own = mineAll.filter((p) => p.source === 'perfil'), ownRel = own.filter(rel)
+    // para su impacto y sus contenidos solo se deja fuera lo que claramente es de otro tema (las publicaciones cuya
+    // descripción no se pudo leer cuentan, sin explicación de por qué funcionaron)
+    const ownOk = own.filter((p) => notOffTopic(p.text))
+    const noText = own.filter((p) => !String(p.text || '').trim()).length
     const dates = own.map((p) => p.postedAt).filter((d): d is number => !!d).sort((a, b) => a - b)
     const perWeek = dates.length >= 3 ? Math.round((dates.length / Math.max(1, (Date.now() - dates[0]) / (7 * 864e5))) * 10) / 10 : null
     const fmts = formatsOf(own), bestFormat = fmts.length > 1 ? [...fmts].sort((a, b) => b.avg - a.avg)[0].label : undefined
@@ -338,9 +355,28 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
     const withEng = own.filter((p) => p.reactions != null || p.comments != null)
     const fol = (net: SocialNet) => profs.find((x) => x.network === net)?.followers || null
     const per = withEng.map((p) => { const f = fol(p.network); return f ? (engagementOf(p) / f) * 1000 : null }).filter((x): x is number => x != null)
+    // impacto: sus publicaciones del enfoque de la marca de los últimos 30 días, comparadas con lo habitual de su propia
+    // cuenta en esa red (todas sus publicaciones leídas) y por cada 1 000 seguidores
+    const W30 = Date.now() - 30 * 864e5
+    // (lo habitual de la cuenta: la mediana, para que una publicación viral no dispare la referencia)
+    const avgNet = (net: SocialNet) => { const l = own.filter((p) => p.network === net && (p.reactions != null || p.comments != null)).map(engagementOf).sort((a, b) => a - b); if (l.length < 2) return null; const m = l.length >> 1; return (l.length % 2 ? l[m] : (l[m - 1] + l[m]) / 2) || null }
+    const highlights = ownOk.filter((p) => (p.postedAt ?? p.at) >= W30 && engagementOf(p) > 0).map((p) => {
+      const e = engagementOf(p), avg = avgNet(p.network), f = profs.find((x) => x.network === p.network)?.followers || null
+      return { url: p.url, network: p.network, format: formatOf(p.url), postedAt: p.postedAt ?? null, engagement: e, metrics: engagementTxt(p), ratio: avg ? Math.round((e / avg) * 10) / 10 : null,
+        per1k: f ? Math.round((e / f) * 10000) / 10 : null, dynamics: p.dynamics.map((k) => DYN_TXT[k]), why: whyItWorked(p), text: p.text }
+    }).sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1) || b.engagement - a.engagement).slice(0, 3)
+    const lesson = (() => {
+      const h = highlights[0]
+      if (!h) return undefined
+      const strong = highlights.filter((x) => (x.ratio ?? 0) >= 1.5)
+      const reasons = strong.flatMap((x) => x.why), top = reasons.sort((a, b) => reasons.filter((r) => r === b).length - reasons.filter((r) => r === a).length)[0]
+      if (strong.length && top) return `Le funciona: ${top} (${strong.length === 1 ? `×${String(strong[0].ratio).replace('.', ',')} lo habitual` : `${strong.length} publicaciones por encima de lo habitual`}).`
+      if (h.ratio != null && h.ratio < 1.2) return 'Ninguna publicación reciente destaca sobre lo habitual: su contenido rinde parejo.'
+      return `Su publicación con más interacción: ${h.why[0] || h.dynamics[0]?.toLowerCase() || 'sin un motivo claro'}.`
+    })()
     const commu = { avgEng: withEng.length ? avgEng(withEng) : null, avgComments: withEng.length ? Math.round(withEng.reduce((a, p) => a + (p.comments || 0), 0) / withEng.length) : null, per1k: per.length ? Math.round((per.reduce((a, x) => a + x, 0) / per.length) * 10) / 10 : null }
     const reading2 = reading + (bestDynamic && byDyn.length > 1 ? ` Lo que más actividad le da: ${bestDynamic.label.toLowerCase()} (${fmt(bestDynamic.avgReach)} de interacción media).` : '')
-    return { name: c.name, pending: c.status === 'pendiente', profiles: profs, content: { posts: mine.length, networks: nets, dynamics: dyn.slice(0, 4), best: best ? { url: best.url, reach: best.reach, text: best.text } : undefined, top, bestDynamic, perWeek, formats: fmts, bestFormat, recent: { n: ownRel.length, since: dates.length ? dates[0] : null, dynamics: byDyn.map((x) => ({ label: x.label, n: x.posts, avg: x.avgReach })) } }, offers: { ...offers, social }, community: { ...commu, followers, comments: people.length, pos, neg, replies, questions }, reading: reading2 }
+    return { name: c.name, pending: c.status === 'pendiente', profiles: profs, content: { posts: mine.length, networks: nets, dynamics: dyn.slice(0, 4), best: best ? { url: best.url, reach: best.reach, text: best.text } : undefined, top, bestDynamic, perWeek, formats: fmts, bestFormat, highlights, lesson, read: { all: own.length, onTopic: ownRel.length, noText }, recent: { n: ownOk.length, since: dates.length ? dates[0] : null, dynamics: byDyn.map((x) => ({ label: x.label, n: x.posts, avg: x.avgReach })) } }, offers: { ...offers, social }, community: { ...commu, followers, comments: people.length, pos, neg, replies, questions }, reading: reading2 }
   })
   const brandPosts = posts.filter((p) => isBrand(p.who))
   const brandDyn = [...new Set(brandPosts.flatMap((p) => p.dynamics))]
@@ -470,6 +506,25 @@ export function postFromPage(c: Pick<Competitor, 'name'>, network: SocialNet, ur
   const q = (page.meta?.ogDesc || '').match(/[:：]\s*[«"“](.+?)[»"”]\s*(?:\.|$)/)
   const text = (q ? q[1] : page.meta?.ogDesc || page.meta?.ogTitle || page.title || '').replace(/\s+/g, ' ').trim().slice(0, 240)
   return { url, network, who: c.name, text, dynamics: dynamicsOf(`${text} ${meta}`, url), ...m, reach: reachOf(m), source: 'perfil', at: now, postedAt: dateIn(meta) }
+}
+
+/**
+ * Qué hizo funcionar una publicación, por lo que dice su texto y su formato (hasta 3 motivos): precio visible, oferta,
+ * sorteo, pide comentar o etiquetar, emoción familiar, fecha señalada, entrega real, pregunta, vídeo.
+ */
+export function whyItWorked(p: Pick<SocialPost, 'text' | 'url' | 'dynamics'>): string[] {
+  const t = normL(p.text || ''), d = new Set(p.dynamics), out: string[] = []
+  if (d.has('sorteo')) out.push('sorteo')
+  if (/(comenta|etiqueta|comparte|escribenos|dinos|cuentanos|deja tu)/.test(t)) out.push('pide comentar o etiquetar')
+  if (pricesIn(p.text || '').length) out.push('precio visible')
+  if (d.has('oferta') && !out.includes('sorteo')) out.push('oferta o descuento')
+  if (d.has('fecha')) out.push('fecha señalada')
+  if (d.has('familia')) out.push('emoción familiar')
+  if (d.has('testimonio')) out.push('entrega real o testimonio')
+  if (d.has('novedad')) out.push('combo nuevo')
+  if (/\?/.test(p.text || '') && !out.includes('pide comentar o etiquetar')) out.push('pregunta al público')
+  if (formatOf(p.url) === 'reel') out.push('vídeo')
+  return out.slice(0, 3)
 }
 
 /* ---------- Influencers que colaboran con la competencia ---------- */
