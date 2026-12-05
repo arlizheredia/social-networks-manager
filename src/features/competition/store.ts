@@ -75,6 +75,13 @@ export interface Competitor {
   /** Huella de las páginas leídas de su sitio en la última lectura y cuántas lecturas seguidas salió igual (sin cambios). */
   siteSig?: string
   siteSame?: number
+  /** Mapa del sitio: cuándo se leyó y sus páginas de combos (para leer su catálogo completo). */
+  sitemapAt?: number
+  comboUrls?: string[]
+  /** Lo leído de la página de cada combo (contenido y peso que el listado no trae), por dirección. */
+  comboPages?: Record<string, import('./comboDetail').ComboPageMemo>
+  /** Historial de precios de sus combos (subidas, bajadas, nuevos y retirados). */
+  comboLog?: import('./comboDetail').ComboLog[]
   /** Qué se intentó en las últimas actualizaciones y qué salió (se muestra en su ficha). */
   diag?: DiagStep[]
   /** Cuándo se buscaron sus redes en su sitio (iconos y enlaces de la portada). */
@@ -95,6 +102,12 @@ export interface BrandProfile {
   /** Páginas del catálogo de la marca (p. ej. la de combos): se leen siempre al actualizar. */
   catalogUrls?: string[]
   urls?: string[]
+  /** Sus cuentas en Facebook, Instagram y TikTok (enlazadas desde su sitio o indicadas por el usuario): se leen como las de la competencia. */
+  socials?: import('./social').SocialProfile[]
+  /** Su catálogo completo: mapa del sitio y lo leído de la página de cada combo (como con la competencia). */
+  sitemapAt?: number
+  comboUrls?: string[]
+  comboPages?: Record<string, import('./comboDetail').ComboPageMemo>
   /** Resumen de la propuesta de la marca (IA, a partir del sitio). */
   summary?: string
   analyzedAt?: number | null
@@ -134,7 +147,7 @@ export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ 
 export const provKey = (ps: readonly string[]) => PROVINCES.filter((p) => ps.includes(p)).join('|')
 export const analysisName = (ps: readonly string[]) => (ps.length === PROVINCES.length ? 'Todo el oriente' : PROVINCES.filter((p) => ps.includes(p)).join(', '))
 
-interface CompState { /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Papelera: fichas eliminadas, descartadas o limpiadas solas (no se pierden: se pueden restaurar en Ajustes › Datos). */ trash?: { item: Competitor; at: number; why: string }[]; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
+interface CompState { /** Propuestas de contenido de los informes y su seguimiento (publicada, descartada; enlace a la publicación). */ proposals?: import('./contentPlan').ProposalRec[]; /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Papelera: fichas eliminadas, descartadas o limpiadas solas (no se pierden: se pueden restaurar en Ajustes › Datos). */ trash?: { item: Competitor; at: number; why: string }[]; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
 export const useCompetition = create<CompState>()(persist(() => ({
   analyses: [] as Analysis[],
   competitors: [] as Competitor[],
@@ -202,7 +215,7 @@ export function upsertCompetitor(c0: Competitor) {
 }
 /** El usuario confirma una cuenta encontrada en Google: es la del competidor. */
 export function confirmSocial(id: string, url: string) {
-  setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, socials: (c.socials || []).map((p) => (p.url === url ? { ...p, confirmed: true } : p)) } : c)) }))
+  setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, socials: (c.socials || []).map((p) => (p.url === url ? (({ suspect: _s, ...x }) => ({ ...x, confirmed: true }))(p) : p)) } : c)) }))
 }
 /** El usuario descarta una cuenta: no es la del competidor; no se vuelve a asociar y sus publicaciones dejan de contar. */
 export function rejectSocial(id: string, url: string) {

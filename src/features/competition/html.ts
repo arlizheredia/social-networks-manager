@@ -84,9 +84,16 @@ function combosBody(m: CompModel) {
   if (bEntry) H.push(`<p>${badge('Combo de entrada de ' + m.brand, 'info')} «${esc(bEntry.combo.name)}», ${bEntry.combo.price} ${esc(bEntry.combo.currency)} · fuente: ${((s) => (typeof s === 'string' ? esc(s) : s.html))(comboSource(bEntry.combo.url))}</p>`)
   if (C.cheapest.length) H.push('<p><b>Combo más barato de cada uno</b></p>', table(['', 'Combo', 'Precio', 'Peso', 'Precio por libra', 'Contenido', 'Fuente'], C.cheapest.map((x) => [
     x.who + (x.kind === 'por confirmar' ? ' (sin confirmar)' : '') + (x.combos > 1 ? ` · ${x.combos} combos` : ''), x.combo.name + (isFoodCombo(x.combo) ? '' : ' (no es de comida)'), `${x.combo.price} ${x.combo.currency}`, x.combo.weightLb ? `${x.combo.weightLb} lb` : '—',
-    x.combo.perLb != null ? `${x.combo.perLb} USD/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
+    x.combo.perLb != null ? `${x.combo.perLb} ${x.combo.currency}/lb` : '—', x.combo.items.length ? x.combo.items.map((i) => `${i.product}${i.qty ? ` ${i.qty} ${i.unit}` : ''}${i.brand ? ` (${i.brand})` : ''}`).join(', ') : '—',
     comboSource(x.combo.url),
   ]), (i) => C.cheapest[i].kind === 'marca'))
+  // cambios de precio, combos nuevos y retirados (historial de cada lectura de su sitio)
+  if (C.changes?.length) {
+    const KIND = { sube: 'Sube', baja: 'Baja', nuevo: 'Nuevo', retirado: 'Retirado' } as const
+    const rows = C.changes.flatMap((g) => g.list.slice(0, 8).map((x) => [g.who, x.name, KIND[x.kind],
+      x.kind === 'sube' || x.kind === 'baja' ? `${x.from} → ${x.to} ${x.currency} (${x.to! > x.from! ? '+' : ''}${Math.round(((x.to! - x.from!) / x.from!) * 100)}%)` : `${x.to ?? x.from} ${x.currency}`, comboSource(x.url)]))
+    H.push('<p><b>Cambios en los combos</b> <span class="muted">(últimos 30 días)</span></p>', table(['Competidor', 'Combo', 'Cambio', 'Precio', 'Fuente'], rows))
+  }
   if (C.reading.length) H.push(callout('<b>Lectura</b>' + ul(C.reading)))
   return H.join('\n')
 }
@@ -253,11 +260,29 @@ function dataNotes(m: CompModel) {
 }
 
 /** Propuesta de contenidos para el posicionamiento regional por red social (con las publicaciones listas para Facebook). */
+/** Publicaciones listas (con su red, el mejor momento y en qué se basa). */
+const readyHtml = (m: CompModel) => m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b>${p.network ? ` <span class="muted">${esc(p.network)}${p.when ? ` · ${esc(p.when)}` : ''}</span>` : ''}<br>Texto sugerido: ${esc(p.text).replace(/\n/g, '<br>')}</p><p class="muted">Objetivo: ${esc(p.goal)}${p.basis ? ` · Por qué: ${esc(p.basis)}` : ''}</p>`)
 function regionalBody(m: CompModel, h4: (t: string) => string) {
-  const G = m.regional
-  if (!G) return m.proposals.length ? m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`).join('\n') : ''
-  const H: string[] = [`<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, con ejemplos reales de la competencia en cada provincia y cómo adaptarlos.</p>`,
-    h4('Mensaje central'), callout(`<p>${esc(G.message)}</p>`)]
+  const G = m.regional, K = m.contentPlan
+  if (!G) return readyHtml(m).join('\n')
+  const H: string[] = [`<p>Estrategia semanal por red social para posicionar a ${esc(m.brand)} en ${esc(join(m.provinces))}, de acuerdo al momento en Cuba, a las fechas próximas y a lo que de verdad funciona en el sector.</p>`]
+  // el contexto del mes en Cuba va primero: todo lo demás se adapta a él
+  if (K?.month) H.push(h4(`Contexto de ${K.month.name} en Cuba`), callout(`<p>${esc(K.month.themes.map((t) => t[0].toUpperCase() + t.slice(1)).join('. '))}.</p>${K.month.products.length ? `<p><b>Lo que más ayuda a las familias ahora:</b> ${esc(join(K.month.products))}.</p>` : ''}${K.month.cautions.length ? `<p class="muted">Cuidado: ${esc(K.month.cautions.join('; '))}.</p>` : ''}`))
+  H.push(h4('Mensaje central'), callout(`<p>${esc(G.message)}</p>`))
+  if (K?.advantages.length || K?.fixes.length) H.push(table(['', 'Qué', 'Frente a la competencia / qué hacer'], [
+    ...(K?.advantages || []).map((a) => ['Destacar', a.claim[0].toUpperCase() + a.claim.slice(1), a.vs]),
+    ...(K?.fixes || []).map((f) => [{ html: '<b>A corregir</b>' }, f.issue, f.action]),
+  ]))
+  if (K?.works.length) H.push(h4('Qué funciona en el sector'), `<p>Cada dinámica, por su interacción frente a lo habitual de cada cuenta (×1 = lo normal de esa cuenta; con 3 publicaciones o más).</p>`,
+    table(['Dinámica', 'Publicaciones', 'Rendimiento', `${m.brand}`, 'Mejor ejemplo'], K.works.map((w) => [w.label, String(w.posts), `×${String(w.lift).replace('.', ',')}`,
+      w.brandPosts ? `${w.brandPosts} (×${String(w.brandLift).replace('.', ',')})` : 'no lo hace',
+      w.example ? { html: `${esc(w.example.who)}${w.example.metrics ? ` · ${esc(w.example.metrics)}` : ''}${citeRef(w.example.url, `Publicación de ${w.example.who}`)}<br>«${esc(w.example.text)}»` } : '—'])))
+  if (K?.works.length && K.works.every((w) => w.lift >= 0.9 && w.lift <= 1.1)) H.push(`<p class="muted">Con las publicaciones leídas hasta ahora ninguna dinámica destaca sobre las demás: el orden se afinará a medida que se lean más (de la competencia y de ${esc(m.brand)}).</p>`)
+  if (!K?.works.length) H.push(h4('Qué funciona en el sector'), '<p class="muted">Aún no hay suficientes publicaciones del sector sobre combos y envíos (3 o más por dinámica, de 2 cuentas o más) para saber qué funciona: las ideas siguen el contexto del mes y las fechas próximas.</p>')
+  if (K?.formats.length) H.push(`<p class="muted">Formatos: ${K.formats.map((f) => `${f.format === 'reel' ? 'reels y vídeos' : 'fotos y textos'} ×${String(f.lift).replace('.', ',')} (${f.posts})`).join(' · ')}.</p>`)
+  if (K?.baseline) H.push(h4(`${m.brand} en redes`), `<p>${K.baseline.posts} publicaci${K.baseline.posts === 1 ? 'ón leída' : 'ones leídas'}${K.baseline.median != null ? ` · interacción típica: ${K.baseline.median}` : ''}. ${esc(K.baseline.notes.join(' '))}</p>`)
+  else H.push(`<p class="muted">Aún no se leen las redes de ${esc(m.brand)}: añade sus cuentas en Competencia › Tu marca › Sus redes para comparar su contenido con el de la competencia y medir estas propuestas.</p>`)
+  if (K?.times.length) H.push(h4('Mejor momento para publicar (hora de Cuba)'), table(['Red', 'Mejor día', 'Mejor franja'], K.times.map((t) => [t.network, t.day ? `${t.day} (×${String(t.dayLift).replace('.', ',')})` : '—', t.slot ? `${t.slot} (×${String(t.slotLift).replace('.', ',')})` : '—'])))
   // fechas y eventos próximos: las dinámicas van con el momento (Navidad, Fin de año, Día de las Madres…)
   const SE = m.seasonal || []
   if (SE.length) {
@@ -283,14 +308,32 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
     })))
   })
   H.push(h4('Calendario de la semana'), table(['Día', 'Red', 'Contenido'], G.calendar.map((c) => [c.day, c.network, c.content])))
-  if (m.proposals.length) H.push(h4('Publicaciones listas para Facebook'), ...m.proposals.map((p, i) => `<p><b>${i + 1}. ${esc(p.title)}.</b> Texto sugerido: ${esc(p.text)}</p><p class="muted">Objetivo: ${esc(p.goal)}</p>`))
+  if (m.proposals.length) H.push(h4('Publicaciones listas'), ...readyHtml(m))
+  // seguimiento: cómo funcionaron las propuestas que la marca publicó
+  if (K?.results.length) H.push(h4('Cómo funcionaron las propuestas anteriores'), table(['Propuesta', 'Resultado', 'Frente a lo habitual de la marca'], K.results.map((r) => [
+    { html: esc(r.title) + (r.url ? citeRef(r.url, r.title) : '') }, r.metrics || '—', r.lift != null ? `×${String(r.lift).replace('.', ',')}${r.lift >= 1.2 ? ' (funcionó: repetir)' : r.lift < 0.8 ? ' (por debajo: cambiar el enfoque)' : ''}` : 'sin datos aún'])))
   return H.join('\n')
 }
 /** Influencers que colaboran con la competencia (si se detectan). */
 function collabsBody(m: CompModel) {
-  const L = m.influencerCollabs || []
-  if (!L.length) return ''
-  return [`<p>Perfiles de Competencia › Influencers que ya trabajan con la competencia: los nombra una publicación del competidor o aparecen junto a él en Internet. Conviene saberlo antes de proponerles una colaboración.</p>`,
+  const L = m.influencerCollabs || [], F = m.influence
+  const H: string[] = []
+  const fmtN = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.0', '')} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n))
+  const date = (t: number | null) => (t ? new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '—')
+  if (F?.alerts.length) H.push(callout('<b>Avisos</b>' + ulHtml(F.alerts.map((x) => `${esc(x.influencer)} (${x.status === 'colaborando' ? 'colabora con la marca' : 'contactado'}): ${esc(x.how)}${R.cite(x.url, `${x.influencer} y ${x.competitor}`)}`)), 'bad'))
+  if (F?.byCompetitor.length) {
+    H.push('<p><b>Colaboraciones de la competencia</b> <span class="muted">(cuentas que mencionan o etiquetan en sus publicaciones)</span></p>', table(['Competidor', 'Creadores', 'Últimos 30 días', 'Audiencia (90 días)', 'Rendimiento', 'Con quién'], F.byCompetitor.map((b) => [
+      { html: esc(b.who) + pendTag(b.pending) }, String(b.creators.filter((x) => (x.last || 0) >= F.since).length || b.creators.length), b.posts30 ? `${b.posts30} publicaci${b.posts30 === 1 ? 'ón' : 'ones'}` : '—', b.audience ? `${fmtN(b.audience)} seguidores` : '—',
+      b.ratio != null ? `×${String(b.ratio).replace('.', ',')} lo habitual` : '—',
+      { html: b.creators.slice(0, 4).map((x) => `<a href="${esc(x.url)}">@${esc(x.handle)}</a>${x.followers ? ` (${fmtN(x.followers)})` : ''} · ${date(x.last)}${R.cite(x.postUrl, `${b.who} menciona a @${x.handle}`)}`).join('<br>') }])))
+  }
+  if (F?.provinces.some((p) => p.brand || p.rivals.length || p.free)) H.push('<p><b>Creadores por provincia</b> <span class="muted">(los que colaboran con la marca, con cada competidor en los últimos 90 días y los disponibles de tu lista)</span></p>',
+    table(['Provincia', 'Con la marca', 'Con la competencia', 'Disponibles'], F.provinces.map((p) => [p.province, String(p.brand), p.rivals.length ? p.rivals.map((r) => `${r.who} (${r.n})`).join(', ') : '—', String(p.free)])))
+  if (F?.free.length) H.push(`<p><b>Influencers libres para proponer</b>: ${F.free.map((x) => `<a href="${esc(x.url)}">${esc(x.name)}</a> (${esc(x.provinces.join(', '))}${x.followers ? `, ${fmtN(x.followers)} seguidores` : ''}${x.why ? ` · ${esc(x.why)}` : ''})`).join('; ')}. No trabajan con la competencia.</p>`)
+  if (F?.talk.length) H.push('<p><b>Lo que dicen los influencers</b> <span class="muted">(en sus publicaciones recientes)</span></p>', table(['Influencer', 'Nombra a', 'Tono', 'Texto'], F.talk.map((x) => [x.influencer, x.brand ? `${x.about} (tu marca)` : x.about, x.tone, { html: esc(x.text) + R.cite(x.url, `${x.influencer} sobre ${x.about}`) }])))
+  if (F?.risky.length) H.push(`<p class="muted">De tu lista ya trabajan con la competencia: ${F.risky.map((x) => `${esc(x.name)} (${esc(x.competitors.join(', '))})`).join('; ')}. Conviene saberlo antes de proponerles una colaboración.</p>`)
+  if (!L.length) return H.join('\n')
+  return [...H, `<p>Perfiles de Competencia › Influencers que ya trabajan con la competencia: los nombra una publicación del competidor o aparecen junto a él en Internet. Conviene saberlo antes de proponerles una colaboración.</p>`,
     table(['Competidor', 'Influencer', 'Red', 'Seguidores', 'Provincias', 'Cómo se detectó'], L.map((x) => [
       { html: esc(x.competitor) + pendTag(x.pending) }, { html: `<a href="${esc(x.url)}">${esc(x.name)}</a>` }, x.network, x.followers != null ? x.followers.toLocaleString('es') : '—', x.provinces.join(', ') || '—',
       { html: esc(x.how) + (x.evidenceUrl ? R.cite(x.evidenceUrl, `${x.name} y ${x.competitor}`) : '') }]))].join('\n')
@@ -369,7 +412,7 @@ export function compHtml(m: CompModel) {
     ['Publicidad y canales de Telegram', adsBody(m)],
     ['Dinámicas en redes sociales con más alcance', dynamicsBody(m)],
     ['Contenidos, ofertas y comunidad de cada competidor', byCompetitorBody(m)],
-    ['Influencers que colaboran con la competencia', collabsBody(m)],
+    ['Influencers y competencia', collabsBody(m)],
   ])
 
   // 5. dónde

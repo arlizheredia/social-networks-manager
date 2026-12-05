@@ -19,11 +19,14 @@ import { fullCompetitor, useCompetition, type BrandProfile, type Competitor } fr
 import { upcomingEvents, fmtDay } from './calendar'
 import { buildSocialStudy, isOnTopic, ownPosts, engagementOf, engagementTxt, DYN_TXT, influencerCollabs, type InfluencerCollab, type SocialStudy } from './social'
 import { useInfluencers } from './influencers'
+import { buildInfluence, type InfluenceInfo } from './influence'
+import { advantagesOf, bestTimes, brandBaseline, monthContext, proposalResults, readyPosts, trackProposals, whatWorks, type Advantage, type BestTime, type DynRank, type Fix, type MonthContext, type ProposalResult } from './contentPlan'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
 import { compareSites, type SiteCompare } from './siteAudit'
 import { buildFieldDigital, buildRegionalContent, type FieldDigital, type RegionalContent } from './strategy'
-import { demandedProducts, extractCombos, topBrands, topProducts, validCombo, type Combo } from './combos'
+import { demandedProducts, extractCombos, provOfCombo, topBrands, topProducts, validCombo, type Combo } from './combos'
+import { comboChanges, socialCombos, type ComboChange } from './comboDetail'
 
 export interface Quote { author: string; text: string; reactions?: number }
 export interface Threat {
@@ -50,6 +53,12 @@ export interface CombosInfo {
   scope?: { provinces: string[]; excluded: string[] }
   /** Todos los combos en USD de cada uno (para la escalera de precios del panel). */
   ladder?: { who: string; kind: 'marca' | 'competidor' | 'por confirmar'; combos: { name: string; price: number; weightLb: number; perLb: number | null }[] }[]
+  /** Cambios en los combos de cada competidor en el periodo (subidas, bajadas, nuevos, retirados). */
+  changes?: { who: string; since: number; list: ComboChange[] }[]
+  /** Competidores cuyos combos se tomaron de sus redes o de Telegram (su sitio no se pudo leer o no los muestra). */
+  fromSocial?: string[]
+  /** Combos que nombran una provincia fuera del oriente (no entran en la comparativa). */
+  otherProv?: number
 }
 export interface CompRow {
   name: string; kind: 'marca' | 'competidor' | 'por confirmar'
@@ -84,7 +93,10 @@ export interface CompModel {
     threats: { topic: string; detail: string; quotes: Quote[] }[]
   }
   evidence: { topic: string; items: Quote[] }[]
-  proposals: { title: string; text: string; goal: string }[]
+  proposals: { title: string; text: string; goal: string; network?: string; when?: string; basis?: string }[]
+  /** Plan de contenidos: contexto del mes, ventajas y lo que corregir, qué funciona, mejor momento, la marca en redes y cómo funcionaron las propuestas. */
+  contentPlan?: { month: MonthContext; advantages: Advantage[]; fixes: Fix[]; works: DynRank[]; formats: { format: 'reel' | 'publicacion'; posts: number; lift: number }[]; times: BestTime[]
+    baseline: ReturnType<typeof brandBaseline>; results: ProposalResult[] }
   recommendations: string[]; pending: string[]; conclusions: string[]; annexes: string[]
   detected: { name: string; n: number }[]
   /** Fichas que la IA creó o actualizó al generar este informe. */
@@ -109,6 +121,8 @@ export interface CompModel {
   seasonal?: { name: string; date: number; daysLeft: number; orderBy: number | null; startAt: number; dynamics: string[]; ideas: string[]; examples: { who: string; network: string; url: string; metrics: string; text: string }[] }[]
   /** Influencers que colaboran con la competencia (si se detectan). */
   influencerCollabs?: InfluencerCollab[]
+  /** Influencers y competencia (colaboraciones, mapa por provincia, libres, lo que dicen, avisos). */
+  influence?: InfluenceInfo
   /** Fuentes de Internet de cada dato (sección «Referencias» y llamadas [n] del informe). */
   webRefs?: { brand: WebRef[]; competitors: { name: string; urls: WebRef[] }[]; posts: WebRef[] }
   webInfo?: { found: string[]; refreshed: string[]; blocked: boolean; error: string }
@@ -205,6 +219,12 @@ export async function buildCompetitionModel(opts: {
   const noPresence = auto.competitors.filter((c) => !hasPresence(c)).map((c) => c.name)
   const pendingWeb = auto.competitors.filter((c) => c.status === 'pendiente' && hasPresence(c))
   const comps = auto.competitors.filter((c) => c.status !== 'pendiente' && hasPresence(c))
+  // influencers y competencia: colaboraciones en sus publicaciones, mapa por provincia, libres, lo que dicen y avisos
+  const influence = buildInfluence({
+    comps: [...comps, ...pendingWeb],
+    posts: ownPosts((useCompetition.getState().socialPosts?.posts || []).filter((p) => !p.account || !new Set(useCompetition.getState().competitors.flatMap((c) => c.socialsRejected || [])).has(p.account)), useCompetition.getState().competitors),
+    infs: useInfluencers.getState().list, rejected: useInfluencers.getState().rejected, provinces: provs, brandKeys: brandKeys(),
+  })
   const names = (c: Competitor) => [c.name, ...c.aliases].map(keyOf).filter((k) => k.length >= 3)
   const shorts = shortNames(comps)
   const shortOf = (c: Competitor) => [...shorts].filter(([, id]) => id === c.id).map(([k]) => k)
@@ -265,6 +285,9 @@ export async function buildCompetitionModel(opts: {
     // publicidad activa: invierte en captar clientes ahora mismo
     if (c.ads?.active) { score += Math.min(3, Math.ceil(c.ads.active / 3)); B.push(`Publicidad activa: ${c.ads.active} ${c.ads.active === 1 ? 'anuncio' : 'anuncios'} en Facebook e Instagram${c.ads.since ? ` (desde el ${c.ads.since})` : ''}.`) }
     if (c.telegram) B.push(`Canal de Telegram: ${c.telegram.title}${c.telegram.combos ? ` (${c.telegram.combos} combos publicados)` : ''}.`)
+    // colaboraciones con creadores (sus publicaciones los mencionan): más visibilidad ahora mismo
+    const inf = influence.threat[c.name]
+    if (inf) { score += inf.points; B.push(inf.bullet) }
     if (!presence.length) score = Math.min(score, 4)
     const headline = !presence.length ? 'referencia de modelo, sin presencia confirmada en las provincias elegidas'
       : pays.includes('Zelle') && h && h <= 48 ? 'pago sin fricción y entrega rápida' : trust ? 'modelo de confianza' : favor ? 'lo mencionan como alternativa a ' + brand : c.rating != null && c.rating >= 4 ? 'reputación consolidada' : 'competidor con presencia local'
@@ -422,7 +445,20 @@ export async function buildCompetitionModel(opts: {
   const outEast = comboOwners.filter(({ c }) => !inEast(c) && withPrices(c.combos, c.prices).length).map(({ c }) => c.name)
   // su sitio dice que sus combos solo se entregan fuera del oriente (p. ej. «solo en La Habana»): tampoco entran
   const outArea = comboOwners.filter(({ c }) => inEast(c) && (c.combos || []).some((x) => x.area === 'fuera')).map(({ c }) => c.name)
-  const eastList = (c: Competitor) => withPrices(c.combos, c.prices).filter((x) => x.area !== 'fuera' && !outArea.includes(c.name))
+  // un combo que nombra una provincia de fuera del oriente («… (La Habana)») no se compara
+  const offProv = (x: Combo) => { const p = x.prov || provOfCombo(x.name, x.url); return !!p && !(PROVINCES as readonly string[]).includes(p) }
+  // sin combos de su sitio (bloqueado o sin precios): los de sus publicaciones
+  const socialP = ownPosts(useCompetition.getState().socialPosts?.posts || [], useCompetition.getState().competitors)
+  const fromSocial: string[] = []
+  const siteOrSocial = (c: Competitor) => {
+    const l = withPrices(c.combos, c.prices)
+    if (l.some((x) => !x.src)) return l
+    const soc = socialCombos(socialP, c.name).filter((x) => !l.some((y) => normL(y.name) === normL(x.name)))
+    if (soc.length || l.length) fromSocial.push(c.name)
+    return [...l, ...soc]
+  }
+  let otherProv = 0
+  const eastList = (c: Competitor) => siteOrSocial(c).filter((x) => { const off = offProv(x); if (off) otherProv++; return x.area !== 'fuera' && !off && !outArea.includes(c.name) })
   const owners: { who: string; kind: CombosInfo['cheapest'][number]['kind']; list: Combo[] }[] = [
     { who: brand, kind: 'marca' as const, list: withPrices(bp.combos, bp.prices || []) },
     ...comboOwners.filter(({ c }) => inEast(c)).map(({ c, kind }) => ({ who: c.name, kind, list: eastList(c) })),
@@ -436,7 +472,8 @@ export async function buildCompetitionModel(opts: {
   const rivalCombos = owners.filter((o) => o.kind !== 'marca').flatMap((o) => o.list.map((c) => ({ who: o.who, combo: c })))
   const allCombos = owners.flatMap((o) => o.list)
   const floorC = cheapest.find((x) => x.kind !== 'marca' && x.combo.currency === 'USD') || null
-  const perLb = rivalCombos.filter((x) => x.combo.perLb != null).sort((a, b) => a.combo.perLb! - b.combo.perLb!)
+  // (precio por libra solo en dólares: no se mezclan monedas)
+  const perLb = rivalCombos.filter((x) => x.combo.perLb != null && x.combo.currency === 'USD').sort((a, b) => a.combo.perLb! - b.combo.perLb!)
   const mins = cheapest.filter((x) => x.kind !== 'marca' && x.combo.currency === 'USD').map((x) => x.combo.price).sort((a, b) => a - b)
   const medianMin = mins.length ? mins[Math.floor(mins.length / 2)] : null
   const weights = allCombos.map((c) => c.weightLb).filter((w) => w >= 3)
@@ -449,6 +486,16 @@ export async function buildCompetitionModel(opts: {
   if (perLb.length > 1) CR.push(`El precio por libra va de ${perLb[0].combo.perLb} USD (${perLb[0].who}) a ${perLb[perLb.length - 1].combo.perLb} USD (${perLb[perLb.length - 1].who}).`)
   if (bMinC && bMinC.combo.currency === 'USD' && medianMin != null) CR.push(bMinC.combo.price <= medianMin ? `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por debajo o en la mediana de la competencia: es un argumento a comunicar.` : `El combo de entrada de ${brand} («${bMinC.combo.name}», ${bMinC.combo.price} USD) está por encima de la mediana de la competencia (${medianMin} USD): conviene un combo de entrada más económico o explicar su valor (peso, contenido, rapidez).`)
   else if (!bMinC && rivalCombos.length) CR.push(`${brand} no muestra combos con precio en su sitio: el cliente que compara no encuentra una referencia frente a ${list([...new Set(rivalCombos.map((x) => x.who))].slice(0, 3))}.`)
+  if (fromSocial.length) CR.push(`Los combos de ${list([...new Set(fromSocial)].slice(0, 4))} se tomaron de sus redes o de su canal de Telegram: su sitio no se pudo leer o no muestra combos con precio.`)
+  if (otherProv) CR.push(`${otherProv} combo${otherProv === 1 ? '' : 's'} de la competencia ${otherProv === 1 ? 'es' : 'son'} para provincias de fuera del oriente (lo dice su nombre, p. ej. «(La Habana)») y no ${otherProv === 1 ? 'entra' : 'entran'} en la comparativa.`)
+  // cambios en sus combos en los últimos 30 días (historial de cada lectura de su sitio)
+  const since = Date.now() - 30 * 864e5
+  const changes = comboOwners.filter(({ c }) => inEast(c)).map(({ c }) => ({ who: c.name, since, list: comboChanges(c.comboLog, since).filter((x) => { const p = provOfCombo(x.name, x.url); return !p || (PROVINCES as readonly string[]).includes(p) }) })).filter((x) => x.list.length)
+  if (changes.length) {
+    const n = (k: ComboChange['kind']) => changes.filter((x) => x.list.some((y) => y.kind === k)).map((x) => x.who)
+    const parts = [n('sube').length ? `subieron precios ${list(n('sube').slice(0, 3))}` : '', n('baja').length ? `bajaron precios ${list(n('baja').slice(0, 3))}` : '', n('nuevo').length ? `sacaron combos nuevos ${list(n('nuevo').slice(0, 3))}` : '', n('retirado').length ? `retiraron combos ${list(n('retirado').slice(0, 3))}` : ''].filter(Boolean)
+    CR.push(`En los últimos 30 días ${list(parts)} (detalle en «Cambios en los combos»).`)
+  }
   const topP = topProducts(allCombos)
   if (topP.length) CR.push(`Los combos se construyen sobre todo con ${list(topP.slice(0, 5).map((t) => t.product.toLowerCase()))}.`)
   if (demanded.length) CR.push(`Lo que más piden los clientes en los comentarios: ${list(demanded.slice(0, 4).map((d) => d.product.toLowerCase()))}.`)
@@ -463,6 +510,7 @@ export async function buildCompetitionModel(opts: {
     avgWeight: weights.length ? Math.round((weights.reduce((a, b) => a + b, 0) / weights.length) * 10) / 10 : null,
     top: topP, brands: topBrands(allCombos), bestSellers: rivalCombos.filter((x) => x.combo.bestSeller).slice(0, 8).concat(owners.filter((o) => o.kind === 'marca').flatMap((o) => o.list.filter((c) => c.bestSeller).map((c) => ({ who: o.who, combo: c })))),
     demanded, total: allCombos.length, reading: CR, scope: { provinces: [...PROVINCES], excluded: [...outEast, ...outArea] },
+    changes, fromSocial: [...new Set(fromSocial)], otherProv,
     ladder: owners.map((o) => ({ who: o.who, kind: o.kind, combos: usd(o.list).map((c) => ({ name: c.name, price: c.price, weightLb: c.weightLb, perLb: c.perLb })) })).filter((x) => x.combos.length),
   }
   const rivalsC = comparison.filter((r) => r.kind !== 'marca')
@@ -498,7 +546,6 @@ export async function buildCompetitionModel(opts: {
   // complementos estratégicos: comparativo en terreno y digital, y contenidos regionales por red social
   const stratIn = { brand, provs, bp, comps: [...comps, ...pendingWeb], threats, comparison, combos: combosInfo, provinceRows, siteCompare, coverageQs, social: { total: s.total, posPct: pct(s.pos), negPct: pct(s.neg), improve } }
   const fieldDigital = buildFieldDigital(stratIn)
-  const regional = buildRegionalContent({ ...stratIn, fieldDigital })
   // redes sociales: solo las publicaciones leídas de las cuentas de cada competidor (no las de tus seguimientos de
   // comentarios, que pueden ser de otras páginas); la comunidad sale de los comentarios en sus páginas
   // (sin las publicaciones de cuentas que el usuario descartó en la ficha del competidor)
@@ -512,6 +559,15 @@ export async function buildCompetitionModel(opts: {
   if (socialStudy && useCompetition.getState().socialPosts?.error) socialStudy.error = useCompetition.getState().socialPosts!.error
   socialStudy?.recs.slice(0, 2).forEach((r) => { if (!R.includes(r)) R.push(r) })
   const collabs = influencerCollabs([...comps, ...pendingWeb], useInfluencers.getState().list, allPosts)
+  // avisos: influencers con los que colaboras o que contactaste y aparecen con un competidor
+  influence.alerts.slice(0, 2).forEach((x) => R.push(`Revisar la colaboración con ${x.influencer} (${x.status === 'colaborando' ? 'colabora con ' + brand : 'contactado'}): ${x.how}.`))
+  // influencers libres en tus provincias (no trabajan con la competencia y tienen audiencia real)
+  if (influence.free.length) R.push(`Proponer una colaboración a ${list(influence.free.map((x) => `${x.name} (${x.provinces.join(', ')}${x.followers ? `, ${x.followers.toLocaleString('es')} seguidores` : ''})`))}: no trabajan con la competencia y tienen audiencia en tus provincias.`)
+  // provincias donde la competencia trabaja con creadores locales y la marca no
+  const gapProv = influence.provinces.filter((p) => p.rivals.length && !p.brand)
+  if (gapProv.length) R.push(`En ${list(gapProv.slice(0, 3).map((p) => p.province))} la competencia trabaja con creadores locales (${list([...new Set(gapProv.flatMap((p) => p.rivals.map((r) => r.who)))].slice(0, 3))}) y ${brand} con ninguno.`)
+  const openProv = influence.provinces.filter((p) => !p.rivals.length && !p.brand && p.free)
+  if (openProv.length && influence.byCompetitor.length) R.push(`En ${list(openProv.slice(0, 3).map((p) => p.province))} ningún competidor trabaja con creadores locales y hay influencers disponibles: oportunidad para llegar primero.`)
   if (collabs.length) R.push(`Antes de contactar a influencers, revisar con quién colaboran: ${collabs.length === 1 ? 'uno ya trabaja' : `${collabs.length} ya trabajan`} con la competencia (${[...new Set(collabs.map((x) => x.competitor))].slice(0, 3).join(', ')}); buscar perfiles sin vínculo o con exclusividad para ${brand}.`)
   // fechas y eventos próximos (60 días): ideas acordes al momento y lo que ya publica el sector sobre esas fechas
   // (solo las del enfoque de la marca: combos, comida, ayuda familiar y envíos)
@@ -528,11 +584,25 @@ export async function buildCompetitionModel(opts: {
     R.splice(1, 0, `Preparar la campaña de ${nextGift.name} (faltan ${nextGift.daysLeft} días): publicar ${startTxt} y anunciar como último día para pedir el ${fmtDay(nextGift.orderBy!)}. ${idea}.`)
     S.push(`Se acerca ${nextGift.name} (en ${nextGift.daysLeft} días): es el momento de mayor demanda de envíos y conviene anunciar ya los combos de la fecha y el último día para pedir.`)
   }
-  // calendario de la semana: si ya toca preparar una fecha, sus publicaciones entran en la semana
-  const now7 = seasonal.find((e) => e.startAt <= Date.now() + 7 * 864e5)
-  if (now7) regional.calendar = regional.calendar.map((c, i) => (i === 1 ? { ...c, network: 'Facebook + Instagram', content: `${now7.name}: ${now7.ideas[0]}` }
-    : i === 4 ? { ...c, content: `${now7.name}: ${now7.ideas[1] || 'oferta de la fecha con cuenta atrás'}` }
-      : i === 6 && now7.orderBy ? { ...c, network: 'Instagram + TikTok', content: `Cuenta atrás: último día para pedir para ${now7.name}, el ${fmtDay(now7.orderBy)}` } : c))
+  /* ---- plan de contenidos: contexto del mes en Cuba, fechas próximas, ventajas reales, qué funciona, mejor momento ---- */
+  const isB = (who: string) => normL(who) === normL(brand) || brandIn(normL(who), bk)
+  const month = monthContext()
+  const events = upcomingEvents(Date.now(), 60, bp.deliveryHours, brand)
+  const advP = advantagesOf(brand, bp, comparison, combosInfo, provs)
+  const works = whatWorks(allPosts, isB)
+  const times = bestTimes(allPosts)
+  const sectorPerWeek = (() => { const l = (socialStudy?.byCompetitor || []).map((c) => c.content.perWeek).filter((x): x is number => x != null).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : null })()
+  const bc = (bp.socials || []).filter((x) => x.cadence && Date.now() - x.cadence.at < 21 * 864e5)
+  const baseline = brandBaseline(allPosts, isB, bc.length ? Math.round((bc.reduce((a, x) => a + x.cadence!.d30, 0) / 30) * 7 * 10) / 10 : null, sectorPerWeek)
+  // el mensaje central: las ventajas reales y, con una fecha cerca, su último día para pedir
+  const camp = events.find((e) => e.orderBy && e.daysLeft <= 35)
+  const message = advP.message + (camp ? ` Para ${camp.name}, pide antes del ${fmtDay(camp.orderBy!)}.` : '')
+  const regional = buildRegionalContent({ ...stratIn, fieldDigital, works: works.dynamics, times, month, events, message, claims: advP.advantages.map((a) => a.claim) })
+  const ready = readyPosts({ brand, bp, provs, events, month, works: works.dynamics, times, advantages: advP.advantages, ambassadors: amb, unanswered: [...new Set(unanswered.map((x) => x.place))] })
+  // seguimiento: las propuestas nuevas se registran y se detectan las ya publicadas en las redes de la marca
+  const recs = trackProposals(useCompetition.getState().proposals || [], ready, allPosts, isB)
+  if (!opts.quick) useCompetition.setState({ proposals: recs })
+  const contentPlan = { month, advantages: advP.advantages, fixes: advP.fixes, works: works.dynamics.slice(0, 6), formats: works.formats, times, baseline, results: proposalResults(recs, allPosts, isB) }
   // (la propuesta de contenidos lleva ideas propias para la marca; ya no copia reels de la competencia como ejemplo)
   const model: CompModel = {
     brand, author: prefs.author, from: opts.from, to: opts.to, period: periodTxt(opts.from, opts.to),
@@ -546,7 +616,7 @@ export async function buildCompetitionModel(opts: {
     payEco: { zelle, byCompetitor: threats.filter((t) => t.payments.length).map((t) => ({ name: t.name, payments: t.payments })), brandHasZelle: bp.payments.includes('Zelle') },
     prices, provinceRows,
     social: { total: s.total, pos: s.pos, neg: s.neg, neu: s.neu, posPct: pct(s.pos), negPct: pct(s.neg), authors, themes, strong: strongM, improve, reading },
-    coverageQs, evidence, voice, proposals: P, recommendations: R, pending, conclusions: C,
+    coverageQs, evidence, voice, proposals: ready.map((r) => ({ title: r.title, text: r.text, goal: r.goal, network: r.network, when: r.when, basis: r.basis })), contentPlan, recommendations: R, pending, conclusions: C,
     annexes: [...(bp.urls?.length ? [`Ficha de ${brand} detectada de su sitio online (${bp.urls.join(', ')})${bp.analyzedAt ? `, leído el ${new Date(bp.analyzedAt).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}.`] : []),
       ...tracks.map((t) => `Seguimiento «${t.name}» (actualizado el ${longDay(new Date(trackTs(t)).toISOString().slice(0, 10))}).`),
       ...(auto.created.length ? [`Fichas creadas por la IA en este informe: ${list(auto.created)}.`] : []),
@@ -560,7 +630,7 @@ export async function buildCompetitionModel(opts: {
     siteCompare, fieldDigital, regional,
     siteGaps: { brandUrl: !!bp.urls?.length, brandMeasured: !!bp.site, noUrl: comps.filter((c) => !/^https?:/.test(c.url || '')).map((c) => c.name), notMeasured: comps.filter((c) => /^https?:/.test(c.url || '') && !c.site).map((c) => c.name) },
     brandSite: bp.urls?.length ? { urls: bp.urls, analyzedAt: bp.analyzedAt || null, summary: brandSummary(bp.summary) } : undefined,
-    socialStudy, noPresence, influencerCollabs: collabs, seasonal,
+    socialStudy, noPresence, influencerCollabs: collabs, influence, seasonal,
     webRefs: webRefsOf(brand, bp, [...comps, ...pendingWeb], tracks.flatMap((t) => t.postIds)),
     aiUsed: false,
   }

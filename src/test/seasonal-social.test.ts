@@ -30,7 +30,8 @@ describe('Lectura de las cuentas: publicaciones además de reels', () => {
       { url: 'https://www.facebook.com/k/reel/1', label: '1,2 mil' }, { url: 'https://www.facebook.com/k/reel/2', label: '15 mil' }, { url: 'https://www.facebook.com/k/reel/3', label: '300' },
       { url: 'https://www.facebook.com/photo/?fbid=10', label: '' }, { url: 'https://www.facebook.com/k/posts/pfbid1', label: '' }, { url: 'https://www.facebook.com/k/posts/pfbid2', label: '' }, { url: 'https://www.facebook.com/k/posts/pfbid3', label: '' },
     ]
-    const p = pickFromFeed(links, 'facebook', 6)
+    // (las de reserva, por si las elegidas no sirven, se leen solo en una segunda ronda)
+    const p = pickFromFeed(links, 'facebook', 6).filter((x) => !x.spare)
     // lo más reciente (en el orden de la página), no lo más visto
     expect(p.filter((x) => formatOf(x.url) === 'reel').map((x) => x.url)).toEqual(['https://www.facebook.com/k/reel/1', 'https://www.facebook.com/k/reel/2', 'https://www.facebook.com/k/reel/3'])
     expect(p.filter((x) => formatOf(x.url) === 'publicacion')).toHaveLength(3)

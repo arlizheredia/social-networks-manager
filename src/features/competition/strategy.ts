@@ -8,6 +8,9 @@ import type { Province } from './data'
 import type { BrandProfile, Competitor } from './store'
 import type { CombosInfo, CompRow, ProvinceRow, Threat } from './analyze'
 import type { SiteCompare } from './siteAudit'
+import type { BestTime, DynRank, MonthContext } from './contentPlan'
+import type { SeasonEvent } from './calendar'
+import type { DynamicKey } from './social'
 
 const list = (a: string[]) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1])
 const hrs = (h: number) => (!h ? '' : h <= 48 ? `${h} h` : `${Math.round(h / 24)} días`)
@@ -111,14 +114,31 @@ export function buildFieldDigital(I: Input): FieldDigital {
 
 /* ---------- Contenidos para el posicionamiento regional por red social ---------- */
 /** Ejemplo listo para publicar: formato, gancho o título y texto o guion. */
-export interface PostExample { format: string; title: string; copy: string }
+export interface PostExample { format: string; title: string; copy: string; /** dinámica (para ordenar por lo que funciona) */ dyn?: DynamicKey }
 /** Reel o publicación real de la competencia que sirve de ejemplo, con cómo adaptarlo a la marca en esa provincia. */
 export interface RivalExample { who: string; url: string; network: string; metrics: string; dynamics: string[]; text: string; adapt: string }
 export interface NetworkPlan { network: string; goal: string; formats: string[]; frequency: string; ideas: { province: string; text: string; examples?: PostExample[]; fromRivals?: RivalExample[] }[] }
 export interface RegionalContent { message: string; networks: NetworkPlan[]; calendar: { day: string; network: string; content: string }[] }
 
-export function buildRegionalContent(I: Input & { fieldDigital: FieldDigital }): RegionalContent {
+/**
+ * Datos para que las propuestas vayan con el momento y con lo que funciona: dinámicas ordenadas por su rendimiento
+ * real, mejor día y franja por red, contexto del mes en Cuba, fechas próximas y el mensaje con las ventajas reales.
+ */
+export interface ContentData { works?: DynRank[]; times?: BestTime[]; month?: MonthContext; events?: SeasonEvent[]; message?: string; now?: number; /** ventajas reales (lo único que se destaca en los ángulos) */ claims?: string[] }
+/** Fechas religiosas: solo un saludo respetuoso, nunca una oferta ni una campaña comercial. */
+export const RELIGIOUS = /san lazaro|caridad|virgen|cachita|babalu/i
+/** La campaña en curso: primero las fechas de regalo (Nochebuena, Madres…) cuyo periodo de publicación ya empezó o empieza esta semana. */
+export const campaignOf = (events: SeasonEvent[] = [], now = Date.now()) => { const l = events.filter((e) => e.startAt <= now + 7 * 864e5 && !RELIGIOUS.test(e.key + ' ' + e.name.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))); return l.find((e) => e.orderBy) || l[0] }
+/** El tema del mes para publicar (sin fechas religiosas ni la de la campaña, que ya tiene sus publicaciones). */
+export const monthTheme = (m: MonthContext, camp?: SeasonEvent) => m.themes.find((t) => !RELIGIOUS.test(t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')) && !(camp && t.toLowerCase().includes(camp.name.split(' ')[0].toLowerCase()))) || m.themes[0]
+export function buildRegionalContent(I: Input & { fieldDigital: FieldDigital } & ContentData): RegionalContent {
   const { brand, bp, provs, provinceRows, combos } = I
+  const now = I.now ?? Date.now()
+  // orden de las dinámicas por su rendimiento en el sector (las que no se pudieron medir, después)
+  const rank = (k?: DynamicKey) => { const i = (I.works || []).findIndex((w) => w.key === k); return i < 0 ? 50 : i }
+  const why = (k?: DynamicKey) => { const w = (I.works || []).find((x) => x.key === k); return w ? ` (${w.label.toLowerCase()} rinde ×${String(w.lift).replace('.', ',')} lo habitual${w.example ? `; ej. ${w.example.who}` : ''})` : '' }
+  // campaña: la fecha próxima cuyo periodo de publicación ya empezó (o empieza esta semana)
+  const camp = campaignOf(I.events, now)
   const covered = provs.filter((p) => bp.coverage[p])
   const target = covered.length ? covered : provs
   const demanded = (combos?.demanded || []).slice(0, 3).map((d) => d.product.toLowerCase())
@@ -135,71 +155,96 @@ export function buildRegionalContent(I: Input & { fieldDigital: FieldDigital }):
     const asked = [...new Set(I.coverageQs.filter((q) => q.province === p && normP(q.place) !== normP(p)).map((q) => q.place))].slice(0, 2)
     const towns = asked.length ? asked : (MAIN[p] || [p]).slice(0, 2)
     const rivals = rivalsIn(p)
-    const edge = hours ? `entrega en ${hours}` : pays.length ? `pago con ${pays[0]}` : entry ? `combo desde ${usd(entry.price)}` : 'fotos de entregas reales'
+    // (solo lo que es una ventaja real frente a la competencia; sin ventajas medidas, como antes)
+    const edge = I.claims ? (I.claims[0] || 'fotos de entregas reales') : hours ? `entrega en ${hours}` : pays.length ? `pago con ${pays[0]}` : entry ? `combo desde ${usd(entry.price)}` : 'fotos de entregas reales'
     const angle = rivals.length ? `frente a ${list(rivals.slice(0, 2))}, destaca ${edge}` : `nadie más se anuncia aquí: «${brand} sí llega a ${p}»`
     const note = bp.coverage[p] ? '' : ' (confirma la cobertura antes de publicarlo)'
     return { p, i, towns: list(towns), asked: asked.length > 0, rivals, angle, note }
   }
   const per = (fn: (c: ReturnType<typeof ctx>) => string) => target.map((p, i) => ({ province: p, text: fn(ctx(p, i)) }))
-  const pick = <T,>(arr: T[], i: number) => arr[i % arr.length]
+  // cada provincia con una idea distinta, empezando por la de la dinámica que mejor funciona
+  const pick = (arr: [DynamicKey, string][], i: number) => { const s = [...arr].sort((a, b) => rank(a[0]) - rank(b[0])); const [k, t] = s[i % s.length]; return t + why(k) }
+  // con campaña en curso, cada idea empieza por la fecha
+  const campTxt = (c: { p: string; towns: string }) => (camp ? `${camp.name} (faltan ${camp.daysLeft} días${camp.orderBy ? `, último día para pedir el ${new Date(camp.orderBy).toLocaleDateString('es', { day: 'numeric', month: 'long' })}` : ''}): ${camp.ideas[0].replace(/ con fecha límite de pedido destacada \(«[^»]*»\)/, '').replace(/\.$/, '')} para ${c.towns}. ` : '')
   const networks: NetworkPlan[] = [
     { network: 'Facebook', goal: 'Confianza y alcance en los grupos y comunidades de cada provincia; captar consultas por Messenger y WhatsApp.', formats: ['Foto de entrega real con municipio', 'Publicación del combo con precio y peso', 'Respuesta pública a consultas de cobertura', 'Anuncio segmentado por provincia'], frequency: '4 publicaciones por semana + difusión en grupos de cada provincia',
-      ideas: per((c) => pick([
-        `Foto de una entrega en ${c.towns} con el combo y su precio; difúndela en los grupos de ${c.p}. Ángulo: ${c.angle}.`,
-        `${c.asked ? `Respuesta pública a quienes preguntan por ${c.towns}` : `Publicación «¿Envías a ${c.towns}?»`}: municipios a los que se llega, plazo y cómo pedir. Ángulo: ${c.angle}.`,
-        `Anuncio segmentado a quienes envían a ${c.p} (intereses: Cuba, ${c.towns}) con el combo de entrada. Ángulo: ${c.angle}.`,
+      ideas: per((c) => campTxt(c) + pick([
+        ['testimonio', `Foto de una entrega en ${c.towns} con el combo y su precio; difúndela en los grupos de ${c.p}. Ángulo: ${c.angle}.`],
+        ['informativo', `${c.asked ? `Respuesta pública a quienes preguntan por ${c.towns}` : `Publicación «¿Envías a ${c.towns}?»`}: municipios a los que se llega, plazo y cómo pedir. Ángulo: ${c.angle}.`],
+        ['oferta', `Anuncio segmentado a quienes envían a ${c.p} (intereses: Cuba, ${c.towns}) con el combo de entrada. Ángulo: ${c.angle}.`],
+        ['familia', `Historia de una familia de ${c.towns} que recibe el combo que le mandan desde fuera (con permiso). Ángulo: ${c.angle}.`],
       ], c.i) + c.note) },
     { network: 'Instagram', goal: 'Imagen de marca cuidada y prueba social visual para la diáspora que envía a la región.', formats: ['Reel de 15–30 s de una entrega', 'Carrusel «qué trae el combo»', 'Historias con encuestas («¿a qué municipio envías?»)', 'Destacados por provincia'], frequency: '3 publicaciones + historias diarias',
-      ideas: per((c) => pick([
-        `Reel «De Miami a ${c.towns}»: pedido, preparación y entrega; guárdalo en el destacado «${c.p}».`,
-        `Carrusel «Lo que llega a ${c.p}»: contenido del combo (${demanded.length ? list(demanded) : prod}), peso y precio.`,
-        `Historia con encuesta «¿Envías a ${c.towns}?» y respuesta con el plazo; guárdala en el destacado «${c.p}».`,
+      ideas: per((c) => campTxt(c) + pick([
+        ['video', `Reel «De Miami a ${c.towns}»: pedido, preparación y entrega; guárdalo en el destacado «${c.p}».`],
+        ['informativo', `Carrusel «Lo que llega a ${c.p}»: contenido del combo (${demanded.length ? list(demanded) : prod}), peso y precio.`],
+        ['pregunta', `Historia con encuesta «¿Envías a ${c.towns}?» y respuesta con el plazo; guárdala en el destacado «${c.p}».`],
       ], c.i + 1) + (c.rivals.length ? ` Competencia en la zona: ${list(c.rivals.slice(0, 2))}.` : '') + c.note) },
     { network: 'TikTok', goal: 'Alcance orgánico entre los cubanos de fuera con vídeo auténtico y cercano.', formats: ['Vídeo de entrega con la reacción (con permiso)', '«Precio real de un combo»', 'Tendencias con humor local'], frequency: '3 vídeos por semana',
-      ideas: per((c) => pick([
-        `«Lo que trae un combo a ${c.towns}»: abrirlo (${demanded.length ? list(demanded) : 'arroz, aceite, pollo'}) y decir precio y plazo.`,
-        `La reacción de una familia de ${c.towns} al recibir el combo (con permiso), con el texto «enviado desde fuera».`,
-        `«Precio real de un combo en ${c.p}»: comparar lo que trae con lo que cuesta, sin nombrar a la competencia.`,
+      ideas: per((c) => campTxt(c) + pick([
+        ['video', `«Lo que trae un combo a ${c.towns}»: abrirlo (${demanded.length ? list(demanded) : 'arroz, aceite, pollo'}) y decir precio y plazo.`],
+        ['familia', `La reacción de una familia de ${c.towns} al recibir el combo (con permiso), con el texto «enviado desde fuera».`],
+        ['informativo', `«Precio real de un combo en ${c.p}»: comparar lo que trae con lo que cuesta, sin nombrar a la competencia.`],
+        ['humor', `Humor cercano sobre la vida del que envía desde fuera a ${c.p} (sin burlas), terminando con el combo y el plazo.`],
       ], c.i) + c.note) },
   ]
   // hasta 5 ejemplos de publicaciones y reels por provincia y red, listos para adaptar y publicar
-  const E = (format: string, title: string, copy: string): PostExample => ({ format, title, copy })
+  const E = (format: string, title: string, copy: string, dyn?: DynamicKey): PostExample => ({ format, title, copy, ...(dyn ? { dyn } : {}) })
   const price = entry ? usd(entry.price) : ''
   const payTxt = pays.length ? list(pays.slice(0, 2)) : 'tarjeta'
   const what = demanded.length ? list(demanded) : 'arroz, aceite y pollo'
   const EX: Record<string, (c: ReturnType<typeof ctx>) => PostExample[]> = {
     Facebook: (c) => [
-      E('Reel 20–30 s', `Así llega un combo a ${c.towns}`, `Del pedido a la puerta: preparación, camino y entrega en ${c.towns}. Texto: «Tu familia en ${c.p} lo recibe${hours ? ` en ${hours}` : ''}. Pide por WhatsApp.» Difúndelo en los grupos de ${c.p}.`),
-      E('Foto + texto', `Entregado hoy en ${c.towns} ✅`, `Foto de la entrega (con permiso) y el combo con su precio${price ? ` (desde ${price})` : ''}. Texto: «Otra familia feliz en ${c.p}. ¿Envías a ${c.p}? Escríbenos.»`),
-      E('Publicación informativa', `¿Llegamos a tu municipio en ${c.p}?`, `Lista de municipios con entrega en ${c.p}, plazo y formas de pago (${payTxt}). Fíjala en la página y respóndela en los grupos donde pregunten.`),
-      E('Sorteo', `Sorteo: un combo para tu familia en ${c.p}`, `«Comenta a qué municipio de ${c.p} enviarías y etiqueta a quien lo recibiría.» Bases claras, fecha del sorteo y ganador público.`),
-      E('Anuncio segmentado', `Combos a ${c.p}${price ? ` desde ${price}` : ''}`, `Público: cubanos fuera de Cuba con familia en ${c.p}. Imagen del combo con precio y plazo. Ángulo: ${c.angle}.`),
+      E('Reel 20–30 s', `Así llega un combo a ${c.towns}`, `Del pedido a la puerta: preparación, camino y entrega en ${c.towns}. Texto: «Tu familia en ${c.p} lo recibe${hours ? ` en ${hours}` : ''}. Pide por WhatsApp.» Difúndelo en los grupos de ${c.p}.`, 'video'),
+      E('Foto + texto', `Entregado hoy en ${c.towns} ✅`, `Foto de la entrega (con permiso) y el combo con su precio${price ? ` (desde ${price})` : ''}. Texto: «Otra familia feliz en ${c.p}. ¿Envías a ${c.p}? Escríbenos.»`, 'testimonio'),
+      E('Publicación informativa', `¿Llegamos a tu municipio en ${c.p}?`, `Lista de municipios con entrega en ${c.p}, plazo y formas de pago (${payTxt}). Fíjala en la página y respóndela en los grupos donde pregunten.`, 'informativo'),
+      E('Sorteo', `Sorteo: un combo para tu familia en ${c.p}`, `«Comenta a qué municipio de ${c.p} enviarías y etiqueta a quien lo recibiría.» Bases claras, fecha del sorteo y ganador público.`, 'sorteo'),
+      E('Anuncio segmentado', `Combos a ${c.p}${price ? ` desde ${price}` : ''}`, `Público: cubanos fuera de Cuba con familia en ${c.p}. Imagen del combo con precio y plazo. Ángulo: ${c.angle}.`, 'oferta'),
     ],
     Instagram: (c) => [
-      E('Reel 15–20 s', `De Miami a ${c.towns}`, `Tres planos: pedido en el móvil, combo preparado y entrega en ${c.towns}. Texto en pantalla: «${hours ? `En ${hours}` : 'Rápido'} y con foto de la entrega». Guárdalo en el destacado «${c.p}».`),
-      E('Carrusel', `Lo que llega a ${c.p} en un combo`, `Una diapositiva por producto (${what}), peso y precio final; la última con «Pide por WhatsApp».`),
-      E('Historias con encuesta', `¿Envías a ${c.towns}?`, `Encuesta «Sí / Aún no»; a quien responda «Sí», mensaje con el combo de la semana y el plazo.`),
-      E('Reel testimonio', `Lo que dijo una familia de ${c.p}`, `Mensaje o audio de agradecimiento de un cliente (con permiso) sobre imágenes de la entrega.`),
-      E('Publicación de oferta', `Oferta de la semana para ${c.p}`, `Combo con precio especial y fecha límite («pide antes del jueves para que llegue el fin de semana»).`),
+      E('Reel 15–20 s', `De Miami a ${c.towns}`, `Tres planos: pedido en el móvil, combo preparado y entrega en ${c.towns}. Texto en pantalla: «${hours ? `En ${hours}` : 'Rápido'} y con foto de la entrega». Guárdalo en el destacado «${c.p}».`, 'video'),
+      E('Carrusel', `Lo que llega a ${c.p} en un combo`, `Una diapositiva por producto (${what}), peso y precio final; la última con «Pide por WhatsApp».`, 'informativo'),
+      E('Historias con encuesta', `¿Envías a ${c.towns}?`, `Encuesta «Sí / Aún no»; a quien responda «Sí», mensaje con el combo de la semana y el plazo.`, 'pregunta'),
+      E('Reel testimonio', `Lo que dijo una familia de ${c.p}`, `Mensaje o audio de agradecimiento de un cliente (con permiso) sobre imágenes de la entrega.`, 'testimonio'),
+      E('Publicación de oferta', `Oferta de la semana para ${c.p}`, `Combo con precio especial y fecha límite («pide antes del jueves para que llegue el fin de semana»).`, 'oferta'),
     ],
     TikTok: (c) => [
-      E('Vídeo 20–30 s', `Lo que trae un combo a ${c.towns}`, `Abrir el combo (${what}) y decir precio y plazo, con voz cercana. Texto: «enviado desde fuera».`),
-      E('Vídeo reacción', `La reacción de una familia de ${c.p}`, `Entrega y reacción (con permiso). Texto en pantalla: «Lo mandó su hija desde Miami».`),
-      E('Tendencia', `Cuando tu mamá en ${c.p} recibe el combo`, `Audio en tendencia con humor cercano, sin burlas; termina con el combo y el plazo.`),
-      E('Comparación', `Precio real de un combo en ${c.p}`, `Lo que trae y lo que cuesta, sin nombrar a la competencia${c.rivals.length ? ` (aquí están ${list(c.rivals.slice(0, 2))})` : ''}.`),
-      E('Directo', `Respondemos dudas de ${c.p}`, `Directo de 15 minutos: cobertura, pagos y plazos, mostrando los combos.`),
+      E('Vídeo 20–30 s', `Lo que trae un combo a ${c.towns}`, `Abrir el combo (${what}) y decir precio y plazo, con voz cercana. Texto: «enviado desde fuera».`, 'video'),
+      E('Vídeo reacción', `La reacción de una familia de ${c.p}`, `Entrega y reacción (con permiso). Texto en pantalla: «Lo mandó su hija desde Miami».`, 'familia'),
+      E('Tendencia', `Cuando tu mamá en ${c.p} recibe el combo`, `Audio en tendencia con humor cercano, sin burlas; termina con el combo y el plazo.`, 'humor'),
+      E('Comparación', `Precio real de un combo en ${c.p}`, `Lo que trae y lo que cuesta, sin nombrar a la competencia${c.rivals.length ? ` (aquí están ${list(c.rivals.slice(0, 2))})` : ''}.`, 'informativo'),
+      E('Directo', `Respondemos dudas de ${c.p}`, `Directo de 15 minutos: cobertura, pagos y plazos, mostrando los combos.`, 'directo'),
     ],
   }
-  networks.forEach((n) => { const ex = EX[n.network]; if (ex) n.ideas = n.ideas.map((x, i) => { const c = ctx(target[i], i); return { ...x, examples: ex(c).slice(0, 5).map((e) => ({ ...e, copy: e.copy + (c.note && !e.copy.includes(c.note) ? c.note : '') })) } }) })
+  networks.forEach((n) => { const ex = EX[n.network]; if (ex) n.ideas = n.ideas.map((x, i) => { const c = ctx(target[i], i); return { ...x, examples: [...(camp ? [E(camp.orderBy ? 'Publicación fijada + historias' : 'Publicación', `${camp.name} en ${c.p}`, `${camp.ideas.slice(0, 2).map((x) => x.replace(/\.$/, '')).join('. ')}.`, 'fecha')] : []), ...[...ex(c)].sort((a, b) => rank(a.dyn) - rank(b.dyn))].slice(0, 5).map((e) => ({ ...e, copy: e.copy + why(e.dyn) + (c.note && !e.copy.includes(c.note) ? c.note : '') })) } }) })
   const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
-  const calendar = [
+  const top = (I.works || []).map((w) => w.label.toLowerCase())
+  const base = [
     { network: 'Facebook + Instagram', content: 'Catálogo y precios de la semana (publicación fijada)' },
     { network: 'Facebook', content: `Combo con precio y peso${entry ? ` (desde ${usd(entry.price)})` : ''}, difundido en grupos de ${target[0] || 'la región'}` },
     { network: 'Instagram + TikTok', content: `Vídeo de una entrega en ${target[1 % Math.max(1, target.length)] || target[0] || 'la región'}` },
     { network: 'Facebook', content: 'Respuesta pública a las consultas de cobertura de la semana' },
     { network: 'Instagram + TikTok', content: `Oferta de fin de semana con ${prod}` },
     { network: 'Facebook + Instagram', content: `Testimonio con foto de un cliente de ${target[2 % Math.max(1, target.length)] || target[0] || 'la región'}` },
-    { network: 'TikTok', content: '«Lo que trae un combo»: contenido ligero y cercano' },
-  ].map((x, i) => ({ day: days[i], ...x }))
-  return { message, networks, calendar }
+    { network: 'TikTok', content: top[0] ? `Lo que mejor funciona en el sector: ${top[0]}` : '«Lo que trae un combo»: contenido ligero y cercano' },
+  ]
+  // el contexto del mes en Cuba (miércoles) y, con campaña en curso, sus publicaciones (martes, viernes y domingo)
+  if (I.month) base[3] = { network: 'Facebook', content: `${I.month.name[0].toUpperCase() + I.month.name.slice(1)} en Cuba: ${monthTheme(I.month, camp)}${I.month.products.length ? ` (${I.month.products[0]})` : ''}` }
+  if (camp) {
+    base[1] = { network: 'Facebook + Instagram', content: `${camp.name}: ${camp.ideas[0].replace(/ con fecha límite de pedido destacada \(«[^»]*»\)/, '')}` }
+    base[4] = { ...base[4], content: `${camp.name}: ${camp.ideas[1] || 'oferta de la fecha con cuenta atrás'}` }
+    if (camp.orderBy) base[6] = { network: 'Instagram + TikTok', content: `Cuenta atrás: último día para pedir para ${camp.name}, el ${new Date(camp.orderBy).toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}` }
+  }
+  // mejor día de cada red (hora de Cuba): sus publicaciones se mueven a ese día y se indica la franja
+  const order = days.map((_, i) => i)
+  ;(I.times || []).forEach((t) => {
+    const d = t.day ? days.findIndex((x) => x.toLowerCase() === t.day) : -1
+    const k = base.findIndex((b, i) => b.network.includes(t.network) && order.indexOf(i) !== d)
+    if (d >= 0 && k >= 0) { const a = order.indexOf(k); [order[a], order[d]] = [order[d], order[a]] }
+  })
+  const calendar = order.map((k, i) => {
+    const b = base[k], t = (I.times || []).find((x) => b.network.includes(x.network))
+    return { day: days[i], network: b.network, content: b.content + (t?.slot ? ` · mejor franja: ${t.slot}` : '') }
+  })
+  return { message: I.message || message, networks, calendar }
 }

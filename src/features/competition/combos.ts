@@ -12,7 +12,7 @@ export interface Combo {
   /** Peso total en libras (explícito o sumado del contenido); 0 = sin dato. */
   weightLb: number
   items: ComboItem[]
-  /** Precio por libra (USD) cuando se conoce el peso. */
+  /** Precio por libra (en la moneda del combo) cuando se conoce el peso. */
   perLb: number | null
   bestSeller: boolean
   url: string
@@ -20,6 +20,26 @@ export interface Combo {
   food?: boolean
   /** «fuera»: el sitio dice que sus combos solo se entregan fuera del oriente (p. ej. «solo en La Habana»). */
   area?: 'fuera'
+  /** Provincia a la que se entrega, si el combo la nombra («… (La Habana)», «EYM Combo Básico Granma»). */
+  prov?: string
+  /** De dónde salió, si no es de su sitio: «redes» (sus publicaciones) o «telegram». */
+  src?: 'redes' | 'telegram'
+}
+/** Combos que se guardan por competidor (todo su catálogo de combos, no solo los primeros). */
+export const MAX_COMBOS = 150
+/** Precio por libra (en la moneda del combo) con 3 lb o más de peso conocido. */
+export const perLbOf = (price: number, weightLb: number) => (weightLb >= 3 && price > 0 ? Math.round((price / weightLb) * 100) / 100 : null)
+const PROV_NAMES: [RegExp, string][] = [
+  [/pinar del rio/, 'Pinar del Río'], [/artemisa/, 'Artemisa'], [/\b(la )?habana\b/, 'La Habana'], [/mayabeque/, 'Mayabeque'], [/matanzas|matancer/, 'Matanzas'],
+  [/cienfuegos/, 'Cienfuegos'], [/villa clara/, 'Villa Clara'], [/sancti spiritus/, 'Sancti Spíritus'], [/ciego de avila/, 'Ciego de Ávila'], [/camaguey/, 'Camagüey'],
+  [/las tunas/, 'Las Tunas'], [/holguin/, 'Holguín'], [/granma|bayamo/, 'Granma'], [/santiago de cuba/, 'Santiago de Cuba'], [/guantanamo/, 'Guantánamo'],
+  [/isla de la juventud/, 'Isla de la Juventud'], [/\boccidente\b/, 'Occidente'],
+]
+/** Provincia que nombra un combo (en su nombre o en la dirección de su página); undefined si no nombra ninguna o varias del oriente. */
+export function provOfCombo(name: string, url = '') {
+  const n = normL(name) + ' ' + normL(decodeURIComponent(String(url || '').replace(/^https?:\/\/[^/]+/, '')).replace(/[-_/]+/g, ' '))
+  const hit = PROV_NAMES.filter(([re]) => re.test(n)).map(([, p]) => p)
+  return hit.length === 1 ? hit[0] : hit.length > 1 && hit.every((p) => !['Las Tunas', 'Holguín', 'Granma', 'Santiago de Cuba', 'Guantánamo'].includes(p)) ? hit[0] : undefined
 }
 /** Precios que no son de un combo: descuentos, códigos, regalos, envíos o importes mínimos («obtén $15 de descuento»). */
 const PROMO = /(descuento|codigo|cupon|\boff\b|ahorra|de regalo|regalamos|gratis|mayores? (a|de)|a partir de|minimo|de envio|recarga)/
@@ -35,7 +55,7 @@ export function combosOutsideEast(text: string) {
   return about.length > 0 && !about.some((s) => EAST.test(s)) && !sents.some((s) => /(combo|alimento|comida)/.test(s) && /(entrega|disponible|llegamos|enviamos)/.test(s) && EAST.test(s) && !/proximamente|pronto/.test(s))
 }
 /** Combos que no son de comida, por su nombre. */
-const NON_FOOD = /(aseo|limpieza|cuidado|higiene|masculin|femenin|belleza|cosmetic|perfum|ferret|electro|juguete|ropa|calzado|utiles|escolar|teclado|mouse|raton|aspiradora|gaming|gamer|auricular|robot|celular|telefono|laptop|tablet)/
+const NON_FOOD = /(aseo|limpieza|cuidado|higiene|masculin|femenin|belleza|cosmetic|perfum|ferret|electro|juguete|ropa|calzado|utiles|escolar|teclado|mouse|raton|aspiradora|gaming|gamer|auricular|audifono|reloj|procesador|robot|celular|telefono|laptop|tablet|barba)/
 /** ¿Cuenta como combo de comida? */
 export const isFoodCombo = (c: Pick<Combo, 'name' | 'food'>) => c.food !== false && !NON_FOOD.test(normL(c.name))
 
@@ -67,7 +87,8 @@ const NOT_BRAND = new Set('combo combos paquete paquetes kit jaba canasta este c
  * Páginas de artículos (blog, revista, noticias, guías): hablan de combos y citan precios, pero no son el catálogo de la
  * tienda. Sus combos no cuentan (en los datos reales salían «combos» como «3 a 10 días» o «Combo es un paquete cerrado»).
  */
-export const isArticleUrl = (u: string) => /\/(blog|blogs|revista|noticias?|news|articulos?|article|magazine|guias?|post|posts)\//i.test(String(u || '').replace(/^https?:\/\/[^/]+/, '')) || /\/20\d\d\/\d\d\//.test(String(u || ''))
+// (las publicaciones de las redes no son artículos: «facebook.com/…/posts/…»)
+export const isArticleUrl = (u: string) => !/^https?:\/\/([\w-]+\.)*(facebook|fb|instagram|tiktok|t)\.(com|me)\//i.test(String(u || '')) && /\/(blog|blogs|revista|noticias?|news|articulos?|article|magazine|guias?|post|posts)\//i.test(String(u || '').replace(/^https?:\/\/[^/]+/, '')) || /\/20\d\d\/\d\d\//.test(String(u || ''))
 const ORIENTE = 'pinar del rio|artemisa|la habana|habana|mayabeque|matanzas|cienfuegos|villa clara|sancti spiritus|ciego de avila|camaguey|las tunas|tunas|holguin|granma|santiago de cuba|santiago|guantanamo|isla de la juventud'
 /**
  * Nombres que no son de un combo aunque vayan junto a un precio: estado del producto («Hay existencias»), plazos
@@ -190,7 +211,8 @@ export function extractCombos(text: string, url = ''): Combo[] {
     let prev = ''
     // (sin dejar solo «Combo»: «Combo A» se queda como está)
     while (prev !== name) { prev = name; name = name.replace(/(?:^|\s+)(precio|desde|solo|a|en|por|de|sale|salen|cuesta|cuestan|vale|valen|el|la|los|las|un|una|y|es|son|con|al)\s*$/i, '').replace(/[\s,:;(–—-]+$/, '').trim(); if (/^(combo|paquete|caja)s?$/i.test(name)) { name = prev; break } }
-    name = name.replace(/^(el|la|los|las|un|una|nuestro|nuestra)\s+/i, '')
+    // (sin emojis ni signos delante: «🔥 Combo Familiar» → «Combo Familiar»)
+    name = name.replace(/^[^\p{L}\d]+/u, '').replace(/^(el|la|los|las|un|una|nuestro|nuestra)\s+/i, '')
     // (más de 70 letras: una frase o una descripción, no el nombre de un combo)
     if (name.length > 70) continue
     name = name.charAt(0).toUpperCase() + name.slice(1)
@@ -208,13 +230,13 @@ export function extractCombos(text: string, url = ''): Combo[] {
     const summed = items.reduce((a, x) => a + (x.qty && /^(lb|kg|g)$/.test(x.unit) ? toLb(x.qty, x.unit) : 0), 0)
     // el total nunca es menor que la suma del contenido («Combo Cárnico (carne de res 5 lb, pollo 5 lb)» → 10 lb)
     const weightLb = Math.round(Math.max(explicit ? toLb(parseFloat(explicit[1].replace(',', '.')), explicit[2]) : 0, summed) * 10) / 10
-    const perLb = weightLb >= 3 && pr.currency === 'USD' ? Math.round((pr.value / weightLb) * 100) / 100 : null
+    const perLb = perLbOf(pr.value, weightLb)
     // en la página de combos del sitio («/shop/category/combos-25») todos son combos aunque el nombre no diga de qué
     const foodish = items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn) || !!foodSec[i]
     if (!foodish && !comboPage) continue
     if (!out.some((c) => c.name === name && Math.abs(c.price - pr.value) < 0.01)) out.push({ name, price: pr.value, currency: pr.currency, weightLb, items, perLb, bestSeller: BEST.test(normL(btxt)), url, food: !NON_FOOD.test(nn), ...(outside ? { area: 'fuera' as const } : {}) })
   }
-  return out.slice(0, 40)
+  return out.slice(0, MAX_COMBOS)
 }
 
 /** Producto de una tienda leído de sus datos (JSON-LD de la página o el catálogo de WooCommerce o Shopify). */
@@ -244,10 +266,10 @@ export function structuredCombos(products: StoreProduct[]): Combo[] {
     const weightLb = Math.round(Math.max(explicit ? toLb(parseFloat(explicit[1].replace(',', '.')), explicit[2]) : 0, summed) * 10) / 10
     const currency = CUR[String(p.currency || '').toUpperCase()] || (p.currency ? String(p.currency).toUpperCase() : 'USD')
     const price = Math.round(p.price * 100) / 100
-    const perLb = weightLb >= 3 && currency === 'USD' ? Math.round((price / weightLb) * 100) / 100 : null
+    const perLb = perLbOf(price, weightLb)
     if (!out.some((c) => normL(c.name) === nn && Math.abs(c.price - price) < 0.01)) out.push({ name: name.charAt(0).toUpperCase() + name.slice(1), price, currency, weightLb, items, perLb, bestSeller: BEST.test(normL(name + ' ' + cats)), url: p.url || '', food: !NON_FOOD.test(nn + ' ' + cats) })
   })
-  return out.slice(0, 40)
+  return out.slice(0, MAX_COMBOS)
 }
 
 /** ¿Es un combo de comida válido? (para filtrar también los ya guardados en las fichas). */
@@ -259,7 +281,7 @@ export function validCombo(c: Combo) {
   // precio imposible para un combo de comida (un dato mal puesto en la tienda: «Combo La Habana… 1,12 USD»)
   if (/^(USD|EUR|GBP|CAD)$/.test(c.currency) && c.price > 0 && c.price < 5) return false
   // aparatos que la tienda llama «combo» («Combo Gamer Teclado + Mouse»)
-  if (/\b(teclado|mouse|raton|aspiradora|gaming|gamer|auriculares?|celular|laptop|tablet)\b/.test(nn)) return false
+  if (/\b(teclado|mouse|raton|aspiradora|gaming|gamer|auriculares?|audifonos?|relojes?|procesador|celular|laptop|tablet)\b/.test(nn)) return false
   // un producto suelto con el precio de otro (leído de una cuadrícula desordenada): «Paquete de Arroz 5 lb» a 100 €
   if (/^(paquetes?|bolsas?|sacos?) de\b/.test(nn) && c.weightLb > 0 && c.price / c.weightLb > 10) return false
   return c.items.some((i) => isFood(i.product)) || FOOD_NAME.test(nn) || /combo/i.test(c.url || '')

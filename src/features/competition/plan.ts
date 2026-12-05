@@ -26,14 +26,14 @@ const planOff = () => usePlanOff.getState().off
 /** Lecturas que se planifican por competidor. */
 export type ReadKind = 'site' | 'deep' | 'siteSearch' | 'social' | 'ads' | 'telegram'
 /** Pasos del diagnóstico. */
-export type DiagKey = 'site' | 'catalog' | 'combos' | 'faq' | 'deep' | 'siteSearch' | 'socialSite' | 'socialGoogle' | 'feeds' | 'posts' | 'ads' | 'telegram'
+export type DiagKey = 'site' | 'catalog' | 'combos' | 'faq' | 'deep' | 'siteSearch' | 'socialSite' | 'socialGoogle' | 'feeds' | 'posts' | 'ads' | 'telegram' | 'sitemap' | 'detail'
 export type DiagStatus = 'ok' | 'vacio' | 'error' | 'bloqueado' | 'noexiste' | 'omitido'
 export interface DiagStep { key: DiagKey; status: DiagStatus; note: string; at: number }
 
 export const DIAG_LABEL: Record<DiagKey, string> = {
   site: 'Su sitio', catalog: 'Catálogo de la tienda', combos: 'Página de combos', faq: 'Preguntas frecuentes y pagos',
   deep: 'Búsqueda por su nombre', siteSearch: 'Búsqueda dentro de su sitio', socialSite: 'Redes en su sitio',
-  socialGoogle: 'Redes en Google', feeds: 'Sus cuentas', posts: 'Publicaciones', ads: 'Anuncios (Meta)', telegram: 'Canal de Telegram',
+  socialGoogle: 'Redes en Google', feeds: 'Sus cuentas', posts: 'Publicaciones', ads: 'Anuncios (Meta)', telegram: 'Canal de Telegram', sitemap: 'Mapa del sitio', detail: 'Página de cada combo',
 }
 export const STATUS_LABEL: Record<DiagStatus, string> = { ok: 'Leído', vacio: 'Sin datos', error: 'Error', bloqueado: 'Bloqueado', noexiste: 'No existe', omitido: 'Pendiente' }
 

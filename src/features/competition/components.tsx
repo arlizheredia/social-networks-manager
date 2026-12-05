@@ -19,8 +19,9 @@ import { withCurrentStatus } from './reportStatus'
 import { recreateReport, useRecreating } from './runAnalysis'
 import { budget, setPlanOff, usePlanOff } from './plan'
 import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similarQueries } from './websearch'
-import { byNet, isSocialNet, metricsTxt, postKey, SOCIAL_TXT, SOCIAL_V, uniquePosts } from './social'
+import { byNet, isSocialNet, metricsTxt, postKey, profilesFrom, SOCIAL_TXT, SOCIAL_V, uniquePosts } from './social'
 import { fmtFollowers } from './influencers'
+import { ProposalsCard } from './ProposalsCard'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
 import { dedupePending, pruneNonBusiness } from './discover'
@@ -223,8 +224,12 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
  */
 export async function runSocialResearch(onStep?: (s: string, pct?: number) => void, only?: string[]) {
   const base = useCompetition.getState().competitors
-  const so = await researchSocial({ competitors: base, onStep, only })
+  const st0 = useCompetition.getState(), pr0 = getPrefs().report
+  const brandName = pr0.client || pr0.terms.split(',')[0]?.trim() || 'la marca'
+  const so = await researchSocial({ competitors: base, onStep, only, ...(!only && st0.brand.socials?.length ? { brand: { name: brandName, socials: st0.brand.socials } } : {}) })
   commitCompetitors(so.competitors, base)
+  // seguidores y ritmo de las cuentas de la marca (sin tocar las que el usuario cambió mientras tanto)
+  if (so.brandSocials) setComp((s) => ({ brand: { ...s.brand, socials: (s.brand.socials || []).map((x) => so.brandSocials!.find((y) => y.url === x.url) || x) } }))
   // (sin repetir: la misma publicación con otra dirección cuenta una vez; la leída ahora sustituye a la anterior)
   const now = new Set(so.posts.map((p) => postKey(p.url)))
   const keep = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && Date.now() - p.at < 365 * 864e5 && !now.has(postKey(p.url)))
@@ -282,6 +287,42 @@ function CompLogo({ c, icon, shared }: { c: Competitor; icon: string; shared?: S
   return <span className="hidden size-9 shrink-0 place-items-center rounded-full bg-secondary-container text-on-secondary-container min-[360px]:grid"><Icon name={icon} className="!text-[20px]" /></span>
 }
 
+/**
+ * Cuentas en redes encontradas en Google que faltan por confirmar (de los competidores confirmados): cada una con su
+ * botón, las dudosas con el motivo, y «Confirmar las no dudosas» de una vez.
+ */
+function PendingAccounts({ comps }: { comps: Competitor[] }) {
+  const [open, setOpen] = useState(false)
+  const list = comps.filter((c) => c.status !== 'pendiente').flatMap((c) => (c.socials || []).filter((p) => isSocialNet(p.network) && p.confirmed === false).map((p) => ({ c, p })))
+  if (!list.length) return null
+  const ok = list.filter((x) => !x.p.suspect), bad = list.length - ok.length
+  return (
+    <Card filled>
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon name="person_search" className="!text-[20px] text-warn" />
+        <p className="m-0 mr-auto text-sm"><b>{list.length} cuenta{list.length === 1 ? '' : 's'} en redes por confirmar</b>{bad ? ` · ${bad} dudosa${bad === 1 ? '' : 's'} (no se leen hasta confirmarlas)` : ''}. Las encontradas en Google pueden ser de otra persona: confirma las que son del competidor.</p>
+        {ok.length > 0 && <Button variant="tonal" icon="done_all" onClick={async () => { if (await confirmBox(`¿Confirmar ${ok.length} cuenta${ok.length === 1 ? '' : 's'}?`, `Se dan por buenas las cuentas por confirmar que no parecen dudosas:\n${ok.map((x) => `${x.c.name}: @${x.p.handle} (${SOCIAL_TXT[x.p.network]})`).join('\n')}`)) ok.forEach((x) => confirmSocial(x.c.id, x.p.url)) }}>Confirmar las no dudosas</Button>}
+        <Button variant="text" icon={open ? 'expand_less' : 'expand_more'} onClick={() => setOpen(!open)}>{open ? 'Ocultar' : 'Revisar una a una'}</Button>
+      </div>
+      {open && (
+        <ul className="m-0 mt-2 grid list-none gap-1 p-0 text-sm">
+          {list.map(({ c, p }) => (
+            <li key={c.id + p.url} className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{c.name}</span>
+              <a href={p.url} target="_blank" rel="noopener" className="inline-flex items-center gap-1"><BrandIcon brand={p.network} size={12} />@{p.handle.replace(/^@/, '')}</a>
+              {p.followers != null && <span className="text-text-2">· {fmtFollowers(p.followers)}</span>}
+              {p.suspect && <span className="rounded-md bg-warn/15 px-1.5 py-0.5 text-xs">Dudosa: {p.suspect}</span>}
+              <span className="flex-1" />
+              <Button variant="text" icon="check" onClick={() => confirmSocial(c.id, p.url)}>Es suya</Button>
+              <Button variant="text" icon="close" className="!text-error" onClick={() => rejectSocial(c.id, p.url)}>No es suya</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
 /** Perfiles del competidor en redes sociales (para estudiar sus dinámicas) y cuántas publicaciones suyas se leyeron. */
 function SocialRow({ c }: { c: Competitor }) {
   const posts = useCompetition((s) => s.socialPosts?.posts)
@@ -295,7 +336,7 @@ function SocialRow({ c }: { c: Competitor }) {
       {socials.map((p) => (
         <span key={p.url} className={cn('inline-flex items-center rounded-md', p.confirmed === false ? 'border border-dashed border-warn' : 'bg-surface-2')}>
           <a href={p.url} target="_blank" rel="noopener" title={`Perfil en ${SOCIAL_TXT[p.network]}${p.confirmed === false ? ' · encontrado en Google: confirma si es suyo' : p.source === 'sitio' ? ' · enlazado desde su sitio' : ''}${p.at ? ` · leído el ${new Date(p.at).toLocaleDateString('es')}` : ''}`} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-text no-underline hover:bg-text/8">
-            <BrandIcon brand={p.network} size={12} />{/^\d+$/.test(p.handle) ? 'Página de Facebook' : '@' + p.handle.replace(/^@/, '')}{p.followers != null && <span className="text-text-2">· {fmtFollowers(p.followers)}</span>}{p.confirmed === false && <span className="text-warn">· por confirmar</span>}
+            <BrandIcon brand={p.network} size={12} />{/^\d+$/.test(p.handle) ? 'Página de Facebook' : '@' + p.handle.replace(/^@/, '')}{p.followers != null && <span className="text-text-2">· {fmtFollowers(p.followers)}</span>}{p.confirmed === false && <span className="text-warn">· {p.suspect ? `dudosa (${p.suspect})` : 'por confirmar'}</span>}
           </a>
           {p.confirmed === false && <>
             <button type="button" className="grid size-6 place-items-center rounded-md text-success hover:bg-text/8" title="Sí, es su cuenta" aria-label={`Confirmar la cuenta de ${SOCIAL_TXT[p.network]} @${p.handle}`} onClick={() => confirmSocial(c.id, p.url)}><Icon name="check" className="!text-[16px]" /></button>
@@ -336,6 +377,10 @@ function BrandCard({ brand }: { brand: string }) {
   return (
     <Card>
       <CardHead title={<span className="flex items-center gap-3"><BrandLogo key={b.urls?.[0] || ''} b={b} />Tu marca: {brand}</span>} sub={`La ficha se completa buscando ${brand} en Internet: su sitio, sus formas de pago, entregas y lo que dicen de ella otros sitios. Se compara con la competencia en cada provincia. Puedes corregir cualquier dato: lo corregido no se sobrescribe.`} />
+      <Field label="Sus redes" hint="Una por línea: su página de Facebook, su Instagram y su TikTok. Se leen sus publicaciones como las de la competencia (para saber cuánto publica y qué le funciona) y se miden las propuestas de contenido. Las enlazadas desde su sitio se añaden solas.">
+        <Textarea rows={2} placeholder={'https://www.facebook.com/…\nhttps://www.instagram.com/…'} defaultValue={(b.socials || []).map((p) => p.url).join('\n')} key={(b.socials || []).map((p) => p.url).join('|')}
+          onBlur={(e) => { const urls = e.target.value.split(/\s+/).filter(Boolean); const next = profilesFrom(urls, (b.socials || []).filter((p) => urls.includes(p.url))); if (next.map((p) => p.url).join('|') !== (b.socials || []).map((p) => p.url).join('|')) { setComp({ brand: { ...b, socials: next } }); toast(next.length ? `${next.length} cuenta${next.length === 1 ? '' : 's'} de ${brand} guardada${next.length === 1 ? '' : 's'}` : 'Redes de la marca borradas') } }} />
+      </Field>
       <Field label="Sitio oficial" hint="Su portada se mide y se compara con los sitios de la competencia (apartado «Presencia digital» del informe). Si se deja vacío, se usa el que encuentre la búsqueda en Internet.">
         <Input type="url" placeholder="https://…" defaultValue={b.urls?.[0] || ''} key={b.urls?.[0] || ''}
           onBlur={(e) => {
@@ -419,6 +464,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
         </div>
         <WebResearch part="status" />
       </div>
+      <PendingAccounts comps={comps} />
       {pending.length > 0 && (
         <Card filled>
           <CardHead title={`Posibles competidores · por confirmar (${pending.length})`} sub="Los señalan la búsqueda en Internet o el análisis de comentarios (tiendas y páginas de venta que nombran tus clientes). Confírmalos para incluirlos en el ranking (entran en el informe al actualizar el análisis) o descártalos (no volverán a aparecer)." />
@@ -611,6 +657,8 @@ export function CompReportsTab() {
       <div className="mt-3"><Button icon="radar" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Ir a Competencia</Button></div></Empty></Card>
   )
   return (
+    <div className="space-y-4">
+    <ProposalsCard />
     <Card>
       <h3 className="mb-1 text-lg">Análisis de la competencia</h3>
       <p className="mb-3 text-sm text-text-2">El informe de cada análisis es el de su última actualización. «Evolución» compara todas sus actualizaciones. Para recoger información nueva, actualízalo en Competencia.</p>
@@ -636,5 +684,6 @@ export function CompReportsTab() {
         })}
       </div>
     </Card>
+    </div>
   )
 }

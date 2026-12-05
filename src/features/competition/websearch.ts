@@ -10,11 +10,12 @@ import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
-import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
-import { markRead, pagesSig, planFor, withDiag, type DiagStep } from './plan'
+import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, MAX_COMBOS, provOfCombo, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
+import { markRead, pagesSig, planFor, usePlanOff, withDiag, type DiagStep } from './plan'
+import { applyDetails, readComboPage, detailTargets, fromSitemap, logCombos, rememberPages, SITEMAP_PATHS, urlKey } from './comboDetail'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
-import { accountMatches, isSocialNet, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, postKey, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
+import { accountMatches, cadenceOf, feedLinksOf, isSocialNet, notOffTopic, ownerMatches, ownerOf, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, postKey, profileFromPost, profileLink, profilesFrom, siteProfiles, suspectAccount, type PostStats, type SocialPost, type SocialProfile } from './social'
 import { newCompetitor, sharedLogos, useCompetition, type BrandProfile, type Competitor } from './store'
 
 /** Provincia con la que se abren las tiendas que piden la ubicación para mostrar productos (la primera del análisis). */
@@ -154,7 +155,13 @@ export function combosOf(pages: SitePage[], prev: Combo[] = []) {
   // si alguna página del sitio dice que sus combos solo se entregan fuera del oriente, eso vale para todos sus combos
   const outside = pages.some((p) => combosOutsideEast(p.title + '\n' + p.text))
   // (lo que no es un combo válido no se guarda; los de aseo y otros que no son de comida se conservan)
-  return out.filter((c) => (c.food === false ? !badComboName(c.name) : validCombo(c))).slice(0, 40).map((c) => (outside ? { ...c, area: 'fuera' as const } : c))
+  // la provincia que nombra cada combo manda: «… (La Habana)» no se entrega en el oriente; «… Granma», sí
+  return out.filter((c) => (c.food === false ? !badComboName(c.name) : validCombo(c))).slice(0, MAX_COMBOS).map((c) => {
+    const prov = provOfCombo(c.name, c.url)
+    const area = prov ? ((PROVINCES as readonly string[]).includes(prov) ? undefined : 'fuera' as const) : outside ? 'fuera' as const : c.area
+    const { area: _a, ...rest } = c
+    return { ...rest, ...(prov ? { prov } : {}), ...(area ? { area } : {}) }
+  })
 }
 
 /**
@@ -194,13 +201,85 @@ async function probeComboPages(list: Competitor[], step: (s: string, pct?: numbe
   if (!todo.length) return found
   step(`Buscando la página de combos en el sitio de ${todo.length} competidor${todo.length === 1 ? '' : 'es'}…`, 52)
   const sites = todo.flatMap((c) => { const o = new URL(c.url).origin; return COMBO_PATHS.map((path, i) => ({ key: `p:${c.id}:${i}`, urls: [o + path], per: 1 })) })
-  const rs = await publisherCommandRetry('sites', { sites, perSite: 1 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
-  const got = (rs?.ok ? (rs.sites as { key: string; pages: SitePage[] }[]) : []) || []
+  // (de 24 en 24: la extensión lee como mucho 24 sitios por encargo)
+  const got: { key: string; pages: SitePage[] }[] = []
+  for (let i = 0; i < sites.length; i += 24) {
+    const rs = await publisherCommandRetry('sites', { sites: sites.slice(i, i + 24), perSite: 1 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
+    got.push(...((rs?.ok ? (rs.sites as { key: string; pages: SitePage[] }[]) : []) || []))
+  }
   todo.forEach((c) => {
     const pages = got.filter((x) => x.key.startsWith(`p:${c.id}:`)).flatMap((x) => x.pages || []).filter(isComboPage)
     found.set(c.id, [...new Set(pages.map((p) => p.url))].slice(0, 2))
   })
   return found
+}
+
+/** Extensión que lee el mapa del sitio (sitemap.xml). */
+export const SITEMAP_EXT_VERSION = '2.7.1'
+type SitesOut = { key: string; pages: SitePage[] }[]
+const readSitesJob = async (sites: { key: string; urls: string[]; per: number }[], step: (s: string) => void) => {
+  const out: SitesOut = []
+  for (let i = 0; i < sites.length; i += 24) {
+    const rs = await publisherCommandRetry('sites', { sites: sites.slice(i, i + 24), perSite: 1 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
+    out.push(...((rs?.ok ? (rs.sites as SitesOut) : []) || []))
+  }
+  return out
+}
+/**
+ * Catálogo completo de combos de los competidores confirmados:
+ * 1) mapa del sitio (una vez al mes, hasta 6 competidores por actualización): sus páginas de categorías y de combos;
+ * 2) página de cada combo sin contenido o que solo está en el mapa del sitio (hasta 10 por competidor y 30 en total):
+ *    lo leído se recuerda y completa sus combos (contenido, peso, precio por libra) y añade los que faltaban.
+ */
+export async function readComboDetails(list: Competitor[], step: (s: string) => void, now = Date.now()): Promise<Competitor[]> {
+  if (!useExtension.getState().publisher) return list
+  const off = usePlanOff.getState().off
+  let next = list.map((c) => ({ ...c }))
+  const sited = next.filter((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || '') && !/(facebook|instagram|tiktok|t\.me)\./.test(c.url || ''))
+  const idx = (id: string) => next.findIndex((x) => x.id === id)
+  // 1) mapa del sitio
+  if (versionAtLeast(useExtension.getState().publisher, SITEMAP_EXT_VERSION)) {
+    const due = sited.filter((c) => off || now - (c.sitemapAt || 0) > 30 * 864e5).sort((a, b) => (a.sitemapAt || 0) - (b.sitemapAt || 0)).slice(0, 6)
+    if (due.length) {
+      step(`Leyendo el mapa del sitio de ${due.length} competidor${due.length === 1 ? '' : 'es'}…`)
+      const got = await readSitesJob(due.map((c) => ({ key: 'sm:' + c.id, urls: SITEMAP_PATHS.map((p) => new URL(c.url).origin + p), per: SITEMAP_PATHS.length })), step)
+      const res = new Map(due.map((c) => [c.id, fromSitemap(got.find((x) => x.key === 'sm:' + c.id)?.pages.map((p) => p.text).join('\n') || '', c.url)]))
+      // mapas dentro del mapa (índices): los de productos y categorías
+      const kids = due.filter((c) => res.get(c.id)!.children.length && !res.get(c.id)!.products.length)
+      if (kids.length) {
+        const got2 = await readSitesJob(kids.map((c) => ({ key: 'sm2:' + c.id, urls: res.get(c.id)!.children, per: res.get(c.id)!.children.length })), step)
+        kids.forEach((c) => { const r2 = fromSitemap(got2.find((x) => x.key === 'sm2:' + c.id)?.pages.map((p) => p.text).join('\n') || '', c.url); res.set(c.id, { children: [], catalog: [...res.get(c.id)!.catalog, ...r2.catalog].slice(0, 5), products: r2.products }) })
+      }
+      due.forEach((c) => {
+        const i = idx(c.id), r = res.get(c.id)!, read = !!got.find((x) => x.key === 'sm:' + c.id)?.pages.length
+        next[i] = withDiag({ ...next[i], sitemapAt: now, comboUrls: r.products.length ? r.products : next[i].comboUrls, catalogUrls: mergeCatalog(next[i], r.catalog) },
+          [{ key: 'sitemap', status: r.products.length || r.catalog.length ? 'ok' : read ? 'vacio' : 'noexiste', note: r.products.length || r.catalog.length ? `${r.products.length} página${r.products.length === 1 ? '' : 's'} de combos y ${r.catalog.length} categoría${r.catalog.length === 1 ? '' : 's'}` : read ? 'El mapa del sitio no tiene páginas de combos' : 'No tiene mapa del sitio (sitemap.xml)' }], now)
+      })
+    }
+  }
+  // 2) página de cada combo: primero a quien le faltan más
+  const plan = next.filter((c) => sited.some((x) => x.id === c.id) && !(c.manual || []).includes('combos'))
+    .map((c) => ({ c, urls: detailTargets(c, off ? 24 : 10, now) })).filter((x) => x.urls.length)
+    .sort((a, b) => b.urls.length - a.urls.length)
+  let left = off ? 120 : 30
+  const jobs: { id: string; urls: string[] }[] = []
+  plan.forEach((p) => { const u = p.urls.slice(0, left); left -= u.length; if (u.length) jobs.push({ id: p.c.id, urls: u }) })
+  if (!jobs.length) return next
+  step(`Leyendo la página de ${jobs.reduce((a, j) => a + j.urls.length, 0)} combos…`)
+  const sites = jobs.flatMap((j) => Array.from({ length: Math.ceil(j.urls.length / 6) }, (_, k) => ({ key: `d:${j.id}:${k}`, urls: j.urls.slice(k * 6, k * 6 + 6), per: Math.min(6, j.urls.length - k * 6) })))
+  const got = await readSitesJob(sites, step)
+  jobs.forEach((j) => {
+    const pages = got.filter((x) => x.key.startsWith(`d:${j.id}:`)).flatMap((x) => x.pages || [])
+    const byKey = new Map(pages.map((p) => [urlKey(p.url), p]))
+    const read = j.urls.map((u) => { const p = byKey.get(urlKey(u)); return p ? { url: u, ...readComboPage(p) } : { url: u, ok: false as const } })
+    const i = idx(j.id), c = next[i]
+    const comboPages = rememberPages(c.comboPages, read.some((r) => r.ok) ? read : [], now)
+    const combos = applyDetails(c.combos || [], comboPages, now)
+    const n = read.filter((r) => 'c' in r && r.c || 'more' in r && r.more?.length).length, full = read.filter((r) => 'c' in r && r.c && r.c.items.length >= 2).length
+    next[i] = withDiag({ ...c, comboPages, combos, comboLog: logCombos(c.comboLog, combos, now) },
+      [{ key: 'detail', status: n ? 'ok' : read.some((r) => r.ok) ? 'vacio' : 'error', note: n ? `${n} de ${j.urls.length} página${j.urls.length === 1 ? '' : 's'} leída${j.urls.length === 1 ? '' : 's'} · ${full} con su contenido` : read.some((r) => r.ok) ? 'Sus páginas de combos no muestran contenido ni precio' : 'No se pudieron leer las páginas de sus combos' }], now)
+  })
+  return next
 }
 
 /** Páginas de combos de la ficha: primero las que indicó el usuario, después las encontradas (como mucho 5). */
@@ -242,7 +321,8 @@ export function siteDiag(c: Competitor, x: SiteResult | undefined, tried: boolea
   if (!tried) return []
   const ps = resultPages(x)
   const out: Omit<DiagStep, 'at'>[] = []
-  if (!ps.some((p) => p.text)) out.push({ key: 'site', status: x ? 'vacio' : 'error', note: x ? 'El sitio no devolvió texto (¿página en blanco o protegida?).' : 'No se pudo leer su sitio (no responde o no se dio permiso).' })
+  // (sitio bloqueado o sin texto: sus combos se toman de sus publicaciones y de Telegram en el análisis)
+  if (!ps.some((p) => p.text)) out.push({ key: 'site', status: x ? 'bloqueado' : 'error', note: x ? 'El sitio no devolvió texto (protegido o página en blanco): sus combos se toman de sus redes y de Telegram.' : 'No se pudo leer su sitio (no responde, lo bloquea o no se dio permiso): sus combos se toman de sus redes y de Telegram.' })
   else out.push({ key: 'site', status: 'ok', note: `${ps.filter((p) => p.text).length} página${ps.filter((p) => p.text).length === 1 ? '' : 's'} leída${ps.filter((p) => p.text).length === 1 ? '' : 's'}.` })
   if (x?.store) { const n = structuredCombos(x.products || []).length; out.push({ key: 'catalog', status: n ? 'ok' : 'vacio', note: `Tienda ${x.store === 'shopify' ? 'Shopify' : 'WooCommerce'}: ${x.products?.length || 0} productos, ${n} combo${n === 1 ? '' : 's'}.` }) }
   const combos = combosOf(ps)
@@ -591,11 +671,13 @@ export async function researchOnWeb(opts: {
     brandFound = found
     const bItems = pricedItems(bPages.map((p) => p.text).join('\n')).map((x) => ({ product: x.product, price: x.price, currency: x.currency, note: 'Publicado en su sitio' }))
     const site = siteAuditOf(bPages, brandOrigins) || opts.brandProfile.site || null
-    brandProfile = { ...mergeBrand(opts.brandProfile, { ...profile, ...(summary ? { summary } : {}) }), site, ...(bItems.length && !(opts.brandProfile.manual || []).includes('prices') ? { prices: bItems } : {}), combos: combosOf(bPages), sig, urls: brandOrigins.length ? brandOrigins : opts.brandProfile.urls, evidence, analyzedAt: Date.now(), ...((({ logo }) => (logo ? { logo } : {}))(siteLogo({}, bPages) as { logo?: string })),
+    brandProfile = { ...mergeBrand(opts.brandProfile, { ...profile, ...(summary ? { summary } : {}) }), site, ...(bItems.length && !(opts.brandProfile.manual || []).includes('prices') ? { prices: bItems } : {}), combos: applyDetails(combosOf(bPages), opts.brandProfile.comboPages), sig, urls: brandOrigins.length ? brandOrigins : opts.brandProfile.urls,
+      // sus cuentas en redes enlazadas desde su sitio (las indicadas a mano se conservan)
+      socials: siteProfiles({ name: opts.brand, aliases: [], url: brandOrigins[0] || opts.brandProfile.urls?.[0] || '', socials: opts.brandProfile.socials || [] }, bPages.flatMap((p) => p.social || [])), evidence, analyzedAt: Date.now(), ...((({ logo }) => (logo ? { logo } : {}))(siteLogo({}, bPages) as { logo?: string })),
       pages: [...bPages.map((p) => ({ url: p.url, title: p.title, chars: p.text.length })), ...mentions.slice(0, 6).map((h) => ({ url: h.url, title: `${h.title} (mención)`, chars: h.snippet.length }))] }
   }
   /* ---- competidores ---- */
-  const next = [...opts.competitors], found: string[] = [], refreshed: string[] = []
+  let next = [...opts.competitors]; const found: string[] = [], refreshed: string[] = []
   const verdicts = await classifyAll(fresh.map((c) => ({ c, pages: pages.get(c.domain) || [] })), opts.brand, step)
   for (const c of fresh) {
     const ps = pages.get(c.domain) || []
@@ -627,10 +709,22 @@ export async function researchOnWeb(opts: {
       deliveryHours: man.has('deliveryHours') || !p.deliveryHours ? c.deliveryHours : p.deliveryHours, lastSeen: Date.now(), site: siteAuditOf(ps, [c.url]) || c.site || null, socials: siteProfiles(c, ps.flatMap((x) => x.social || [])),
       // sus páginas de combos y sus combos (rehechos con lo leído; lo corregido a mano se respeta)
       catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), infoUrls: infoPagesOf(ps, c.infoUrls), ...siteLogo(c, ps),
-      ...(man.has('combos') || !combosOf(ps).length ? {} : { combos: combosOf(ps) }) }
+      ...(man.has('combos') || !combosOf(ps).length ? {} : (() => { const cs = applyDetails(combosOf(ps), c.comboPages); return { combos: cs, comboLog: logCombos(c.comboLog, cs) } })()) }
     next[i] = withDiag(markRead(next[i], ['site']), siteDiag(next[i], raw.get('id:' + c.id), true))
     refreshed.push(c.name)
   })
+  /* ---- catálogo completo: mapa del sitio y página de cada combo (contenido y peso que el listado no trae) ---- */
+  if (!r.blocked && !opts.budget?.over(7 * 60_000)) {
+    try { next = await readComboDetails(next, (x) => step(x, 88)) } catch { /* se queda lo leído */ }
+    // también los de la marca (su contenido y peso hacen falta para sus publicaciones y su precio por libra)
+    if (/^https?:/.test(brandProfile.urls?.[0] || '') && !(brandProfile.manual || []).includes('combos')) {
+      try {
+        const bc = { ...newCompetitor(opts.brand, { id: 'brand:', status: 'confirmado', url: brandProfile.urls![0] }), combos: brandProfile.combos || [], comboPages: brandProfile.comboPages, comboUrls: brandProfile.comboUrls, sitemapAt: brandProfile.sitemapAt } as Competitor
+        const [b2] = await readComboDetails([bc], (x) => step(x, 89))
+        if (b2) brandProfile = { ...brandProfile, combos: b2.combos, comboPages: b2.comboPages, comboUrls: b2.comboUrls, sitemapAt: b2.sitemapAt }
+      } catch { /* se queda lo leído */ }
+    }
+  }
   /* ---- lo que sigue faltando: búsqueda dentro de su sitio («site:dominio combos», «… preguntas frecuentes») ---- */
   if (!r.blocked && !opts.budget?.over(6 * 60_000)) {
     const ss = planFor(next.filter((c) => c.status !== 'pendiente' && siteQueries(c).length), 'siteSearch', 4)
@@ -692,7 +786,9 @@ async function findReferents(comps: Competitor[], step: (s: string, pct?: number
  */
 export async function researchSocial(opts: { competitors: Competitor[]; onStep?: (s: string, pct?: number) => void; maxCompetitors?: number; perAccount?: number
   /** Solo estos competidores (botón «Completar ahora» de su ficha): sin referentes del sector ni turnos. */
-  only?: string[] }): Promise<{ posts: SocialPost[]; competitors: Competitor[]; error: string }> {
+  only?: string[]
+  /** La marca y sus cuentas: sus publicaciones se leen igual (punto de partida para las propuestas de contenido). */
+  brand?: { name: string; socials: SocialProfile[] } }): Promise<{ posts: SocialPost[]; competitors: Competitor[]; error: string; brandSocials?: SocialProfile[] }> {
   const step = opts.onStep || (() => {})
   if (!useExtension.getState().publisher) return { posts: [], competitors: opts.competitors, error: 'La búsqueda en redes sociales necesita la extensión de Chrome.' }
   if (!versionAtLeast(useExtension.getState().publisher, SOCIAL_EXT_VERSION)) return { posts: [], competitors: opts.competitors, error: `Para leer los reels de la competencia, actualiza la extensión de Chrome a la versión ${SOCIAL_EXT_VERSION} o superior (Ajustes › Extensión).` }
@@ -730,7 +826,9 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
       return missing(cur)
     })
   }
-  const toRead = main.map((c) => competitors.find((x) => x.id === c.id)!).filter((c) => /^https?:\/\//.test(c.url || '') && !profileLink(c.url) && missing(c) && Date.now() - (c.socialSiteAt || 0) > 7 * 864e5)
+  // (también una vez al mes si tiene cuentas sin confirmar: las que enlaza su sitio quedan confirmadas y sustituyen a las de Google)
+  const unconfirmed = (c: Competitor) => (c.socials || []).some((p) => p.confirmed === false)
+  const toRead = main.map((c) => competitors.find((x) => x.id === c.id)!).filter((c) => /^https?:\/\//.test(c.url || '') && !profileLink(c.url) && ((missing(c) && Date.now() - (c.socialSiteAt || 0) > 7 * 864e5) || (unconfirmed(c) && Date.now() - (c.socialSiteAt || 0) > 30 * 864e5)))
   if (toRead.length) {
     step(`Buscando los enlaces a sus redes en el sitio de ${toRead.length} competidor${toRead.length === 1 ? '' : 'es'}…`, 2)
     const still = await fromSite(toRead, true)
@@ -778,12 +876,15 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
   const accounts = [
     ...main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 40),
     ...refs.map((r) => ({ c: newCompetitor(r.name, { id: 'ref:' + r.url, status: 'pendiente' }) as Competitor, p: { network: r.network, url: r.url, handle: r.handle, followers: null } as SocialProfile })),
+    // las cuentas de la marca (sus publicaciones son el punto de partida de las propuestas de contenido)
+    ...(opts.only ? [] : (opts.brand?.socials || []).filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c: newCompetitor(opts.brand!.name, { id: 'brand:', status: 'confirmado', url: '' }) as Competitor, p }))),
   ]
+  const brandSocials = (opts.brand?.socials || []).map((x) => ({ ...x }))
   const posts: SocialPost[] = []
   if (accounts.length) {
     step(`Abriendo las últimas publicaciones de ${accounts.length} cuenta${accounts.length === 1 ? '' : 's'} de la competencia…`, 28)
     const { parseProfile } = await import('./influencers')
-    const picks: { c: Competitor; p: SocialProfile; url: string; label: string; ref?: boolean }[] = []
+    const picks: { c: Competitor; p: SocialProfile; url: string; label: string; ref?: boolean; spare?: boolean; reread?: SocialPost; brand?: boolean }[] = []
     const logoNet = new Map<string, string>()
     const before = new Map(competitors.map((c) => [c.id, { logo: c.logo, logoFrom: c.logoFrom }]))
     /** Abre la página de publicaciones de cada cuenta; devuelve las que hay que probar en su lugar (la siguiente candidata de las descartadas). */
@@ -800,10 +901,18 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
         const pg = feeds.get('a' + i)
         if (!pg) return
         const pr = parseProfile(p.network, pg as never)
+        // la marca: sus seguidores, su ritmo y sus últimas publicaciones
+        if (c.id === 'brand:') {
+          const k = brandSocials.findIndex((x) => x.url === p.url)
+          const cadence = cadenceOf(feedLinksOf(pg.posts || [], p.network, p.handle))
+          if (k >= 0) brandSocials[k] = { ...brandSocials[k], followers: pr.followers ?? brandSocials[k].followers, at: Date.now(), ...(cadence ? { cadence } : {}) }
+          pickFromFeed(pg.posts || [], p.network, 6, p.handle).filter((l) => !l.spare).forEach((l) => picks.push({ c, p, url: l.url, label: l.label, brand: true }))
+          return
+        }
         // referente del sector: solo sus publicaciones (si es una cuenta activa y con público)
         if (c.id.startsWith('ref:')) {
           if (/(this account is private|esta cuenta es privada|cuenta privada)/i.test(String(pg.text || '').slice(0, 2000)) || (pr.followers != null && pr.followers < 300)) return
-          pickFromFeed(pg.posts || [], p.network, 4).forEach((l) => picks.push({ c, p, url: l.url, label: l.label, ref: true }))
+          pickFromFeed(pg.posts || [], p.network, 4, p.handle).filter((l) => !l.spare).forEach((l) => picks.push({ c, p, url: l.url, label: l.label, ref: true }))
           return
         }
         const cur = competitors.find((x) => x.id === c.id)!
@@ -818,13 +927,20 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
           if (next) { cur.socials.push(next); retry.push({ c: cur, p: next }) }
           return
         }
-        cur.socials = cur.socials.map((x) => (x.url === p.url ? { ...x, followers: pr.followers ?? x.followers, bio: pr.bio || x.bio, at: Date.now() } : x))
+        // ritmo de publicación contado en su cuadrícula (TikTok e Instagram: la fecha va en el enlace)
+        const cadence = cadenceOf(feedLinksOf(pg.posts || [], p.network, p.handle))
+        // ¿es de verdad su cuenta? (solo las sin confirmar): descripción ajena al negocio, perfil personal o seguidores
+        // que no cuadran con sus otras redes. Si parece que no, no se leen sus publicaciones hasta que el usuario la confirme
+        const suspect = p.confirmed === false ? suspectAccount(p, pr, String(pg.text || ''), cur.socials.filter((x) => x.url !== p.url)) : ''
+        cur.socials = cur.socials.map((x) => (x.url === p.url ? { ...x, followers: pr.followers ?? x.followers, bio: pr.bio || x.bio, at: Date.now(), ...(cadence ? { cadence } : {}), ...(suspect ? { suspect } : {}) } : x))
+        if (!suspect) cur.socials = cur.socials.map((x) => { if (x.url !== p.url || !x.suspect) return x; const { suspect: _s, ...rest } = x; return rest })
+        if (suspect) { note(cur.id, { key: 'feeds', status: 'vacio', note: `@${p.handle} (${p.network}) parece que no es suya (${suspect}): confírmala en su ficha para leerla.` }); return }
         fedOk.set(cur.id, [...(fedOk.get(cur.id) || []), p.network])
         // logo: la foto de perfil de su red (Facebook antes que Instagram, Instagram antes que TikTok)
         const pic = (pg.meta as { avatarData?: string } | undefined)?.avatarData
         const rank = (n?: string) => (n === 'facebook' ? 0 : n === 'instagram' ? 1 : 2)
         if (pic?.startsWith('data:image') && (cur.logoFrom !== 'red' || rank(p.network) <= rank(logoNet.get(cur.id)))) { cur.logo = pic; cur.logoFrom = 'red'; logoNet.set(cur.id, p.network) }
-        pickFromFeed(pg.posts || [], p.network, opts.perAccount ?? (p.network === 'tiktok' ? 4 : 6)).forEach((l) => picks.push({ c, p, url: l.url, label: l.label }))
+        pickFromFeed(pg.posts || [], p.network, opts.perAccount ?? (p.network === 'tiktok' ? 4 : 6), p.handle).forEach((l) => picks.push({ c, p, url: l.url, label: l.label, spare: l.spare }))
       })
       return retry
     }
@@ -855,25 +971,53 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
     const todo = (['facebook', 'instagram', 'tiktok'] as const).flatMap((net) => {
       const [cap, each] = CAP[net]
       const byComp = new Map<string, typeof picks>()
-      picks.filter((x) => x.p.network === net && !x.ref).forEach((x) => byComp.set(x.c.id, [...(byComp.get(x.c.id) || []), x]))
+      picks.filter((x) => x.p.network === net && !x.ref && !x.spare && !x.brand).forEach((x) => byComp.set(x.c.id, [...(byComp.get(x.c.id) || []), x]))
       const out: typeof picks = []
       for (let k = 0; k < each && out.length < cap; k++) for (const l of byComp.values()) { if (l[k] && out.length < cap) out.push(l[k]) }
       return out
-    }).concat(picks.filter((x) => x.ref).slice(0, 12))
+    }).concat(picks.filter((x) => x.ref).slice(0, 12), picks.filter((x) => x.brand).slice(0, 12))
+    // publicaciones leídas cuando tenían menos de una semana: se vuelven a leer al cumplirla (su actividad ya es la real)
+    const stored = useCompetition.getState().socialPosts?.posts || []
+    const now0 = Date.now()
+    const ids = new Set(main.map((c) => c.id))
+    stored.filter((p) => p.source === 'perfil' && !p.referent && !p.early && p.postedAt && p.at - p.postedAt < 7 * 864e5 && now0 - p.postedAt >= 7 * 864e5 && now0 - p.postedAt < 45 * 864e5 && !todo.some((t) => postKey(t.url) === postKey(p.url)))
+      .map((p) => { const c = competitors.find((x) => x.name === p.who && ids.has(x.id)); const pr = c?.socials.find((x) => x.url === p.account) || c?.socials.find((x) => x.network === p.network); return c && pr ? { c, p: pr, url: p.url, label: '', reread: p } : null })
+      .filter((x): x is NonNullable<typeof x> => !!x).slice(0, 10).forEach((x) => todo.push(x))
+    /** Lee publicaciones y se queda con las que son de la cuenta (su autor); devuelve cuántas se descartaron por competidor. */
+    const other = new Map<string, number>()
+    const readPosts = async (list: typeof todo, pct: number) => {
+      if (!list.length) return
+      const rp = await publisherCommandRetry('sites', { sites: list.map((t, i) => ({ key: 'r' + i, urls: [t.url], per: 1, render: t.p.network === 'facebook' || t.p.network === 'instagram' ? 'force' : true, wait: 3500 })), perSite: 1 }, 12 * 60_000, (msg) => step(msg, pct))
+      const pages = new Map(((rp.ok ? (rp.sites as { key: string; pages: (SitePage & { meta?: Record<string, string>; stats?: PostStats })[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
+      list.forEach((t, i) => {
+        const pg = pages.get('r' + i)
+        if (!pg) return
+        const o = ownerOf(t.url, pg)
+        // de otra cuenta (la red la recomienda dentro de su página): no cuenta
+        if (ownerMatches(t.c, t.p, o) === false) { other.set(t.c.id, (other.get(t.c.id) || 0) + 1); return }
+        const post = postFromPage(t.c, t.p.network, t.url, pg, t.label)
+        const r = t.reread
+        posts.push({ ...post, account: t.p.url, ...(o ? { owner: o.handle || o.name || o.id } : {}), ...(t.ref ? { referent: true } : {}),
+          ...(r ? { postedAt: post.postedAt ?? r.postedAt, text: post.text || r.text, early: { at: r.at, reactions: r.reactions, comments: r.comments, shares: r.shares, views: r.views } } : {}) })
+      })
+    }
     if (todo.length) {
       step(`Leyendo ${todo.length} publicaciones y reels de la competencia y del sector…`, 60)
-      const rp = await publisherCommandRetry('sites', { sites: todo.map((t, i) => ({ key: 'r' + i, urls: [t.url], per: 1, render: t.p.network === 'facebook' || t.p.network === 'instagram' ? 'force' : true, wait: 3500 })), perSite: 1 }, 12 * 60_000, (msg) => step(msg))
-      const pages = new Map(((rp.ok ? (rp.sites as { key: string; pages: (SitePage & { meta?: Record<string, string> })[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
-      todo.forEach((t, i) => { const pg = pages.get('r' + i); if (pg) posts.push({ ...postFromPage(t.c, t.p.network, t.url, pg, t.label), account: t.p.url, ...(t.ref ? { referent: true } : {}) }) })
+      await readPosts(todo, 60)
+      // segunda ronda: a quien le quedaron menos de 2 publicaciones suyas sobre el negocio, otras de su cuadrícula
+      const good = (id: string) => posts.filter((p) => !p.referent && !todo.find((t) => t.reread && postKey(t.url) === postKey(p.url)) && p.who === competitors.find((c) => c.id === id)?.name && notOffTopic(p.text)).length
+      const more = main.filter((c) => good(c.id) < 2).flatMap((c) => picks.filter((x) => x.c.id === c.id && x.spare).slice(0, 3)).slice(0, 12)
+      if (more.length) { step(`Leyendo otras ${more.length} publicaciones (las primeras no eran suyas o no trataban del negocio)…`, 80); await readPosts(more, 80) }
     }
     main.forEach((c) => {
-      const n = posts.filter((p) => !p.referent && todo.some((t) => t.c.id === c.id && t.url === p.url)).length, chosen = picks.filter((x) => x.c.id === c.id).length
-      if (accounts.some((a) => a.c.id === c.id)) note(c.id, n ? { key: 'posts', status: 'ok', note: `${n} publicaci${n === 1 ? 'ón leída' : 'ones leídas'} (de las más recientes).` } : { key: 'posts', status: chosen ? 'omitido' : 'vacio', note: chosen ? 'Sus publicaciones recientes ya se leyeron hace poco o entran en la próxima actualización.' : 'No se encontraron publicaciones en sus cuentas (¿sesión cerrada?).' })
+      const n = posts.filter((p) => !p.referent && p.who === c.name).length, chosen = picks.filter((x) => x.c.id === c.id).length
+      const x = other.get(c.id) || 0, xs = x ? ` · ${x} descartada${x === 1 ? '' : 's'}: eran de otras cuentas` : ''
+      if (accounts.some((a) => a.c.id === c.id)) note(c.id, n ? { key: 'posts', status: 'ok', note: `${n} publicaci${n === 1 ? 'ón leída' : 'ones leídas'} (recientes y las de más actividad)${xs}.` } : { key: 'posts', status: chosen ? 'omitido' : 'vacio', note: chosen ? 'Sus publicaciones recientes ya se leyeron hace poco o entran en la próxima actualización.' : 'No se encontraron publicaciones en sus cuentas (¿sesión cerrada?).' })
     })
   }
   // sin cuentas: nada que leer
   main.forEach((c) => { const cur = competitors.find((x) => x.id === c.id)!; if (!cur.socials.length && !diag.get(c.id)?.some((d) => d.key === 'feeds')) note(c.id, { key: 'feeds', status: 'noexiste', note: 'No se le conoce ninguna cuenta en Facebook, Instagram ni TikTok.' }) })
   competitors.forEach((c) => { if (diag.has(c.id)) c.diag = withDiag(c, diag.get(c.id)!).diag })
   step('Redes sociales de la competencia revisadas', 100)
-  return { posts, competitors, error: posts.length || !error ? '' : error }
+  return { posts, competitors, error: posts.length || !error ? '' : error, ...(opts.brand ? { brandSocials } : {}) }
 }

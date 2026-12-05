@@ -22,7 +22,7 @@ mkdirSync(OUT, { recursive: true })
 /* funciones de la extensión, tal cual */
 const src = readFileSync('extension/publisher.js', 'utf8')
 const grab = (a, b) => { const i = src.indexOf(a); return src.slice(i, src.indexOf(b, i)) }
-const ext = new Function(`${grab('const NAMED =', 'function b64')}\n${grab('const meta =', '/* Vista previa')}\n${grab('function pageText', '/* Señales')}\n${grab('function ldProducts', 'async function askSitePermission')}\nreturn { pageText, ldProducts, storeProducts }`)()
+const ext = new Function(`${grab('const NAMED =', 'function b64')}\n${grab('const meta =', '/* Vista previa')}\n${grab('function pageText', '/* Señales')}\n${grab('function ldProducts', 'async function askSitePermission')}\nreturn { pageText, ldProducts, storeProducts, ent }`)()
 
 const exp = JSON.parse(readFileSync(file, 'utf8'))
 const comp = exp.competition
@@ -32,6 +32,16 @@ writeFileSync(`${OUT}/export.json.gz`, gzipSync(JSON.stringify({ version: exp.ve
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 const BLOCK = /(captcha|cf-challenge|just a moment|attention required|no soy un robot|verify you are human)/i
+async function xml(u) {
+  try {
+    const r = await fetch(u, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15000) })
+    const type = r.headers.get('content-type') || ''
+    if (!r.ok || /html/i.test(type)) return null
+    const x = await r.text()
+    // igual que la extensión (crawl): las direcciones <loc>, una por línea
+    return [...new Set([...x.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/gi)].map((m) => ext.ent(m[1])))].slice(0, 4000).join('\n')
+  } catch { return null }
+}
 async function html(u) {
   try {
     const r = await fetch(u, { headers: { 'user-agent': UA, 'accept-language': 'es' }, redirect: 'follow', signal: AbortSignal.timeout(15000) })
@@ -56,8 +66,17 @@ for (const c of comp.competitors.filter((x) => x.status === 'confirmado' && /^ht
   }
   // fetch de Node sin credenciales: igual que la extensión (credentials: 'omit')
   const store = await ext.storeProducts(origin).catch(() => null)
+  // mapa del sitio (y los mapas de productos y categorías que enlaza) y la página de unos pocos combos
+  const sitemaps = []
+  for (const path of ['/sitemap.xml', '/sitemap_index.xml', '/product-sitemap.xml', '/wp-sitemap.xml']) { const t = await xml(origin + path); if (t) sitemaps.push({ url: origin + path, text: t }) }
+  const kids = [...new Set(sitemaps.flatMap((x) => x.text.split('\n')).filter((u) => /\.xml/i.test(u) && /(product|producto|combo|categor|collection)/i.test(u)))].slice(0, 3)
+  for (const u of kids) { const t = await xml(u); if (t) sitemaps.push({ url: u, text: t }) }
+  const comboLinks = [...new Set(sitemaps.flatMap((x) => x.text.split('\n')).filter((u) => !/\.xml/i.test(u) && /combo/i.test(u) && !/(categor|collection|\/blog\/)/i.test(u)))].slice(0, 4)
+  const detail = []
+  for (const u of comboLinks) { const r = await html(u); if (r) { const { title, text } = ext.pageText(r.h); detail.push({ url: r.url, title, text, ld: ext.ldProducts(r.h, r.url) }) } }
+  console.log(c.name, '·', sitemaps.length, 'mapas ·', detail.length, 'páginas de combos')
   console.log(c.name, '·', pages.length, 'páginas ·', store ? `${store.store} ${store.products.length} productos` : 'sin API de tienda')
-  if (pages.length || store) sites.push({ id: c.id, name: c.name, url: c.url, pages, store: store?.store || null, products: store?.products || [] })
+  if (pages.length || store) sites.push({ id: c.id, name: c.name, url: c.url, pages, store: store?.store || null, products: store?.products || [], sitemaps, detail })
 }
 writeFileSync(`${OUT}/sites.json.gz`, gzipSync(JSON.stringify({ capturedAt: new Date().toISOString(), sites })))
 console.log(`\n${sites.length} sitios guardados en ${OUT}/sites.json.gz`)

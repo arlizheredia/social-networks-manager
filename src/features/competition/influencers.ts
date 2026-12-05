@@ -31,6 +31,7 @@ import type { SearchHit } from './websearch'
 import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { useCompetition } from './store'
+import { cadenceOf, dateFromLink, engagementOf, feedLinksOf, feedUrls, mentionsIn, pickFromFeed, postFromPage, type PostStats } from './social'
 import { brandSummary } from './brandsite'
 
 export type Net = 'instagram' | 'tiktok' | 'facebook' | 'telegram'
@@ -82,15 +83,51 @@ export const MIN_FOLLOWERS = 1000
 /** Audiencia y provincia: con pocos seguidores (o sin el dato) o sin provincia, no se propone. */
 export const enoughReach = (x: Pick<Influencer, 'followers' | 'provinces'>) => (x.followers ?? 0) >= MIN_FOLLOWERS && x.provinces.length > 0
 /** Algo que el usuario hizo con el perfil (añadirlo, editarlo, contactarlo, notas, código, publicaciones): no se pierde. */
-const touched = (x: Influencer) => !!x.manual || !!x.edited?.length || x.status !== 'revisar' || !!x.notes || !!x.code || !!x.postUrls?.length
+const touched = (x: Influencer) => !!x.manual || !!x.rescued || !!x.edited?.length || x.status !== 'revisar' || !!x.notes || !!x.code || !!x.postUrls?.length
 /**
  * Los que ya están en la lista se conservan: ningún proceso los quita por cambiar las reglas o su puntuación. Solo
  * salen los perfiles que ya no existen (no disponibles) con los que el usuario no hizo nada.
  */
 const keepExisting = (x: Influencer) => !(x.gone || useInfluencers.getState().gone.includes(x.id)) || touched(x)
-const keepPerson = (x: Influencer) => !x.gone && x.network in NET_TXT && !useInfluencers.getState().gone.includes(x.id) && (!!x.manual || !!x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || (isPerson(x) && relevant(x) && !x.risk.length && enoughReach(x)))
+/**
+ * Por qué un candidato nuevo no entra en la lista ('' = entra). Persona o creador con audiencia en las provincias,
+ * 1000 seguidores o más y sin riesgo; el tema (comida, familia…) ya no es obligatorio: solo sube su puntuación (un
+ * creador local de humor o de vida en Cuba sirve para una marca de combos). Los mencionados por la competencia no
+ * necesitan provincia (ya trabajan en este mercado).
+ */
+export function rejectReason(x: Influencer): string {
+  if (x.gone || useInfluencers.getState().gone.includes(x.id)) return 'perfil no disponible'
+  if (!(x.network in NET_TXT)) return 'red no admitida'
+  if (x.manual || x.rescued || x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando') return ''
+  if (x.kind === 'negocio') return 'es un negocio'
+  if (x.kind === 'medio') return 'es un medio o una página de noticias'
+  if (!isPerson(x)) return 'no se sabe si es una persona'
+  if (x.risk.length) return `riesgo: ${x.risk[0]}`
+  if (!x.provinces.length && !x.evidence.some((e) => e.source === 'competencia')) return 'sin provincia del oriente'
+  if (x.followers == null) return x.profileAt ? 'seguidores sin dato' : 'perfil aún sin leer'
+  if (x.followers < MIN_FOLLOWERS) return `menos de ${MIN_FOLLOWERS} seguidores`
+  return ''
+}
+const keepPerson = (x: Influencer) => !rejectReason(x)
 
-export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' }
+export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' | 'competencia' | 'redes' }
+/** Calidad de su audiencia, medida en sus últimas publicaciones. */
+export interface InfQuality {
+  at: number; posts: number
+  /** interacción media (mediana) por cada 1000 seguidores */
+  er: number | null
+  /** publicaciones por semana (último mes) */
+  perWeek: number | null
+  /** parte de sus publicaciones que hablan de Cuba o de las provincias (0–1) */
+  local: number
+  /** última publicación vista */
+  last: number | null
+  flags: string[]
+  /** Lo que dice de la competencia o de la marca en esas publicaciones (a quién nombra y en qué tono). */
+  about?: { who: string; brand?: boolean; tone: 'positivo' | 'negativo' | 'neutro'; url: string; text: string; at: number | null }[]
+}
+export const LOW_ER = 'interacción muy baja para sus seguidores (posibles seguidores comprados)'
+export const INACTIVE = 'sin publicar en los últimos 60 días'
 export interface InfParts { topic: number; province: number; audience: number; relation: number; risk: number }
 export interface Influencer {
   id: string; name: string; handle: string; network: Net; url: string
@@ -133,6 +170,12 @@ export interface Influencer {
   edited?: InfField[]
   /** Perfiles del mismo influencer en otras redes, unificados en esta ficha (se pueden volver a separar). */
   alts?: Influencer[]
+  /** Rescatado por el usuario de los candidatos que no pasaron. */
+  rescued?: boolean
+  /** Por qué no pasó (en la lista de candidatos descartados). */
+  why?: string
+  /** Calidad de su audiencia (interacción real, ritmo, si habla de Cuba). */
+  quality?: InfQuality
 }
 /** Datos del perfil que el usuario puede corregir. */
 export type InfField = 'name' | 'followers' | 'provinces' | 'diaspora' | 'category' | 'bio' | 'contacts'
@@ -185,10 +228,14 @@ export function contactsFrom(text: string, links: string[] = [], self?: { networ
 }
 
 /** Resumen de la última búsqueda: resultados de Google, perfiles reconocidos y los que no lo son (para añadirlos a mano). */
-export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number }
-interface InfState { /** Papelera: eliminados, no disponibles o unidos a otro (se pueden restaurar en Ajustes › Datos). */ trash?: { item: Influencer; at: number; why: string }[]; list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[]; /** parejas de perfiles que el usuario dijo que no son la misma persona */ notSame: string[] }
+export interface SearchSummary { results: number; profiles: number; added: number; blocked: boolean; others: { url: string; title: string; query: string }[]; /** perfiles quitados porque su página no está disponible */ gone?: number
+  /** candidatos por fuente y pasos (comentarios, Google, directorios, competencia, búsqueda en las redes, perfiles leídos, IA, audiencia medida) */
+  phases?: { comments: number; google: number; dirs: number; rivals: number; places: number; read: number; ai: number; quality: number }
+  /** candidatos nuevos que no entraron, por motivo */
+  rejectedBy?: Record<string, number> }
+interface InfState { /** Candidatos de la última búsqueda que no pasaron (con su motivo): se pueden rescatar. */ rejected?: Influencer[]; /** Papelera: eliminados, no disponibles o unidos a otro (se pueden restaurar en Ajustes › Datos). */ trash?: { item: Influencer; at: number; why: string }[]; list: Influencer[]; lastSearch: { at: number; key: string; summary?: SearchSummary } | null; busy: string | null; pct: number; /** perfiles que ya no existen o no están disponibles (no se vuelven a añadir) */ gone: string[]; /** parejas de perfiles que el usuario dijo que no son la misma persona */ notSame: string[] }
 export const useInfluencers = create<InfState>()(persist(() => ({ list: [] as Influencer[], lastSearch: null as InfState['lastSearch'], busy: null as string | null, pct: 0, gone: [] as string[], notSame: [] as string[] }), {
-  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone, notSame: s.notSame, trash: (s as InfState).trash }),
+  name: 'snm.influencers', version: 1, storage: lazyStorage(), partialize: (s) => ({ list: s.list, lastSearch: s.lastSearch, gone: s.gone, notSame: s.notSame, trash: (s as InfState).trash, rejected: (s as InfState).rejected }),
   merge: (saved, cur) => ({ ...cur, ...(saved as Partial<InfState>), notSame: (saved as Partial<InfState>)?.notSame || [] }),
 }))
 const setInf = useInfluencers.setState
@@ -196,6 +243,13 @@ syncAcrossTabs('snm.influencers', useInfluencers)
 export const updateInfluencer = (id: string, p: Partial<Influencer>) => setInf((s) => ({ list: s.list.map((x) => (x.id === id ? rescore({ ...x, ...p, updatedAt: Date.now() }) : x)) }))
 /** Lleva influencers a la papelera (no se borran: se pueden restaurar). */
 const infTrash = (s: InfState, items: Influencer[], why: string) => [...items.map((item) => ({ item, at: Date.now(), why })), ...(s.trash || []).filter((t) => !items.some((x) => x.id === t.item.id))].slice(0, 3000)
+/** El usuario rescata un candidato descartado: entra en la lista y ya no se quita por las reglas. */
+export const rescueInfluencer = (id: string) => setInf((s) => {
+  const x = (s.rejected || []).find((y) => y.id === id)
+  if (!x) return {}
+  const { why: _w, ...rest } = x
+  return { rejected: (s.rejected || []).filter((y) => y.id !== id), list: [...s.list.filter((y) => y.id !== id), rescore({ ...rest, rescued: true, updatedAt: Date.now() })].sort((a, b) => b.score - a.score) }
+})
 export const trashInfluencers = (items: Influencer[], why: string) => { if (items.length) setInf((s) => ({ trash: infTrash(s, items, why) })) }
 export const restoreInfluencer = (id: string) => setInf((s) => {
   const t = (s.trash || []).find((x) => x.item.id === id)
@@ -387,9 +441,12 @@ export function rescore(x: Influencer): Influencer {
   const goal = goalMatches(text + ' ' + (x.dirs || []).join(' '))
   const base = topics.filter((t) => BASE_TOPICS.includes(t.k))
   const topic = cap(goal.length * 30 + base.length * 30 + topics.filter((t) => !BASE_TOPICS.includes(t.k)).reduce((a, t) => a + t.w, 0) * 0.4 + ((x.sim ?? 0) >= 0.8 ? 20 : 0))
-  const province = cap((x.provinces.length ? 70 : 0) + (x.diaspora ? 20 : 0) + (x.provinces.length > 1 ? 10 : 0))
+  const q = x.quality
+  const province = cap((x.provinces.length ? 70 : 0) + (x.diaspora ? 20 : 0) + (x.provinces.length > 1 ? 10 : 0) + (q && q.local >= 0.5 ? 15 : 0))
   const f = x.followers
-  const audience = f == null ? 30 : f < 1000 ? 20 : f < 10_000 ? 70 : f < 100_000 ? 100 : f < 1_000_000 ? 75 : 45
+  // la audiencia medida corrige la de los seguidores: interacción baja (seguidores comprados) o cuenta inactiva restan
+  const audience = cap((f == null ? 30 : f < 1000 ? 20 : f < 10_000 ? 70 : f < 100_000 ? 100 : f < 1_000_000 ? 75 : 45)
+    - (q?.flags.includes(LOW_ER) ? 40 : 0) - (q?.flags.includes(INACTIVE) ? 35 : 0) + (q?.er != null && q.er >= 30 ? 10 : 0))
   const relation = cap((x.brandMention ? 60 : 0) + (x.kind === 'embajador' ? 40 : 0) + (x.rivals.length ? 10 : 30))
   const risk = Math.min(60, x.risk.length * 30)
   const kindAdj = x.kind === 'negocio' ? -40 : x.kind === 'medio' ? -20 : x.kind === 'creador' ? 10 : x.kind === 'persona' || x.kind === 'embajador' ? 5 : 0
@@ -559,12 +616,115 @@ export async function candidatesFromComments(opts: { rivals: string[]; brand: st
   })
   return out
 }
+/**
+ * Candidatos de la competencia: las cuentas que mencionan o etiquetan en sus publicaciones («@usuario», «gracias a
+ * @usuario»). Ya colaboran con negocios de combos: son los más útiles para la marca.
+ */
+export function candidatesFromRivals(opts: { rivals: string[]; brand: string }, now = Date.now()): Influencer[] {
+  const st = useCompetition.getState()
+  const posts = (st.socialPosts?.posts || []).filter((p) => p.source === 'perfil' && !p.referent && (p.network === 'instagram' || p.network === 'tiktok' || p.network === 'facebook'))
+  // (sus propias cuentas y las de la marca no)
+  const own = new Set(st.competitors.flatMap((c) => (c.socials || []).map((x) => x.handle.toLowerCase())))
+  const bk = brandKeys().map((k) => k.replace(/[^a-z0-9]/g, '')).filter((k) => k.length >= 4)
+  const hits: SearchHit[] = []
+  const by = new Map<string, string[]>()
+  posts.forEach((p) => {
+    const ms = p.mentions?.length ? p.mentions : mentionsIn(p.text)
+    ms.filter((h) => !own.has(h) && !bk.some((k) => h.replace(/[^a-z0-9]/g, '').includes(k))).forEach((h) => {
+      const url = p.network === 'tiktok' ? `https://www.tiktok.com/@${h}` : p.network === 'instagram' ? `https://www.instagram.com/${h}/` : `https://www.facebook.com/${h}`
+      hits.push({ query: 'competencia', pos: 0, url, title: `@${h}`, snippet: `Mencionado por ${p.who} en ${NET_TXT[p.network]}: «${String(p.text || '').replace(/\s+/g, ' ').slice(0, 140)}»` })
+      by.set(p.network + ':' + h, [...new Set([...(by.get(p.network + ':' + h) || []), p.who])])
+    })
+  })
+  return candidatesFromHits(hits, { ...opts, now }).map((x) => classify({ ...x, rivals: [...new Set([...x.rivals, ...(by.get(x.network + ':' + x.handle) || [])])], evidence: x.evidence.map((e) => ({ ...e, source: 'competencia' as const })) }))
+}
+/** Extensión que devuelve las cuentas de las páginas de búsqueda de las redes. */
+export const PLACES_EXT_VERSION = '2.7.3'
+/** Búsquedas de cuentas por lugar dentro de las redes: TikTok (provincia y gentilicio) y páginas de Facebook de creadores. */
+export function placeSearchPages(provs: readonly Province[]) {
+  return provs.flatMap((p) => [
+    { url: `https://www.tiktok.com/search/user?q=${encodeURIComponent(p)}`, p, label: `TikTok · cuentas de ${p}` },
+    { url: `https://www.tiktok.com/search/user?q=${encodeURIComponent(DEMONYM[p][0])}`, p, label: `TikTok · ${DEMONYM[p][0]}` },
+    { url: `https://www.facebook.com/search/pages/?q=${encodeURIComponent(`${p} creador digital`)}`, p, label: `Facebook · creadores de ${p}` },
+  ])
+}
+/** Candidatos de esas búsquedas: cada cuenta con el texto de su tarjeta (nombre, usuario y seguidores) y la provincia buscada. */
+export function candidatesFromPlaces(pages: { url: string; profiles?: { url: string; label: string; ctx: string }[] }[], meta: { url: string; p: Province; label: string }[], opts: { rivals: string[]; brand: string }) {
+  const hits: (SearchHit & { province?: Province })[] = []
+  pages.forEach((pg) => {
+    const m = meta.find((x) => x.url === pg.url) || meta.find((x) => pg.url.startsWith(x.url.split('?')[0]) && decodeURIComponent(pg.url).includes(decodeURIComponent(x.url.split('q=')[1] || '')))
+    ;(pg.profiles || []).forEach((pr) => { if (profileOf(pr.url)) hits.push({ query: 'redes', pos: 0, url: pr.url, title: pr.label, snippet: `${pr.ctx} · encontrado en ${m?.label || 'la búsqueda de la red'}`, province: m?.p }) })
+  })
+  return candidatesFromHits(hits, opts).map((x) => classify({ ...x, evidence: x.evidence.map((e) => ({ ...e, source: 'redes' as const })) }))
+}
+
+/* ---------- Calidad de la audiencia ---------- */
+const EAST_RE = /\b(cuba|cubano|cubana|cubanos|las tunas|tunero|granma|bayamo|manzanillo|holguin|holguinero|santiago de cuba|santiaguero|guantanamo|guantanamero|baracoa|oriente)\b/
+/**
+ * Mide la audiencia real de los mejores candidatos (hasta 12, una vez al mes): abre su cuadrícula y sus últimas
+ * publicaciones. Interacción por cada 1000 seguidores (muy baja: posibles seguidores comprados), ritmo de publicación,
+ * última publicación (inactivo si pasan 60 días) y cuántas hablan de Cuba o de las provincias.
+ */
+export async function readAudience(list: Influencer[], step: (s: string, p?: number) => void, send = publisherCommand, now = Date.now()): Promise<Influencer[]> {
+  const todo = list.filter((x) => x.network !== 'telegram' && !x.gone && (x.followers ?? 0) >= MIN_FOLLOWERS && (!x.quality || now - x.quality.at > 30 * 864e5)).slice(0, 12)
+  if (!todo.length) return list
+  step(`Midiendo la audiencia real de ${todo.length} perfiles…`, 92)
+  const prof = (x: Influencer) => ({ network: x.network as 'instagram' | 'tiktok' | 'facebook', url: x.url, handle: x.handle })
+  const fr = await publisherCommandRetry('sites', { sites: todo.map((x, i) => { const urls = feedUrls(prof(x)); return { key: 'q' + i, urls, per: urls.length, render: 'force', wait: x.network === 'instagram' ? 6000 : 4500 } }), perSite: 2 }, 10 * 60_000, (m) => step(m), send).catch(() => null)
+  if (!fr?.ok) return list
+  type Pg = { url: string; title: string; text: string; meta?: { ogTitle?: string; ogDesc?: string }; stats?: PostStats; posts?: { url: string; label: string }[] }
+  const feeds = new Map(((fr.sites as { key: string; pages: Pg[] }[]) || []).map((x) => [x.key, x.pages.flatMap((p) => p.posts || [])]))
+  const picks = todo.flatMap((x, i) => pickFromFeed(feeds.get('q' + i) || [], prof(x).network, 4, x.handle).filter((l) => !l.spare).slice(0, 3).map((l) => ({ i, url: l.url, label: l.label })))
+  const pr = picks.length ? await publisherCommandRetry('sites', { sites: picks.map((t, k) => ({ key: 'p' + k, urls: [t.url], per: 1, render: todo[t.i].network === 'tiktok' ? true : 'force', wait: 3500 })), perSite: 1 }, 10 * 60_000, (m) => step(m), send).catch(() => null) : null
+  const pages = new Map(((pr?.ok ? (pr.sites as { key: string; pages: Pg[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
+  // competidores (nombre, otros nombres, usuarios en redes) y la marca: para saber a quién nombra cada influencer
+  const flatK = (x: string) => n(x).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9]/g, '')
+  const whoNamed = [
+    ...useCompetition.getState().competitors.filter((c) => c.status !== 'descartado' as never).map((c) => ({ who: c.name, brand: false, keys: [...new Set([c.name, ...(c.aliases || []), ...(c.socials || []).map((p) => p.handle)].map(flatK).filter((k) => k.length >= 4))] })),
+    { who: getPrefs().report.client || brandKeys()[0] || 'la marca', brand: true, keys: brandKeys().map(flatK).filter((k) => k.length >= 4) },
+  ].filter((w) => w.keys.length)
+  const out = new Map<string, Influencer>()
+  todo.forEach((x, i) => {
+    const links = feedLinksOf(feeds.get('q' + i) || [], prof(x).network, x.handle)
+    const read = picks.map((t, k) => ({ t, pg: pages.get('p' + k) })).filter((r) => r.t.i === i && r.pg)
+    const posts = read.map((r) => ({ post: postFromPage({ name: x.name }, prof(x).network, r.t.url, r.pg!, r.t.label, now), text: `${r.pg!.stats?.desc || ''} ${r.pg!.meta?.ogDesc || ''} ${String(r.pg!.text || '').slice(0, 3000)}` }))
+    if (!links.length && !posts.length) return
+    const eng = posts.map((p) => engagementOf(p.post)).filter((e) => e > 0).sort((a, b) => a - b)
+    const med = eng.length ? eng[eng.length >> 1] : null
+    const er = med != null && x.followers ? Math.round((med / x.followers) * 10000) / 10 : null
+    const cad = cadenceOf(links, now)
+    const dates = [...posts.map((p) => p.post.postedAt).filter((d): d is number => !!d), ...links.map((l) => dateFromLink(l.url)).filter((d): d is number => d != null)]
+    const last = dates.length ? Math.max(...dates) : null
+    const recent = posts.map((p) => p.post.postedAt).filter((d): d is number => !!d && now - d < 30 * 864e5)
+    const perWeek = cad ? Math.round((cad.d30 / 30) * 7 * 10) / 10 : recent.length >= 2 ? Math.round((recent.length / 30) * 7 * 10) / 10 : null
+    const local = posts.length ? Math.round((posts.filter((p) => EAST_RE.test(n(p.text))).length / posts.length) * 100) / 100 : 0
+    // a quién nombra en su texto (competidores o la marca) y en qué tono
+    const about = read.flatMap((r) => {
+      const cap = `${r.pg!.stats?.desc || ''} ${r.pg!.meta?.ogDesc || ''}`.replace(/\s+/g, ' ').trim()
+      const t = n(cap), flatT = t.replace(/[^a-z0-9]/g, '')
+      if (!cap) return []
+      const tone = sentiment(cap).label as 'positivo' | 'negativo' | 'neutro'
+      const at = r.pg!.stats?.time ? r.pg!.stats.time * 1000 : null
+      const hits = whoNamed.filter((w) => w.keys.some((k) => (k.length >= 5 ? flatT.includes(k) : new RegExp(`\\b${k}\\b`).test(t)))).map((w) => ({ who: w.who, ...(w.brand ? { brand: true } : {}), tone, url: r.t.url, text: cap.slice(0, 200), at }))
+      return hits
+    })
+    const flags = [
+      ...(er != null && (x.followers ?? 0) >= 5000 && er < 3 ? [LOW_ER] : []),
+      ...(last != null && now - last > 60 * 864e5 ? [INACTIVE] : []),
+      ...(local >= 0.5 ? ['habla de Cuba o de las provincias'] : []),
+    ]
+    out.set(x.id, rescore({ ...x, quality: { at: now, posts: posts.length, er, perWeek, local, last, flags, ...(about.length ? { about: about.slice(0, 8) } : {}) } }))
+  })
+  return list.map((x) => out.get(x.id) || x)
+}
+
 const merge = (a: Influencer, b: Influencer): Influencer => classify(keepEdited(a, {
   ...a, provinces: [...new Set([...a.provinces, ...b.provinces])] as Province[], followers: b.followers ?? a.followers,
   evidence: [...a.evidence, ...b.evidence.filter((e) => !a.evidence.some((x) => x.text === e.text))].slice(0, 8),
   rivals: [...new Set([...a.rivals, ...b.rivals])], brandMention: a.brandMention || b.brandMention, diaspora: a.diaspora || b.diaspora,
   kind: a.kind === 'embajador' || b.kind === 'embajador' ? 'embajador' : 'persona', updatedAt: Date.now(),
   dirs: [...new Set([...(a.dirs || []), ...(b.dirs || [])])],
+  quality: a.quality || b.quality, rescued: a.rescued || b.rescued,
   name: a.profileAt ? a.name : b.name || a.name, avatar: a.avatar || b.avatar, bio: a.bio || b.bio, category: a.category || b.category, profileAt: a.profileAt, contacts: a.contacts || b.contacts,
 }))
 /** Añade candidatos a la lista sin perder el estado, el código ni las notas de los que ya estaban. */
@@ -645,8 +805,18 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
   step('Buscando a quienes ya recomiendan la marca en los comentarios…', 3)
   let found = await candidatesFromComments({ rivals: opts.rivals, brand: opts.brand })
   let blocked = false, error = ''
+  const phases = { comments: found.length, google: 0, dirs: 0, rivals: 0, places: 0, read: 0, ai: 0, quality: 0 }
   let summary: SearchSummary = { results: 0, profiles: 0, added: 0, blocked: false, others: [] }
   const before = new Set(useInfluencers.getState().list.map((x) => x.id)), t0 = Date.now()
+  // las cuentas de la propia marca no son influencers
+  const bk0 = brandKeys(), ownAcc = (x: Influencer) => bk0.some((k) => k.length >= 4 && n(x.handle + ' ' + x.name).replace(/[^a-z0-9]/g, '').includes(k.replace(/[^a-z0-9]/g, '')))
+  // las cuentas que menciona la competencia en sus publicaciones (ya colaboran con negocios de combos)
+  step('Buscando las cuentas que menciona la competencia en sus publicaciones…', 5)
+  const fromRivals = candidatesFromRivals({ rivals: opts.rivals, brand: opts.brand }).filter((x) => !ownAcc(x))
+  phases.rivals = fromRivals.length
+  // los candidatos de la búsqueda anterior que quedaron sin leer su perfil: se leen ahora
+  const pendingPrev = (useInfluencers.getState().rejected || []).filter((x) => !x.profileAt).map(({ why: _w, ...x }) => x as Influencer)
+  found = [...found, ...fromRivals, ...pendingPrev]
   if (useExtension.getState().publisher || opts.send) {
     // primero las de la marca (personas que ya hablan de ella) y después las de cada provincia
     const qs: { p?: Province; q: string }[] = [...brandQueries(opts.brand), ...baseQueries(), ...directoryQueries(), ...influencerQueries(opts.provinces)]
@@ -660,6 +830,7 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
     // las cuentas de la propia marca no son influencers
     const bk = brandKeys(), own = (x: Influencer) => bk.some((k) => k.length >= 4 && n(x.handle + ' ' + x.name).replace(/[^a-z0-9]/g, '').includes(k.replace(/[^a-z0-9]/g, '')))
     const fromGoogle = candidatesFromHits(hits, { rivals: opts.rivals, brand: opts.brand }).filter((x) => !own(x))
+    phases.google = fromGoogle.length
     found = [...found, ...fromGoogle]
     const seen = new Set<string>()
     summary = { results: hits.length, profiles: fromGoogle.length, added: 0, blocked, others: hits.filter((h) => !profileOf(h.url, h.title) && !DIR_HOST.test((() => { try { return new URL(h.url).hostname.replace(/^www\./, '') } catch { return '' } })())).filter((h) => { const k = h.url.split('#')[0]; if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 40).map((h) => ({ url: h.url, title: h.title, query: h.query })) }
@@ -674,30 +845,63 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
       const fromDirs = candidatesFromDirectories(pages, dirMeta, { rivals: opts.rivals, brand: opts.brand }).filter((x) => !own(x))
       found = [...found, ...fromDirs]
       summary.profiles += fromDirs.length
+      phases.dirs = fromDirs.length
+    }
+    // búsqueda de cuentas por lugar dentro de TikTok y Facebook (con tu sesión; si la red pide verificación se te avisa)
+    if (opts.send || versionAtLeast(useExtension.getState().publisher, PLACES_EXT_VERSION)) {
+      const pm = placeSearchPages(opts.provinces)
+      step(`Buscando cuentas de las provincias dentro de TikTok y Facebook (${pm.length} búsquedas)…`, 66)
+      const sr = await publisherCommandRetry('sites', { sites: pm.map((x, i) => ({ key: 'pl' + i, urls: [x.url], per: 1, render: 'force', wait: 6000 })), perSite: 1 }, 10 * 60_000, (m) => step(m), send).catch(() => null)
+      if (sr?.ok) {
+        const pages = ((sr.sites as { key: string; pages: { url: string; profiles?: { url: string; label: string; ctx: string }[] }[] }[]) || []).map((x) => ({ ...(x.pages[0] || { url: '' }), url: pm[+x.key.slice(2)]?.url || x.pages[0]?.url || '' }))
+        const fromPlaces = candidatesFromPlaces(pages, pm, { rivals: opts.rivals, brand: opts.brand }).filter((x) => !own(x))
+        found = [...found, ...fromPlaces]
+        summary.profiles += fromPlaces.length
+        phases.places = fromPlaces.length
+      }
     }
   } else error = 'La búsqueda en Internet necesita la extensión de Chrome; solo se usaron los comentarios.'
   // sin duplicados, de mayor a menor puntuación; los negocios (posible competencia) quedan al final
   let list = mergeCandidates(useInfluencers.getState().list, found)
   // fase 2: perfiles y clasificación de los mejores candidatos nuevos o sin leer
-  const top = list.filter((x) => x.status !== 'descartado' && (isPerson(x) || x.kind === 'cuenta') && (!x.profileAt || x.profV !== PROF_V || Date.now() - x.profileAt > 30 * 864e5)).slice(0, 40)
+  // (primero los que menciona la competencia y los encontrados dentro de las redes; después por puntuación)
+  const prio = (x: Influencer) => (x.evidence.some((e) => e.source === 'competencia') ? 0 : x.evidence.some((e) => e.source === 'redes') ? 1 : 2)
+  const top = list.filter((x) => x.status !== 'descartado' && (isPerson(x) || x.kind === 'cuenta') && (!x.profileAt || x.profV !== PROF_V || Date.now() - x.profileAt > 30 * 864e5)).sort((a, b) => prio(a) - prio(b) || b.score - a.score).slice(0, 40)
   if (top.length && !blocked && (useExtension.getState().publisher || opts.send)) {
     const read = await readProfiles(top, step, send)
+    phases.read = read.filter((x) => x.profileAt && x.profileAt >= t0).length
     list = list.map((x) => read.find((y) => y.id === x.id) || x)
   }
   const toAi = list.filter((x) => x.status !== 'descartado' && !x.aiAt).slice(0, 24)
   const ai = await aiClassify(toAi, step)
+  phases.ai = ai.filter((x) => x.aiAt && x.aiAt >= t0).length
   list = list.map((x) => ai.find((y) => y.id === x.id) || x)
-  step('Ordenando por relevancia…', 97)
+  step('Ordenando por relevancia…', 90)
   const boosted = await semanticBoost(list.filter((x) => x.status !== 'descartado').slice(0, 60), objective().text)
   list = list.map((x) => boosted.find((y) => y.id === x.id) || x).sort((a, b) => b.score - a.score)
+  // calidad de la audiencia de los mejores que entran (o ya estaban)
+  if (!blocked && (useExtension.getState().publisher || opts.send)) {
+    const cand = list.filter((x) => x.status !== 'descartado' && (before.has(x.id) ? keepExisting(x) : keepPerson(x)))
+    const q = await readAudience(cand, step, send)
+    phases.quality = q.filter((x) => x.quality && x.quality.at >= t0).length
+    list = list.map((x) => q.find((y) => y.id === x.id) || x).sort((a, b) => b.score - a.score)
+  }
   // perfiles no disponibles: se quitan y se recuerdan para no volver a añadirlos
   const goneNow = list.filter((x) => x.gone).map((x) => x.id)
   if (goneNow.length) setInf((st) => ({ gone: [...new Set([...st.gone, ...goneNow])].slice(-500) }))
   summary.gone = goneNow.length
   // los nuevos: solo personas (los negocios y medios no entran); los que ya estaban se conservan
   trashInfluencers(list.filter((x) => before.has(x.id) && !keepExisting(x)), 'perfil no disponible')
+  // los nuevos que no entran no se pierden: van a «Candidatos que no pasaron», con su motivo (se pueden rescatar)
+  const rejectedNow = list.filter((x) => !before.has(x.id) && !keepPerson(x)).map((x) => ({ ...x, why: rejectReason(x) }))
+  const rejectedBy: Record<string, number> = {}
+  rejectedNow.forEach((x) => { rejectedBy[x.why] = (rejectedBy[x.why] || 0) + 1 })
   list = list.filter((x) => (before.has(x.id) ? keepExisting(x) : keepPerson(x)))
   summary.added = list.filter((x) => !before.has(x.id)).length
+  summary.phases = phases
+  summary.rejectedBy = rejectedBy
+  const inList = new Set(list.map((x) => x.id))
+  setInf((st) => ({ rejected: [...rejectedNow, ...(st.rejected || []).filter((x) => !rejectedNow.some((y) => y.id === x.id) && !inList.has(x.id))].sort((a, b) => b.score - a.score).slice(0, 300) }))
   // la búsqueda dura minutos: lo que el usuario cambió mientras tanto manda (lo editado, lo añadido y lo eliminado)
   const now = useInfluencers.getState().list, nowIds = new Set(now.map((x) => x.id))
   const merged = [
@@ -860,7 +1064,14 @@ export const contactTxt = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT
 /** Tipo con su categoría y perfil en una línea, como en la ficha de la app. */
 /** Tipo para mostrar: «Persona» no se pone (todos lo son); sí «Creador de contenido» o «Cliente embajador». */
 const kindLabel = (x: Influencer) => (x.kind === 'persona' ? '' : KIND_TXT[x.kind])
-export const profileLine = (x: Influencer) => [kindLabel(x), tierTxt(x.followers), x.provinces.join(', ') || 'provincia sin confirmar', x.diaspora ? 'diáspora' : '', x.topics.length ? `temas: ${x.topics.join(', ')}` : ''].filter(Boolean).join(' · ')
+export const profileLine = (x: Influencer) => [kindLabel(x), tierTxt(x.followers), x.provinces.join(', ') || 'provincia sin confirmar', x.diaspora ? 'diáspora' : '', x.topics.length ? `temas: ${x.topics.join(', ')}` : '', x.evidence.some((e) => e.source === 'competencia') ? `lo menciona la competencia${x.rivals.length ? ` (${x.rivals.slice(0, 3).join(', ')})` : ''}` : ''].filter(Boolean).join(' · ')
+/** Audiencia medida en sus últimas publicaciones (interacción, ritmo, si habla de Cuba) y sus avisos. */
+export const qualityTxt = (x: Pick<Influencer, 'quality'>) => {
+  const q = x.quality
+  if (!q) return ''
+  return [q.er != null ? `${String(q.er).replace('.', ',')} interacciones por cada 1000 seguidores` : '', q.perWeek != null ? `${String(q.perWeek).replace('.', ',')} publicaciones por semana` : '',
+    q.posts ? `habla de Cuba o de las provincias en ${Math.round(q.local * q.posts)} de ${q.posts}` : ''].filter(Boolean).join(' · ')
+}
 /** Descripción del perfil: categoría y biografía («Artista · Mamá•Esposa•Actriz…»). */
 export const descriptionOf = (x: Influencer) => [x.category, x.bio].filter(Boolean).join(' · ')
 /** Filas de la lista para Excel: lo mismo que muestra la ficha. */

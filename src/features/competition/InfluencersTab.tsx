@@ -8,13 +8,43 @@ import { countTxt } from '@/features/comments/tracking'
 import { PROVINCES, type Province } from './data'
 import { useCompetition } from './store'
 import {
-  addInfluencerByUrl, applyInfluencersImport, contactsFrom, dismissSame, networksOf, sameInfluencerSuggestions, splitInfluencer, totalFollowers, unifyInfluencers, editInfluencer, FIELD_TXT, refreshInfluencer, fmtFollowers, clearInfluencers, parseInfluencersImport, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
+  addInfluencerByUrl, applyInfluencersImport, contactsFrom, dismissSame, networksOf, sameInfluencerSuggestions, splitInfluencer, totalFollowers, unifyInfluencers, editInfluencer, FIELD_TXT, refreshInfluencer, fmtFollowers, clearInfluencers, parseInfluencersImport, objective, collabCode, collabResult, contactsOf, reclassifyAll, CONTACT_TXT, displayName, exportInfluencers, profileLine, measureCollab, NET_TXT, removeInfluencer, searchInfluencers, rescueInfluencer, qualityTxt, LOW_ER, INACTIVE, STATUS_TXT, suggestCollab, updateInfluencer, useInfluencers,
   type CollabResult, type Influencer, type InfStatus, type Net, type InfEdit,
 } from './influencers'
 
 const NETS: Net[] = ['facebook', 'instagram', 'tiktok', 'telegram']
 const STATUSES: InfStatus[] = ['revisar', 'contactado', 'colaborando', 'descartado']
 const brandName = () => { const p = getPrefs().report; return p.client || p.terms.split(',')[0]?.trim() || 'la marca' }
+
+/** Candidatos de la última búsqueda que no pasaron las reglas, con su motivo: se pueden rescatar a la lista. */
+function RejectedList() {
+  const rejected = useInfluencers((s) => s.rejected) || []
+  const [open, setOpen] = useState(false)
+  if (!rejected.length) return null
+  return (
+    <Card filled>
+      <div className="flex flex-wrap items-center gap-2">
+        <Icon name="filter_alt_off" className="!text-[20px] text-text-2" />
+        <p className="m-0 mr-auto text-sm"><b>Candidatos que no pasaron ({rejected.length})</b> · negocios, medios, pocos seguidores, sin provincia o con riesgo. Si alguno te sirve, rescátalo.</p>
+        <Button variant="text" icon={open ? 'expand_less' : 'expand_more'} onClick={() => setOpen(!open)}>{open ? 'Ocultar' : 'Ver'}</Button>
+      </div>
+      {open && (
+        <ul className="m-0 mt-2 grid list-none gap-1 p-0 text-sm">
+          {rejected.slice(0, 150).map((x) => (
+            <li key={x.id} className="flex flex-wrap items-center gap-2">
+              <BrandIcon brand={x.network} size={12} />
+              <a href={x.url} target="_blank" rel="noopener" className="font-medium">{displayName(x)}</a>
+              <span className="text-xs text-text-2">@{x.handle}{x.followers != null ? ` · ${fmtFollowers(x.followers)} seguidores` : ''}{x.provinces.length ? ` · ${x.provinces.join(', ')}` : ''}</span>
+              <span className="rounded-md bg-surface-2 px-1.5 py-0.5 text-xs">{x.why}</span>
+              <span className="flex-1" />
+              <Button variant="text" icon="person_add" onClick={() => { rescueInfluencer(x.id); toast(`«${displayName(x)}» rescatado a la lista`, 'person_add') }}>Rescatar</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
 
 /** Pestaña Influencers: candidatos por provincia, su estado, código y la medición de cada colaboración. */
 export function InfluencersTab() {
@@ -64,7 +94,7 @@ export function InfluencersTab() {
         <CardHead title="Influencers por provincia" sub="Personas que pueden colaborar con tu marca: creadores de contenido (también de la diáspora con raíces en la provincia) y clientes que ya la recomiendan; los negocios y los medios no entran. Se buscan en los comentarios de tus seguimientos y en Internet por provincia y red; después se lee su perfil público y la IA los clasifica. Se puntúan de 0 a 100 por tema, provincia, audiencia, relación con la marca y riesgo." />
         {/* objetivo de la búsqueda: de la configuración (cliente o marca y enfoque de los informes) y de la ficha de la marca */}
         <p className="mb-2 text-sm"><b className="font-medium">Objetivo:</b> personas relacionadas con <b className="font-medium">{goal.brand || 'tu marca'}</b>{goal.terms.length > 1 ? ` (${goal.terms.slice(1).join(', ')})` : ''}{goal.keywords.length > 0 && <> o con <span className="text-text-2">{goal.keywords.join(', ')}</span></>}, y quienes promueven la ayuda a las familias cubanas, la compra de comida desde el exterior o el envío de combos a Cuba.
-          {goal.fromSettings && <span className="ml-1 text-xs text-text-2">Las palabras salen del enfoque de los informes (Ajustes › General › Informes) y del sitio de tu marca.</span>}</p>
+          <span className="ml-1 text-xs text-text-2">Hablar de esto sube su puntuación, pero no es obligatorio: también entran los creadores con audiencia en tus provincias.</span>{goal.fromSettings && <span className="ml-1 text-xs text-text-2">Las palabras salen del enfoque de los informes (Ajustes › General › Informes) y del sitio de tu marca.</span>}</p>
         {/* la nota va encima de los botones */}
         <p className="mb-2 text-xs text-text-2">{!ext ? 'Sin la extensión de Chrome solo se usan los comentarios. ' : ''}{lastSearch ? `Última búsqueda: ${new Date(lastSearch.at).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ` : ''}Se repite sola cada 14 días al actualizar un análisis.</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -82,6 +112,8 @@ export function InfluencersTab() {
         {sum && (
           <details className="mt-3 rounded-2xl border border-outline-2 px-4 py-2 text-sm">
             <summary className="cursor-pointer text-text-2">Última búsqueda: {countTxt(sum.results, 'resultado', 'resultados')} de la búsqueda · {countTxt(sum.profiles, 'perfil reconocido', 'perfiles reconocidos')} · {countTxt(sum.added, 'nuevo', 'nuevos')}{sum.gone ? ` · ${countTxt(sum.gone, 'quitado', 'quitados')} por no estar disponible` : ''}{sum.blocked ? ' · el buscador pidió una verificación' : ''}</summary>
+            {sum.phases && <p className="mt-2 text-xs text-text-2">Candidatos por fuente: {[['comentarios', sum.phases.comments], ['Google', sum.phases.google], ['directorios', sum.phases.dirs], ['mencionados por la competencia', sum.phases.rivals], ['búsqueda dentro de TikTok y Facebook', sum.phases.places]].map(([k, v]) => `${k} ${v}`).join(' · ')}. Perfiles leídos: {sum.phases.read} · clasificados por la IA: {sum.phases.ai} · audiencia medida: {sum.phases.quality}.</p>}
+            {sum.rejectedBy && Object.keys(sum.rejectedBy).length > 0 && <p className="mt-1 text-xs text-text-2">No pasaron: {Object.entries(sum.rejectedBy).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(' · ')} (lista abajo, «Candidatos que no pasaron»).</p>}
             {sum.others.length ? <>
               <p className="mt-2 text-xs text-text-2">Resultados que no son un perfil (publicaciones, grupos u otras webs). Si alguno es de un influencer, abre el enlace, copia la dirección de su perfil y añádelo arriba.</p>
               <ul className="mt-1 space-y-1">{sum.others.map((o) => <li key={o.url} className="truncate text-xs"><a href={o.url} target="_blank" rel="noopener">{o.title || o.url}</a> <span className="text-text-3">· {o.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}</span></li>)}</ul>
@@ -89,6 +121,7 @@ export function InfluencersTab() {
           </details>
         )}
       </Card>
+      <RejectedList />
       <Card>
         <div className="mb-3 flex flex-wrap gap-2">
           <Chip selected={prov === 'todas'} onClick={() => setProv('todas')}>Todas las provincias</Chip>
@@ -151,6 +184,7 @@ function Row({ x, onMeasure, onEdit }: { x: Influencer; onMeasure: () => void; o
         </div>
         <a href={x.url} target="_blank" rel="noopener" className="block truncate text-xs">{x.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>
         <div className="text-xs text-text-2">{profileLine(x)}</div>
+        {x.quality && <div className="text-xs text-text-2">Audiencia medida ({new Date(x.quality.at).toLocaleDateString('es')}): {qualityTxt(x) || 'sin publicaciones recientes legibles'}{x.quality.flags.filter((f) => f === LOW_ER || f === INACTIVE).map((f) => <span key={f} className="ml-1 rounded-md bg-warn/15 px-1.5 py-0.5 text-text">{f}</span>)}</div>}
         {!!x.alts?.length && <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
           <span className="text-text-2">También en:</span>
           {x.alts.map((y) => <a key={y.id} href={y.url} target="_blank" rel="noopener" title={NET_TXT[y.network]} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 no-underline"><BrandIcon brand={y.network} size={12} />@{y.handle}{y.followers != null && <span className="text-text-2">· {fmtFollowers(y.followers)}</span>}</a>)}

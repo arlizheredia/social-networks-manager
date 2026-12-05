@@ -204,7 +204,7 @@ export async function researchMoreSources(opts: {
     if (!c) continue
     c.telegram = tg
     if (!(c.manual || []).includes('prices') && tg.prices.length && !c.prices.length) c.prices = tg.prices
-    if (combosList.length) c.combos = [...(c.combos || []).filter((x) => !String(x.url || '').includes('t.me/')), ...combosList].slice(0, 30)
+    if (combosList.length) c.combos = [...(c.combos || []).filter((x) => !String(x.url || '').includes('t.me/')), ...combosList.map((x) => ({ ...x, src: 'telegram' as const }))].slice(0, 60)
     const i = comps.indexOf(c)
     comps[i] = withDiag(markRead(c, ['telegram']), [{ key: 'telegram', status: 'ok', note: `t.me/${ch}${tg.combos ? ` · ${tg.combos} combo${tg.combos === 1 ? '' : 's'}` : ''}` }])
     out.channels++

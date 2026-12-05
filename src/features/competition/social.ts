@@ -50,13 +50,23 @@ export interface SocialPost {
   referent?: boolean
   /** Cuenta en la que se leyó (para ocultarla si el usuario descarta esa cuenta). */
   account?: string
+  /** Autor que muestra la página de la publicación (comprobado con la cuenta del competidor). */
+  owner?: string
+  /** Cuentas que menciona o etiqueta («@usuario»): posibles influencers que colaboran con el competidor. */
+  mentions?: string[]
+  /** Primera lectura, si se volvió a leer cuando ya tenía una semana (su actividad entonces). */
+  early?: { at: number; reactions: number | null; comments: number | null; shares: number | null; views: number | null }
 }
 /** Perfil social de un competidor. */
 export interface SocialProfile { network: SocialNet; url: string; handle: string; followers: number | null; bio?: string; at?: number
   /** De dónde salió: enlazada desde su sitio, indicada por el usuario o encontrada en Google (sin dato: de antes, se da por buena). */
   source?: 'sitio' | 'usuario' | 'google'
   /** false: encontrada en Google, falta que el usuario la confirme (se lee igual, pero se marca «por confirmar»). */
-  confirmed?: boolean }
+  confirmed?: boolean
+  /** Por qué parece que no es suya (sin confirmar): sus publicaciones no se leen hasta que el usuario la confirme. */
+  suspect?: string
+  /** Ritmo de publicación contado en su cuadrícula (fechas de los enlaces): últimos 7 y 30 días. */
+  cadence?: { at: number; d7: number; d30: number; /** la cuadrícula no llega a 30 días atrás: d30 es como mínimo */ capped?: boolean } }
 
 /* ---------- Dinámicas ---------- */
 export type DynamicKey = 'sorteo' | 'oferta' | 'testimonio' | 'video' | 'directo' | 'pregunta' | 'fecha' | 'familia' | 'informativo' | 'novedad' | 'humor'
@@ -238,7 +248,7 @@ export interface SocialStudy {
     name: string
     /** Sin confirmar por el usuario. */
     pending?: boolean
-    profiles: { network: SocialNet; url: string; followers: number | null }[]
+    profiles: { network: SocialNet; url: string; followers: number | null; cadence?: SocialProfile['cadence'] }[]
     content: { posts: number; networks: string[]; dynamics: { label: string; n: number }[]; best?: { url: string; reach: number; text: string }
       /** De lo leído: cuántas son del enfoque de la marca y cuántas sin texto (no se pudo leer su descripción). */
       read?: { all: number; onTopic: number; noText: number }
@@ -363,7 +373,7 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
     const mine = mineAll.filter(rel)
     const dyn = DYNAMICS.map((d) => ({ label: d.label, n: mine.filter((p) => p.dynamics.includes(d.key)).length })).filter((x) => x.n).sort((a, b) => b.n - a.n)
     const best = [...mine].sort(byEngagement)[0]
-    const profs = (c.socials || []).filter((p) => isSocialNet(p.network)).sort(byNet).map((p) => ({ network: p.network, url: p.url, followers: p.followers }))
+    const profs = (c.socials || []).filter((p) => isSocialNet(p.network)).sort(byNet).map((p) => ({ network: p.network, url: p.url, followers: p.followers, ...(p.cadence ? { cadence: p.cadence } : {}) }))
     const followers = profs.some((p) => p.followers != null) ? profs.reduce((a, p) => a + (p.followers || 0), 0) : null
     // comunidad: comentarios en sus publicaciones seguidas, su tono y si la página responde
     const onPage = I.comments.filter((x) => x._postAuthor && sameName(x._postAuthor, c.name))
@@ -392,8 +402,12 @@ export function buildSocialStudy(I: { brand: string; posts: SocialPost[]; comps:
     // descripción no se pudo leer cuentan, sin explicación de por qué funcionaron)
     const ownOk = own.filter((p) => notOffTopic(p.text))
     const noText = own.filter((p) => !String(p.text || '').trim()).length
-    const dates = own.map((p) => p.postedAt).filter((d): d is number => !!d).sort((a, b) => a - b)
-    const perWeek = dates.length >= 3 ? Math.round((dates.length / Math.max(1, (Date.now() - dates[0]) / (7 * 864e5))) * 10) / 10 : null
+    // frecuencia: contada en la cuadrícula de cada cuenta (últimos 30 días) o, sin ese dato, por las fechas de lo leído
+    // (sin las fijadas ni las antiguas)
+    const cad = profs.filter((x) => x.cadence && Date.now() - x.cadence.at < 21 * 864e5)
+    const dates = own.filter((p) => !isOldPost(p)).map((p) => p.postedAt).filter((d): d is number => !!d).sort((a, b) => a - b)
+    const perWeek = cad.length ? Math.round((cad.reduce((a, x) => a + x.cadence!.d30, 0) / 30) * 7 * 10) / 10
+      : dates.length >= 3 ? Math.round((dates.length / Math.max(1, (Date.now() - dates[0]) / (7 * 864e5))) * 10) / 10 : null
     const fmts = formatsOf(own), bestFormat = fmts.length > 1 ? [...fmts].sort((a, b) => b.avg - a.avg)[0].label : undefined
     // ofertas en sus redes: publicaciones con precio, descuento, envío gratis, sorteo o combo nuevo
     const OFFER: [string, RegExp][] = [['precio', /\$|usd|eur|cup|mlc/], ['descuento', /(descuento|rebaja|% ?off|\d+ ?%|2x1|precio especial|black ?friday|cyber)/], ['envío gratis', /envio (gratis|gratuito)|sin costo de envio/], ['sorteo', /(sorteo|concurso|regalamos|giveaway)/], ['combo nuevo', /(nuevo combo|nuevos combos|ya disponible|estrenamos)/]]
@@ -507,15 +521,108 @@ export function postKey(url: string) {
 export const uniquePosts = <T extends { url: string }>(l: T[]) => { const seen = new Set<string>(); return l.filter((x) => { const k = postKey(x.url); return !seen.has(k) && !!seen.add(k) }) }
 
 /** Publicaciones que se abren de cada cuenta: las más recientes de su página oficial en cada red. */
-export function pickFromFeed(links: { url: string; label: string }[], network: SocialNet, n = 6) {
-  // lo más reciente de su página oficial (en el orden en que la red las muestra: la más nueva primero); en Facebook e
-  // Instagram, mitad publicaciones del muro y mitad reels
-  const mine = uniquePosts(links.filter((l) => postNetwork(l.url) === network))
-  if (network === 'tiktok') return mine.slice(0, n)
-  const other = mine.filter((l) => formatOf(l.url) === 'publicacion').slice(0, Math.ceil(n / 2))
-  const reels = mine.filter((l) => formatOf(l.url) === 'reel').slice(0, n - other.length)
-  return [...other, ...reels, ...mine.filter((l) => !other.includes(l) && !reels.includes(l))].slice(0, n)
+export function pickFromFeed(links: { url: string; label: string }[], network: SocialNet, n = 6, handle = '') {
+  const mine = feedLinksOf(links, network, handle)
+  // las primeras: las más recientes (en el orden en que la red las muestra) y las de más actividad en la cuadrícula
+  // (reproducciones); en Facebook e Instagram, mitad publicaciones del muro y mitad reels. Las que por su texto no
+  // tratan del negocio van al final. Después, unas pocas de reserva (por si las elegidas no sirven)
+  const late = (l: { label: string }) => l.label.replace(/\d[\d.,]*\s*(k|mil|m)?\s*$/i, '').trim().length >= 30 && !isOnTopic(l.label)
+  const ordered = [...mine.filter((l) => !late(l)), ...mine.filter(late)]
+  const recentN = Math.ceil(n / 2) + (n >= 4 ? 0 : 1)
+  let recent: typeof mine
+  if (network === 'tiktok') recent = ordered.slice(0, recentN)
+  else {
+    const other = ordered.filter((l) => formatOf(l.url) === 'publicacion').slice(0, Math.ceil(recentN / 2))
+    recent = [...other, ...ordered.filter((l) => formatOf(l.url) === 'reel').slice(0, recentN - other.length)]
+    if (recent.length < recentN) recent = [...recent, ...ordered.filter((l) => !recent.includes(l)).slice(0, recentN - recent.length)]
+  }
+  // (las de más actividad, primero entre las que tratan del negocio)
+  const rest0 = ordered.filter((l) => !recent.includes(l))
+  const active0 = pickActive(rest0.filter((l) => !late(l)), n - recent.length)
+  const active = [...active0, ...pickActive(rest0.filter(late), n - recent.length - active0.length)]
+  const chosen = [...recent, ...ordered.filter((l) => active.some((a) => a.url === l.url))]
+  const rest = ordered.filter((l) => !chosen.includes(l))
+  return [...chosen, ...rest].slice(0, n + 4).map((l, i) => ({ ...l, spare: i >= chosen.length || i >= n }))
 }
+/**
+ * Enlaces de la cuadrícula que son de esa cuenta: fuera los de otras cuentas («facebook.com/otra/posts/…»,
+ * «instagram.com/otra/p/…») y los abiertos desde notificaciones. Los reels sin usuario en la dirección se comprueban
+ * al abrirlos (su autor).
+ */
+export function feedLinksOf(links: { url: string; label: string }[], network: SocialNet, handle = '') {
+  const f = (x: string) => normL(x).replace(/[^a-z0-9]/g, '')
+  const h = f(handle)
+  return uniquePosts(links.filter((l) => {
+    if (postNetwork(l.url) !== network || /[?&](notif_id|notif_t|from_close_friend|comment_id)=/.test(l.url) || /\/(reel|watch)\/?(\?|$)/.test(l.url)) return false
+    if (!h || /^\d+$/.test(handle)) return true
+    const u = (l.url.match(/facebook\.com\/([\w.-]+)\/(?:posts|videos|photos)\//i) || l.url.match(/instagram\.com\/([\w.]+)\/(?:p|reel|reels|tv)\//i) || l.url.match(/tiktok\.com\/@([\w.]+)\//i) || [])[1]
+    return !u || /^\d+$/.test(u) || f(u) === h
+  }))
+}
+/** Autor de una publicación según su página: datos de la extensión (2.7.2+), el texto de Instagram («… - usuario el 3 de…») o su dirección (TikTok). */
+export interface PostOwner { handle?: string; name?: string; id?: string }
+export function ownerOf(url: string, page: { title?: string; meta?: { ogTitle?: string; ogDesc?: string }; stats?: PostStats }): PostOwner | null {
+  const o = page.stats?.owner
+  if (o && (o.handle || o.name || o.id)) return o
+  const tt = url.match(/tiktok\.com\/@([\w.]+)\//i)
+  if (tt) return { handle: tt[1] }
+  const ig = String(page.meta?.ogDesc || '').match(/comments?\s*-\s*([\w.]{2,30})\s+(?:el|on)\s/i) || String(page.meta?.ogTitle || page.title || '').match(/\(@([\w.]{2,30})\)/)
+  if (ig) return { handle: ig[1] }
+  return null
+}
+/** ¿El autor es la cuenta del competidor? true / false; null si la página no dice quién la publicó. */
+export function ownerMatches(c: Pick<Competitor, 'name' | 'aliases' | 'url'>, p: Pick<SocialProfile, 'handle' | 'url'>, o: PostOwner | null): boolean | null {
+  if (!o) return null
+  const f = (x: string) => normL(x).replace(/^(la|el|los|las)\s+/, '').replace(/[^a-z0-9]/g, '')
+  if (o.id && (p.url.includes(o.id) || p.handle === o.id)) return true
+  if (o.handle) return f(o.handle) === f(p.handle) || accountMatches(c, o.handle, o.name || '')
+  if (o.name) { const n = f(o.name), names = [c.name, ...(c.aliases || []), p.handle].map(f).filter((x) => x.length >= 4); return names.some((x) => n.includes(x) || (n.length >= 4 && x.includes(n))) }
+  return o.id ? false : null
+}
+/**
+ * Fecha de publicación que lleva el propio enlace: los vídeos de TikTok (su número) y las publicaciones de Instagram
+ * (su código). Facebook no la lleva.
+ */
+export function dateFromLink(url: string): number | null {
+  const tt = url.match(/tiktok\.com\/@[^/]+\/(?:video|photo)\/(\d{15,})/i)
+  if (tt) { const t = Number(BigInt(tt[1]) >> 32n) * 1000; return t > 1.4e12 && t < Date.now() + 864e5 ? t : null }
+  const ig = url.match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/([\w-]{10,12})(?:[/?#]|$)/i)
+  if (ig) {
+    const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    let id = 0n
+    for (const ch of ig[1]) { const v = A.indexOf(ch); if (v < 0) return null; id = id * 64n + BigInt(v) }
+    const t = Number((id >> 23n) + 1314220021721n)
+    return t > 1.4e12 && t < Date.now() + 864e5 ? t : null
+  }
+  return null
+}
+/** Ritmo de publicación de una cuenta por las fechas de los enlaces de su cuadrícula (TikTok e Instagram). */
+export function cadenceOf(links: { url: string }[], now = Date.now()): SocialProfile['cadence'] | undefined {
+  const ds = [...new Set(links.map((l) => postKey(l.url)))].map((k) => dateFromLink(links.find((l) => postKey(l.url) === k)!.url)).filter((d): d is number => d != null)
+  if (ds.length < 3) return undefined
+  const d7 = ds.filter((d) => now - d <= 7 * 864e5).length, d30 = ds.filter((d) => now - d <= 30 * 864e5).length
+  // (todas las de la cuadrícula son de este mes: había más, la cuenta es como mínimo esa)
+  return { at: now, d7, d30, ...(d30 === ds.length && Math.min(...ds) > now - 30 * 864e5 ? { capped: true } : {}) }
+}
+/**
+ * ¿Parece que una cuenta encontrada en Google no es del negocio? Motivo, o '' si nada lo indica:
+ * - su descripción no habla de envíos, combos, tienda ni Cuba;
+ * - es un perfil personal (muestra «amigos»);
+ * - sus seguidores no cuadran con sus otras redes (50 veces más, o 100 veces menos).
+ */
+export function suspectAccount(p: Pick<SocialProfile, 'network' | 'followers'>, pr: { followers?: number | null; bio?: string }, pageText: string, others: Pick<SocialProfile, 'followers' | 'confirmed' | 'source'>[]): string {
+  const bio = normL(pr.bio || '')
+  if (bio.length >= 25 && !/(combo|envio|envia|entrega|domicilio|tienda|mercado|market|shop|store|pedido|cuba|habana|remesa|recarga|alimento|comida|paquete|agencia|carga|cargo|delivery|oferta)/.test(bio)) return 'su descripción no habla del negocio'
+  if (p.network === 'facebook' && /\b\d[\d.,]*\s*(mil\s+)?(amigos|friends)\b/i.test(pageText.slice(0, 4000))) return 'es un perfil personal'
+  const f = pr.followers ?? p.followers
+  // (frente a la mayor de sus otras redes: con 50 veces más o 100 veces menos, no es la misma marca)
+  const ref = Math.max(0, ...others.map((x) => x.followers || 0))
+  if (f != null && ref >= 1000 && f >= 100_000 && f > ref * 50) return 'muchos más seguidores que sus otras redes'
+  if (f != null && ref >= 5000 && f * 100 < ref) return 'muchos menos seguidores que sus otras redes'
+  return ''
+}
+/** Publicación fijada o antigua (más de 60 días al leerla): no cuenta como reciente ni para la frecuencia. */
+export const isOldPost = (p: Pick<SocialPost, 'postedAt' | 'at'>) => !!p.postedAt && p.at - p.postedAt > 60 * 864e5
 /** De las últimas publicaciones (en su orden), las de más actividad: por el número que muestra la red en la cuadrícula (reproducciones en TikTok) o, sin él, las más recientes. */
 export function pickActive(links: { url: string; label: string }[], n = 3) {
   const latest = links.slice(0, 12).map((l, i) => ({ ...l, i, count: countOf((l.label.match(/(\d[\d.,]*\s*(?:k|mil|m)?)\s*$/i) || [])[1] || '') }))
@@ -535,8 +642,18 @@ export function dateIn(text: string): number | null {
   return null
 }
 /** Una publicación leída de su página: actividad (me gusta, comentarios, reproducciones), texto y fecha. */
-export interface PostStats { likes?: number | null; comments?: number | null; shares?: number | null; views?: number | null; desc?: string; time?: number | null }
+export interface PostStats { likes?: number | null; comments?: number | null; shares?: number | null; views?: number | null; desc?: string; time?: number | null; owner?: PostOwner }
+/** Cuentas mencionadas en un texto («@usuario», «gracias a @usuario»), sin correos ni la propia cuenta. */
+export function mentionsIn(text: string, self = ''): string[] {
+  const own = normL(self).replace(/[^a-z0-9._]/g, '')
+  return [...new Set([...String(text || '').matchAll(/(?<![\w.@])@([A-Za-z0-9._]{3,30})(?![\w@]|\.[a-z]{2,}\b)/g)].map((m) => m[1].replace(/\.+$/, '').toLowerCase()))].filter((h) => h.length >= 3 && h !== own && !/^(gmail|hotmail|yahoo|outlook)$/.test(h)).slice(0, 10)
+}
 export function postFromPage(c: Pick<Competitor, 'name'>, network: SocialNet, url: string, page: { title: string; text: string; meta?: { ogTitle?: string; ogDesc?: string }; stats?: PostStats }, gridLabel = '', now = Date.now()): SocialPost {
+  const p = postFromPage0(c, network, url, page, gridLabel, now)
+  const m = mentionsIn([page.stats?.desc, page.meta?.ogDesc].filter(Boolean).join(' '), profileFromPost(url)?.handle)
+  return m.length ? { ...p, mentions: m } : p
+}
+function postFromPage0(c: Pick<Competitor, 'name'>, network: SocialNet, url: string, page: { title: string; text: string; meta?: { ogTitle?: string; ogDesc?: string }; stats?: PostStats }, gridLabel = '', now = Date.now()): SocialPost {
   const meta = [page.meta?.ogDesc, page.meta?.ogTitle].filter(Boolean).join(' · ')
   const head = `${meta} \n ${page.title} \n ${String(page.text || '').slice(0, 4000)}`
   const m = metricsIn(head)

@@ -17,9 +17,9 @@ export async function collectCompetition() {
   return {
     app: 'social-networks-manager', kind: KIND, version: 1, exportedAt: new Date().toISOString(),
     competition: { competitors: c.competitors, brand: c.brand, provinces: c.provinces, analyses: c.analyses, ignored: c.ignored, confirmed: c.confirmed, trash: c.trash || [],
-      socialPosts: c.socialPosts || null, webQueries: c.webQueries || {}, socialRefs: c.socialRefs || [], adLibrary: c.adLibrary, telegram: c.telegram, webSearch: c.webSearch },
+      socialPosts: c.socialPosts || null, webQueries: c.webQueries || {}, socialRefs: c.socialRefs || [], adLibrary: c.adLibrary, telegram: c.telegram, webSearch: c.webSearch, proposals: c.proposals || [] },
     reports: await allCompReports(),
-    influencers: { list: i.list, gone: i.gone, notSame: i.notSame, trash: i.trash || [] },
+    influencers: { list: i.list, gone: i.gone, notSame: i.notSame, trash: i.trash || [], rejected: i.rejected || [], lastSearch: i.lastSearch || null },
   }
 }
 
@@ -60,6 +60,7 @@ export async function importCompetition(j: Any) {
       trash: [...(s.trash || []), ...((comp.trash || []) as NonNullable<typeof s.trash>).filter((t) => !(s.trash || []).some((x) => x.item.id === t.item?.id))],
       socialRefs: [...(s.socialRefs || []), ...((comp.socialRefs || []) as NonNullable<typeof s.socialRefs>).filter((r) => !(s.socialRefs || []).some((x) => x.url === r.url))],
       webQueries: { ...(comp.webQueries || {}), ...(s.webQueries || {}) },
+      proposals: [...(s.proposals || []), ...((comp.proposals || []) as NonNullable<typeof s.proposals>).filter((x) => x?.id && !(s.proposals || []).some((y) => y.id === x.id))],
       ...(posts.length ? { socialPosts: { at: Math.max(s.socialPosts?.at || 0, comp.socialPosts?.at || 0), v: s.socialPosts?.v ?? comp.socialPosts?.v, error: s.socialPosts?.error || '', posts: posts.filter((p) => !seenP.has(postKey(p.url)) && !!seenP.add(postKey(p.url))).slice(0, 1000) } } : {}),
       ...(brandEmpty && comp.brand ? { brand: comp.brand } : {}),
       ...(!s.provinces.length && comp.provinces?.length ? { provinces: comp.provinces } : {}),
@@ -78,6 +79,9 @@ export async function importCompetition(j: Any) {
       gone: uniq([...s.gone, ...(inf.gone || [])]),
       notSame: uniq([...s.notSame, ...(inf.notSame || [])]),
       trash: [...(s.trash || []), ...((inf.trash || []) as NonNullable<typeof s.trash>).filter((t) => !(s.trash || []).some((x) => x.item.id === t.item?.id))],
+      // candidatos que no pasaron y el resumen de la última búsqueda: solo lo que falta
+      rejected: [...(s.rejected || []), ...((inf.rejected || []) as Influencer[]).filter((x) => x?.id && !ids.has(x.id) && !(s.rejected || []).some((y) => y.id === x.id))].slice(0, 300),
+      lastSearch: s.lastSearch || inf.lastSearch || null,
     }))
   }
   return out

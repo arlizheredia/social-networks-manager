@@ -179,10 +179,12 @@ async function storeProducts(origin) {
   const strip = (x) => ent(String(x || '').replace(/<(br|\/p|\/li|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').replace(/\n\s*/g, '\n').trim();
   // WooCommerce: primero lo que se llama «combo», si no hay nada, todo el catálogo (hasta 100)
   for (const path of ['/wp-json/wc/store/v1/products', '/wp-json/wc/store/products']) {
-    let list = await get(origin + path + '?per_page=100&search=combo');
-    if (Array.isArray(list) && !list.length) list = await get(origin + path + '?per_page=100');
+    let q = '&search=combo', list = await get(origin + path + '?per_page=100' + q);
+    if (Array.isArray(list) && !list.length) { q = ''; list = await get(origin + path + '?per_page=100'); }
+    // catálogos de más de 100: hasta 3 páginas (300 productos)
+    for (let pg = 2; Array.isArray(list) && list.length === (pg - 1) * 100 && pg <= 3; pg++) { const more = await get(origin + path + '?per_page=100&page=' + pg + q); if (!Array.isArray(more) || !more.length) break; list = list.concat(more); }
     if (Array.isArray(list)) {
-      return {store: 'woocommerce', products: list.slice(0, 100).map((x) => {
+      return {store: 'woocommerce', products: list.slice(0, 300).map((x) => {
         const pr = x.prices || {}, k = Math.pow(10, +pr.currency_minor_unit || 0);
         return {name: strip(x.name).slice(0, 120), price: (+pr.price || 0) / k, currency: String(pr.currency_code || '').toUpperCase(), url: String(x.permalink || ''), desc: strip(x.short_description || x.description).slice(0, 1500), cats: (x.categories || []).map((c) => strip(c.name)).slice(0, 4), stock: x.is_in_stock !== false, src: 'woocommerce'};
       }).filter((x) => x.name && x.price > 0)};
@@ -258,7 +260,11 @@ async function renderedText(url, wait = 1200, province = '') {
         // publicaciones (fotos, textos, álbumes) y reels de la cuenta
         const POSTS = /(facebook\.com\/.+\/(posts|videos|reel|photos)\/|facebook\.com\/(reel|watch)\/|facebook\.com\/(photo|permalink|story)(\.php)?\/?\?(fbid|story_fbid)=|instagram\.com\/(?:[\w.]+\/)?(p|reel|reels)\/[\w-]+|tiktok\.com\/@[^/]+\/(video|photo)\/\d+)/i;
         const isPost = (a) => POSTS.test(a.href);
-        return [...all.filter(isPost).slice(0, 60), ...all.filter((a) => !isPost(a)).slice(0, 400)].map((a) => ({url: a.href, label: a.textContent || ''}));
+        // en las páginas de búsqueda de las redes (cuentas por lugar), cada perfil con el texto de su tarjeta (nombre, usuario y seguidores)
+        const search = /\/(search|explore)\b/.test(location.pathname);
+        const PROF = /^https:\/\/(www\.)?(tiktok\.com\/@[\w.]+\/?(\?|$)|instagram\.com\/[\w.]+\/?(\?|$)|facebook\.com\/(?!search|groups|events|watch|reel|photo|hashtag|marketplace|stories|notifications|messages|friends|profile\.php\?id=\d+&)[\w.-]+\/?(\?|$)|facebook\.com\/profile\.php\?id=\d+$)/i;
+        const ctx = (a) => { let e = a; for (let k = 0; k < 4 && e && String(e.innerText || '').length < 40; k++) e = e.parentElement; return e ? String(e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 240) : ''; };
+        return [...all.filter(isPost).slice(0, 60), ...all.filter((a) => !isPost(a)).slice(0, 400)].map((a) => ({url: a.href, label: a.textContent || '', ...(search && PROF.test(a.href) ? {ctx: ctx(a)} : {})}));
       })(), html: document.documentElement.outerHTML.slice(0, 3e6),
       // texto visible de la publicación (cuando no viene en los datos de la página): el mensaje en Facebook, la leyenda
       // en Instagram y la descripción en TikTok
@@ -344,7 +350,9 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
       const t0 = Date.now();
       const r = await fetch(url, {credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(7000)});
       const type = r.headers.get('content-type') || '';
-      if (r.ok && /html/i.test(type)) { html = (await r.text()).slice(0, 3e6); ms = Date.now() - t0; finalUrl = r.url || url; ({title, text} = pageText(html)); links = linksOf(html, finalUrl); pmeta = {icon: iconOf(html, finalUrl), ogTitle: meta(html, 'og:title'), ogDesc: meta(html, 'og:description') || meta(html, 'description'), ogImage: meta(html, 'og:image'), h1: ent(((html.match(/<h1\b[^>]*>([\s\S]{0,200}?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()),
+      // mapa del sitio (sitemap.xml): sus direcciones, una por línea (para encontrar las páginas de combos sin adivinarlas)
+      if (r.ok && (/xml/i.test(type) || /\.xml(\?|$)/i.test(url)) && !/html/i.test(type)) { const x = (await r.text()).slice(0, 6e6); finalUrl = r.url || url; title = 'Mapa del sitio'; text = [...new Set([...x.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/gi)].map((m) => ent(m[1])))].slice(0, 4000).join('\n'); }
+      else if (r.ok && /html/i.test(type)) { html = (await r.text()).slice(0, 3e6); ms = Date.now() - t0; finalUrl = r.url || url; ({title, text} = pageText(html)); links = linksOf(html, finalUrl); pmeta = {icon: iconOf(html, finalUrl), ogTitle: meta(html, 'og:title'), ogDesc: meta(html, 'og:description') || meta(html, 'description'), ogImage: meta(html, 'og:image'), h1: ent(((html.match(/<h1\b[^>]*>([\s\S]{0,200}?)<\/h1>/i) || [])[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()),
         // foto del perfil en los datos de la página (TikTok: avatarLarger/avatarMedium; Instagram: profile_pic_url_hd)
         avatar: (((html.match(/"(?:avatarLarger|avatarMedium|profile_pic_url_hd|profile_pic_url)"\s*:\s*"([^"]+)"/) || [])[1] || '').replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/\\u0026/gi, '&'))}; }
     } catch {}
@@ -407,11 +415,22 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
         time: num([/"createTime"\s*:\s*"?(\d{10})/, /"taken_at"\s*:\s*(\d{10})/, /"creation_time"\s*:\s*(\d{10})/]) || (((html.match(/"publishDate"\s*:\s*"(\d{4}-\d{2}-\d{2})/) || [])[1]) ? Math.round(Date.parse(html.match(/"publishDate"\s*:\s*"(\d{4}-\d{2}-\d{2})/)[1]) / 1000) : null),
       };
       if (!stats.desc && caption) stats.desc = caption;
+      // autor de la publicación (para descartar las que la red recomienda dentro de la página de otra cuenta): primero
+      // junto a su identificador; su usuario, su nombre y su número de página
+      const own = (res) => { for (const h of (near ? [near] : [html])) for (const re of res) { const m = h.match(re); if (m) { try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; } } } return ''; };
+      const owner = {
+        handle: own([/"uniqueId"\s*:\s*"([\w.]{2,40})"/, /"owner"\s*:\s*\{[^{}]*?"username"\s*:\s*"([\w.]{2,40})"/, /"user"\s*:\s*\{[^{}]*?"username"\s*:\s*"([\w.]{2,40})"/]),
+        name: own([/"(?:video_owner|owning_profile|owner)"\s*:\s*\{[^{}]*?"name"\s*:\s*"((?:[^"\\]|\\.){1,120})"/, /"actors"\s*:\s*\[\s*\{[^{}]*?"name"\s*:\s*"((?:[^"\\]|\\.){1,120})"/]),
+        id: own([/"(?:video_owner|owning_profile|owner)"\s*:\s*\{[^{}]*?"id"\s*:\s*"(\d{5,})"/]),
+      };
+      if (owner.handle || owner.name || owner.id) stats.owner = owner;
       if (!Object.values(stats).some((v) => v)) stats = undefined;
     }
     let ld = [];
     if (html) { try { ld = ldProducts(html, finalUrl); } catch {} }
-    if (text) pages.push({url, title: title.slice(0, 200), text, ...(ld.length ? {ld} : {}), ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
+    // páginas de búsqueda de cuentas (TikTok, Facebook, Instagram): los perfiles encontrados con su tarjeta
+    const profiles = (links || []).filter((l) => l.ctx).filter((l, i, a) => a.findIndex((y) => y.url === l.url) === i).slice(0, 60).map((l) => ({url: l.url, label: String(l.label || '').trim().slice(0, 120), ctx: l.ctx}));
+    if (text) pages.push({url, title: title.slice(0, 200), text, ...(profiles.length ? {profiles} : {}), ...(ld.length ? {ld} : {}), ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
     // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
     // primero combos y ofertas; luego preguntas frecuentes, envíos y cobertura (provincias, plazos, pagos); luego el catálogo
     const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /pregunta|faq|frecuente|envio|envío|entrega|cobertura|shipping|delivery|ayuda|help/.test(t) ? 1 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 2 : 3; };
