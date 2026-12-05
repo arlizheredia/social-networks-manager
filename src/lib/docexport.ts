@@ -51,7 +51,6 @@ const CSS = (mono: boolean) => `
   ul.cards li.hl { border-left-color: ${mono ? '#000' : '#0b57d0'}; }
   p.card-t { font-weight: bold; margin: 0 0 3pt; } p.card-r { margin: 0 0 2pt; font-size: 11pt; } span.card-k { color: ${mono ? '#000' : '#5f6368'}; }
   ul.posts { padding-left: 16pt; } ul.posts li { margin-bottom: 8pt; } ul.posts li p { margin: 0 0 2pt; }
-  .rep th, .rep td { font-size: 10.5pt; line-height: 1.3; }
   .rep h2, .rep p.h2 { border-bottom: 2pt solid ${mono ? '#000' : '#0b57d0'}; }
   blockquote { margin-top: 4pt; margin-right: 0; margin-bottom: 8pt; margin-left: 0; padding-top: 4pt; padding-bottom: 4pt; padding-left: 10pt; padding-right: 10pt; border-left: 3px solid #c4c7c5; }
 `
