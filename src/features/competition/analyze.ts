@@ -20,6 +20,7 @@ import { upcomingEvents, fmtDay } from './calendar'
 import { buildSocialStudy, isOnTopic, ownPosts, engagementOf, engagementTxt, DYN_TXT, influencerCollabs, type InfluencerCollab, type SocialStudy } from './social'
 import { useInfluencers } from './influencers'
 import { buildInfluence, type InfluenceInfo } from './influence'
+import { buildDiaspora, DIA_ITEMS, trackSiteTasks, type DiasporaInfo } from './diaspora'
 import { advantagesOf, bestTimes, brandBaseline, monthContext, proposalResults, readyPosts, trackProposals, whatWorks, type Advantage, type BestTime, type DynRank, type Fix, type MonthContext, type ProposalResult } from './contentPlan'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
@@ -94,6 +95,8 @@ export interface CompModel {
   }
   evidence: { topic: string; items: Quote[] }[]
   proposals: { title: string; text: string; goal: string; network?: string; when?: string; basis?: string }[]
+  /** El sitio de la marca visto por la diáspora (fases 1 a 3). */
+  diaspora?: DiasporaInfo
   /** Plan de contenidos: contexto del mes, ventajas y lo que corregir, qué funciona, mejor momento, la marca en redes y cómo funcionaron las propuestas. */
   contentPlan?: { month: MonthContext; advantages: Advantage[]; fixes: Fix[]; works: DynRank[]; formats: { format: 'reel' | 'publicacion'; posts: number; lift: number }[]; times: BestTime[]
     baseline: ReturnType<typeof brandBaseline>; results: ProposalResult[] }
@@ -602,6 +605,20 @@ export async function buildCompetitionModel(opts: {
   // seguimiento: las propuestas nuevas se registran y se detectan las ya publicadas en las redes de la marca
   const recs = trackProposals(useCompetition.getState().proposals || [], ready, allPosts, isB)
   if (!opts.quick) useCompetition.setState({ proposals: recs })
+  /* ---- el sitio de la marca para la diáspora: señales, mapa, mejoras, Google y Google Analytics ---- */
+  const stD = useCompetition.getState()
+  const diaspora = buildDiaspora({
+    brand, brandUrl: bp.urls?.[0] || '', brandDia: bp.dia, brandPays: bp.payments, deliveryHours: bp.deliveryHours, provs,
+    comps: [...comps, ...pendingWeb], texts: [...allPosts.map((p) => p.text), ...people.map((c) => c.text)],
+    influencers: useInfluencers.getState().list.filter((x) => x.diaspora).map((x) => `${x.bio || ''} ${x.evidence.map((e) => e.text).join(' ')}`),
+    events, serp: stD.diaSerp, analytics: stD.analytics, tasks: stD.siteTasks,
+  })
+  // seguimiento: las mejoras que faltan quedan como tareas; las que el sitio ya cumple se marcan como hechas
+  if (!opts.quick && bp.dia) {
+    const tasks = trackSiteTasks(stD.siteTasks || [], diaspora.checklist.slice(0, 12).map((x) => ({ id: x.id, label: x.label, area: x.area, action: x.action })), DIA_ITEMS.filter((x) => x.has(bp.dia!)).map((x) => x.id))
+    useCompetition.setState({ siteTasks: tasks })
+    diaspora.tasks = { done: tasks.filter((t) => t.status === 'hecha' && t.doneAt && t.doneAt >= Date.now() - 90 * 864e5), pending: tasks.filter((t) => t.status === 'pendiente').length }
+  }
   const contentPlan = { month, advantages: advP.advantages, fixes: advP.fixes, works: works.dynamics.slice(0, 6), formats: works.formats, times, baseline, results: proposalResults(recs, allPosts, isB) }
   // (la propuesta de contenidos lleva ideas propias para la marca; ya no copia reels de la competencia como ejemplo)
   const model: CompModel = {
@@ -616,7 +633,7 @@ export async function buildCompetitionModel(opts: {
     payEco: { zelle, byCompetitor: threats.filter((t) => t.payments.length).map((t) => ({ name: t.name, payments: t.payments })), brandHasZelle: bp.payments.includes('Zelle') },
     prices, provinceRows,
     social: { total: s.total, pos: s.pos, neg: s.neg, neu: s.neu, posPct: pct(s.pos), negPct: pct(s.neg), authors, themes, strong: strongM, improve, reading },
-    coverageQs, evidence, voice, proposals: ready.map((r) => ({ title: r.title, text: r.text, goal: r.goal, network: r.network, when: r.when, basis: r.basis })), contentPlan, recommendations: R, pending, conclusions: C,
+    coverageQs, evidence, voice, diaspora, proposals: ready.map((r) => ({ title: r.title, text: r.text, goal: r.goal, network: r.network, when: r.when, basis: r.basis })), contentPlan, recommendations: R, pending, conclusions: C,
     annexes: [...(bp.urls?.length ? [`Ficha de ${brand} detectada de su sitio online (${bp.urls.join(', ')})${bp.analyzedAt ? `, leído el ${new Date(bp.analyzedAt).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}.`] : []),
       ...tracks.map((t) => `Seguimiento «${t.name}» (actualizado el ${longDay(new Date(trackTs(t)).toISOString().slice(0, 10))}).`),
       ...(auto.created.length ? [`Fichas creadas por la IA en este informe: ${list(auto.created)}.`] : []),

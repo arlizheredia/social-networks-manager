@@ -137,6 +137,16 @@ function auditHtml(html, url, ms) {
     prices: (text.match(/(\$|usd|us\$|€|eur)\s?\d{1,4}([.,]\d{2})?|\d{1,4}([.,]\d{2})?\s?(\$|usd|€)/g) || []).length,
     platform, fonts, colors: Object.entries(colors).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c]) => '#' + c),
     words: text.split(' ').length,
+    // para el comprador de fuera (diáspora): otros idiomas, selector de moneda, teléfonos con prefijo y compra sin registro
+    dia: {
+      langs: [...new Set([...html.matchAll(/<link[^>]+hreflang=["']([a-z]{2})/gi)].map((m) => m[1].toLowerCase()))],
+      en: /<link[^>]+hreflang=["']en/i.test(html) || hrefs.some((h) => /^\/en(\/|$)|\/en\/|[?&]lang=en\b/.test(h)) || anchors.some((a) => /^(english|en)$/i.test(a)),
+      currencySel: /(moneda|currency)[^<]{0,80}(usd|eur)/.test(text) || /<select[^>]*>[\s\S]{0,800}?(usd|eur)[\s\S]{0,200}?(usd|eur)/.test(low),
+      eur: /€\s?\d|\d\s?€|\beur\b/.test(text), usd: /(\$|us\$|usd)\s?\d|\d\s?(usd|\$)/.test(text),
+      tel: [...new Set(hrefs.filter((h) => /^(tel:|https:\/\/wa\.me\/|https:\/\/api\.whatsapp\.com\/send\?phone=)/.test(h)).map((h) => (decodeURIComponent(h).replace(/[^\d+]/g, '').match(/^\+?(1|34|52|53|593|57|58|51|39|49|33|44)/) || [])[1]).filter(Boolean))],
+      guest: /(comprar como invitado|compra como invitado|sin registr|guest checkout|checkout as guest)/.test(text),
+      login: hrefs.some((h) => /\/(web\/)?login|\/mi-cuenta|\/my-account|\/account\/login|\/signin|\/registro/.test(h)),
+    },
   };
 }
 const linksOf = (html, base) => [...html.matchAll(/<a\s[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,200}?)<\/a>/gi)].map((m) => { try { return {url: new URL(ent(m[1]), base).href.split('#')[0], label: m[2].replace(/<[^>]+>/g, ' ')}; } catch { return null; } }).filter(Boolean);

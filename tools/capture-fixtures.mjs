@@ -22,7 +22,7 @@ mkdirSync(OUT, { recursive: true })
 /* funciones de la extensión, tal cual */
 const src = readFileSync('extension/publisher.js', 'utf8')
 const grab = (a, b) => { const i = src.indexOf(a); return src.slice(i, src.indexOf(b, i)) }
-const ext = new Function(`${grab('const NAMED =', 'function b64')}\n${grab('const meta =', '/* Vista previa')}\n${grab('function pageText', '/* Señales')}\n${grab('function ldProducts', 'async function askSitePermission')}\nreturn { pageText, ldProducts, storeProducts, ent }`)()
+const ext = new Function(`${grab('const NAMED =', 'function b64')}\n${grab('const meta =', '/* Vista previa')}\n${grab('function pageText', '/* Señales')}\n${grab('function ldProducts', 'async function askSitePermission')}\n${grab('function auditHtml', 'const linksOf')}\nreturn { pageText, ldProducts, storeProducts, ent, auditHtml }`)()
 
 const exp = JSON.parse(readFileSync(file, 'utf8'))
 const comp = exp.competition
@@ -53,14 +53,19 @@ async function html(u) {
 const ARTICLE = /\/(blog|blogs|revista|noticias?|news|articulos?|article|magazine|guias?|post|posts)\/|\/20\d\d\/\d\d\//i
 
 const sites = []
-for (const c of comp.competitors.filter((x) => x.status === 'confirmado' && /^https?:/.test(x.url || ''))) {
+// (la marca también: su sitio visto por la diáspora)
+const brandSite = comp.brand?.urls?.[0] ? [{ id: 'brand', name: 'Marca', url: comp.brand.urls[0], catalogUrls: comp.brand.catalogUrls || [], infoUrls: [], status: 'confirmado' }] : []
+for (const c of [...brandSite, ...comp.competitors.filter((x) => x.status === 'confirmado' && /^https?:/.test(x.url || ''))]) {
   const origin = new URL(c.url).origin
   const urls = [...new Set([c.url, ...(c.catalogUrls || []), ...(c.infoUrls || [])].filter((u) => !ARTICLE.test(new URL(u).pathname)))].slice(0, 8)
   const pages = []
+  let audit = null
   for (const u of urls) {
+    const t0 = Date.now()
     const r = await html(u)
     if (!r) { console.log('  ✗', u); continue }
     const { title, text } = ext.pageText(r.h)
+    if (!audit) audit = ext.auditHtml(r.h, r.url, Date.now() - t0)
     pages.push({ url: r.url, title, text, ld: ext.ldProducts(r.h, r.url) })
     console.log('  ✓', u, text.length)
   }
@@ -76,7 +81,7 @@ for (const c of comp.competitors.filter((x) => x.status === 'confirmado' && /^ht
   for (const u of comboLinks) { const r = await html(u); if (r) { const { title, text } = ext.pageText(r.h); detail.push({ url: r.url, title, text, ld: ext.ldProducts(r.h, r.url) }) } }
   console.log(c.name, '·', sitemaps.length, 'mapas ·', detail.length, 'páginas de combos')
   console.log(c.name, '·', pages.length, 'páginas ·', store ? `${store.store} ${store.products.length} productos` : 'sin API de tienda')
-  if (pages.length || store) sites.push({ id: c.id, name: c.name, url: c.url, pages, store: store?.store || null, products: store?.products || [], sitemaps, detail })
+  if (pages.length || store) sites.push({ id: c.id, name: c.name, url: c.url, pages, store: store?.store || null, products: store?.products || [], sitemaps, detail, audit })
 }
 writeFileSync(`${OUT}/sites.json.gz`, gzipSync(JSON.stringify({ capturedAt: new Date().toISOString(), sites })))
 console.log(`\n${sites.length} sitios guardados en ${OUT}/sites.json.gz`)

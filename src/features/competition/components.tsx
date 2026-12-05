@@ -22,6 +22,8 @@ import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similar
 import { byNet, isSocialNet, metricsTxt, postKey, profilesFrom, SOCIAL_TXT, SOCIAL_V, uniquePosts } from './social'
 import { fmtFollowers } from './influencers'
 import { ProposalsCard } from './ProposalsCard'
+import { DiasporaCard } from './DiasporaCard'
+import { runDiasporaSerp } from './diaspora'
 import { researchMoreSources } from './adsTelegram'
 import { brandSummary } from './brandsite'
 import { dedupePending, pruneNonBusiness } from './discover'
@@ -212,6 +214,8 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   commitBrand(r.brandProfile, st.brand)
   if (!r.error) setComp({ lastWeb: { at: Date.now(), key } })
   commitCompetitors(competitors, st.competitors)
+  // lo que busca la diáspora en Google: ¿aparece el sitio de la marca? (una vez por semana)
+  if (!r.blocked && !B.over(6 * 60_000)) await runDiasporaSerp((x) => onStep?.(x, 79)).catch(() => {})
   // las redes sociales de la competencia (sus reels y publicaciones con más impacto), con las fichas ya guardadas
   if (!r.blocked) await runSocialResearch((x, p) => onStep?.(x || 'Redes sociales…', p == null ? undefined : 80 + p * 0.2)).catch(() => {})
   if (extra.needsUpdate) toast('Para leer la Biblioteca de anuncios, actualiza la extensión de Chrome a la versión 2.3.6 (Ajustes › Extensión).', 'extension')
@@ -659,6 +663,7 @@ export function CompReportsTab() {
   return (
     <div className="space-y-4">
     <ProposalsCard />
+    <DiasporaCard />
     <Card>
       <h3 className="mb-1 text-lg">Análisis de la competencia</h3>
       <p className="mb-3 text-sm text-text-2">El informe de cada análisis es el de su última actualización. «Evolución» compara todas sus actualizaciones. Para recoger información nueva, actualízalo en Competencia.</p>

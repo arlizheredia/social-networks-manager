@@ -22,6 +22,8 @@ export interface SiteAudit {
   /** Precios visibles en la portada. */
   prices: number
   platform: string; fonts: string[]; colors: string[]; words: number
+  /** Para el comprador de fuera (extensión 2.7.4+): otros idiomas, selector de moneda, monedas, prefijos de teléfono, compra sin registro y enlaces de inicio de sesión. */
+  dia?: { langs: string[]; en: boolean; currencySel: boolean; eur: boolean; usd: boolean; tel: string[]; guest: boolean; login: boolean }
 }
 
 /** La extensión mide los sitios desde la versión 2.3.7. */

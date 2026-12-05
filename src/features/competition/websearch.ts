@@ -12,6 +12,7 @@ import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
 import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, MAX_COMBOS, provOfCombo, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
 import { markRead, pagesSig, planFor, usePlanOff, withDiag, type DiagStep } from './plan'
+import { diaSignals } from './diaspora'
 import { applyDetails, readComboPage, detailTargets, fromSitemap, logCombos, rememberPages, SITEMAP_PATHS, urlKey } from './comboDetail'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
@@ -673,6 +674,7 @@ export async function researchOnWeb(opts: {
     const site = siteAuditOf(bPages, brandOrigins) || opts.brandProfile.site || null
     brandProfile = { ...mergeBrand(opts.brandProfile, { ...profile, ...(summary ? { summary } : {}) }), site, ...(bItems.length && !(opts.brandProfile.manual || []).includes('prices') ? { prices: bItems } : {}), combos: applyDetails(combosOf(bPages), opts.brandProfile.comboPages), sig, urls: brandOrigins.length ? brandOrigins : opts.brandProfile.urls,
       // sus cuentas en redes enlazadas desde su sitio (las indicadas a mano se conservan)
+      dia: diaSignals(bPages, site, [...new Set([...(opts.brandProfile.payments || []), ...(profile.payments || [])])], combosOf(bPages).length),
       socials: siteProfiles({ name: opts.brand, aliases: [], url: brandOrigins[0] || opts.brandProfile.urls?.[0] || '', socials: opts.brandProfile.socials || [] }, bPages.flatMap((p) => p.social || [])), evidence, analyzedAt: Date.now(), ...((({ logo }) => (logo ? { logo } : {}))(siteLogo({}, bPages) as { logo?: string })),
       pages: [...bPages.map((p) => ({ url: p.url, title: p.title, chars: p.text.length })), ...mentions.slice(0, 6).map((h) => ({ url: h.url, title: `${h.title} (mención)`, chars: h.snippet.length }))] }
   }
@@ -710,6 +712,8 @@ export async function researchOnWeb(opts: {
       // sus páginas de combos y sus combos (rehechos con lo leído; lo corregido a mano se respeta)
       catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), infoUrls: infoPagesOf(ps, c.infoUrls), ...siteLogo(c, ps),
       ...(man.has('combos') || !combosOf(ps).length ? {} : (() => { const cs = applyDetails(combosOf(ps), c.comboPages); return { combos: cs, comboLog: logCombos(c.comboLog, cs) } })()) }
+    // su sitio visto por el comprador de fuera (diáspora)
+    next[i] = { ...next[i], dia: diaSignals(ps, next[i].site, next[i].payments, (next[i].combos || []).length) }
     next[i] = withDiag(markRead(next[i], ['site']), siteDiag(next[i], raw.get('id:' + c.id), true))
     refreshed.push(c.name)
   })

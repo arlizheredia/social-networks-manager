@@ -314,6 +314,36 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
     { html: esc(r.title) + (r.url ? citeRef(r.url, r.title) : '') }, r.metrics || '—', r.lift != null ? `×${String(r.lift).replace('.', ',')}${r.lift >= 1.2 ? ' (funcionó: repetir)' : r.lift < 0.8 ? ' (por debajo: cambiar el enfoque)' : ''}` : 'sin datos aún'])))
   return H.join('\n')
 }
+/** El sitio de la marca visto por la diáspora: de dónde compran, qué le falta al sitio, textos, Google y Google Analytics. */
+function diasporaBody(m: CompModel) {
+  const D = m.diaspora
+  if (!D) return ''
+  const H: string[] = [`<p>Quien compra un combo suele vivir fuera de Cuba y decide en el sitio de ${esc(m.brand)}: si puede ver precios sin registrarse, pagar como en su país, confiar en que llegará y sentir que el sitio le habla a él. Esta sección mide el sitio con sus ojos, frente a la competencia.</p>`]
+  if (D.map.length) H.push('<p><b>De dónde compra la diáspora</b></p>', table(['País', 'Peso', 'De dónde sale el dato'], D.map.map((x) => [x.country, `${x.weight} %`,
+    [x.sources.analytics ? `Google Analytics (${Math.round(x.sources.analytics * 100)} % de las visitas de fuera)` : '', x.sources.competencia ? `${x.sources.competencia} competidor${x.sources.competencia === 1 ? '' : 'es'} vende${x.sources.competencia === 1 ? '' : 'n'} para ese país (moneda o pago)` : '', x.sources.influencers ? 'influencers de la diáspora' : '', x.sources.textos ? 'publicaciones y comentarios que lo nombran' : ''].filter(Boolean).join(' · ')])))
+  if (!D.brandRead) H.push(`<p class="muted">Aún no se ha medido el sitio de ${esc(m.brand)} para el comprador de fuera: indica tu sitio en Competencia › Tu marca y actualiza con búsqueda en Internet.</p>`)
+  else {
+    H.push(`<p><b>Puntuación para la diáspora:</b> ${esc(m.brand)} ${D.score.brand}/100 · mediana de la competencia ${D.score.median}/100.</p>`,
+      table(['Aspecto', m.brand, 'Mediana de la competencia', 'Lo hace mejor'], D.areas.map((a) => [a.area, String(a.brand), String(a.median), a.best ? { html: `<a href="${esc(a.best.url)}">${esc(a.best.name)}</a> (${a.best.score})` } : '—']), (i) => D.areas[i].brand < D.areas[i].median))
+    if (D.checklist.length) {
+      H.push(callout('<b>Lo primero que conviene cambiar</b>' + ulHtml(D.checklist.slice(0, 3).map((x) => `<b>${esc(x.label)}</b>: ${esc(x.action)}${x.examples.length ? ` <span class="muted">(lo hace${x.examples.length > 1 ? 'n' : ''} ${x.examples.map((e) => `<a href="${esc(e.url)}">${esc(e.name)}</a>`).join(', ')})</span>` : ''}`))))
+      H.push('<p><b>Todas las mejoras, por prioridad</b> <span class="muted">(impacto para la diáspora, peso de su país y esfuerzo)</span></p>', table(['Mejora', 'Impacto / esfuerzo', 'Para', 'En la competencia', 'Qué hacer'], D.checklist.map((x) => [
+        x.verify ? { html: `${esc(x.label)}<br><span class="muted">no se ve en las páginas leídas: compruébalo</span>` } : x.label, `${x.impact} / ${x.effort}`, x.country || 'todos', x.share ? { html: `${x.share} %${x.examples.length ? `<br>${x.examples.map((e) => `<a href="${esc(e.url)}">${esc(e.name)}</a>`).join(', ')}` : ''}` } : 'nadie', x.action])))
+    } else H.push('<p>El sitio cumple todo lo que se revisa para el comprador de fuera.</p>')
+  }
+  H.push('<p><b>Textos propuestos para el sitio</b></p>', `<p>Título principal: «${esc(D.texts.h1)}».${D.texts.banner ? `<br>Banner de la portada: «${esc(D.texts.banner)}».` : ''}</p>`,
+    '<p>Preguntas frecuentes para el comprador:</p>' + ulHtml(D.texts.faq.map((f) => `<b>${esc(f.q)}</b> ${esc(f.a)}`)))
+  if (D.serp?.rows.length) H.push(`<p><b>¿Te encuentra en Google?</b> <span class="muted">(búsquedas de la diáspora, ${new Date(D.serp.at).toLocaleDateString('es')})</span></p>`, table(['Búsqueda', m.brand, 'Competencia', 'Primeros resultados'], D.serp.rows.map((r) => [
+    `«${r.q}»`, r.brand ? `${r.brand}.º` : { html: '<span class="neg">no aparece</span>' }, r.rivals.length ? r.rivals.map((x) => `${x.name} (${x.pos}.º)`).join(', ') : '—', r.top.join(', ')])))
+  if (D.analytics) {
+    const A = D.analytics
+    H.push(`<p><b>Visitas de tu sitio por país (Google Analytics${A.latest.from ? `, ${A.latest.from} a ${A.latest.to}` : ''})</b></p>`, table(['País', 'Sesiones', '% del total', 'Conversión', A.prev ? 'Cambio frente a la importación anterior' : ''].filter(Boolean), A.byCountry.map((r) => [
+      r.country, r.sessions.toLocaleString('es'), `${r.share} %`, r.conv != null ? `${String(r.conv).replace('.', ',')} %` : '—', ...(A.prev ? [r.change != null ? `${r.change > 0 ? '+' : ''}${r.change} %` : 'nuevo'] : [])])))
+  } else H.push('<p class="muted">Para medir el interés real por país y el efecto de cada mejora, importa el informe de Google Analytics por país (Informes › Competencia › Mejoras del sitio para la diáspora).</p>')
+  if (D.tasks.done.length) H.push(`<p><b>Mejoras aplicadas en los últimos 90 días:</b> ${esc(join(D.tasks.done.map((t) => `${t.label} (${new Date(t.doneAt!).toLocaleDateString('es')})`)))}.${D.tasks.pending ? ` Quedan ${D.tasks.pending} pendientes.` : ''}</p>`)
+  return H.join('\n')
+}
+
 /** Influencers que colaboran con la competencia (si se detectan). */
 function collabsBody(m: CompModel) {
   const L = m.influencerCollabs || [], F = m.influence
@@ -413,6 +443,7 @@ export function compHtml(m: CompModel) {
     ['Dinámicas en redes sociales con más alcance', dynamicsBody(m)],
     ['Contenidos, ofertas y comunidad de cada competidor', byCompetitorBody(m)],
     ['Influencers y competencia', collabsBody(m)],
+    ['Tu sitio para la diáspora', diasporaBody(m)],
   ])
 
   // 5. dónde
