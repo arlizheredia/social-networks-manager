@@ -33,7 +33,7 @@ export const PAYMENTS: { name: string; re: RegExp; strong?: boolean }[] = [
   { name: 'Tarjeta', re: /\b(tarjetas?|stripe|tarjeta de credito|tarjeta de debito)\b/ },
   { name: 'Transferencia', re: /\b(transferencias?|transfermovil|enzona|bancaria)\b/ },
   { name: 'MLC', re: /\bmlc\b/ },
-  { name: 'Efectivo', re: /\b(efectivo|cash)\b/ },
+  { name: 'Efectivo', re: /\b(efectivo|cash)\b(?! ?(back|app)\b)/ },
   { name: 'Criptomonedas', re: /\b(bitcoin|usdt|cripto|criptomonedas?|binance)\b/ },
   // moneda en que se cobra («Los pagos se podrán realizar en Dólares USD»)
   { name: 'Pago en USD', re: /(pag(o|os|ar|a|an|ue)|moneda|cobr(o|a|amos)|abon(o|a|ar))\b[^.\n]{0,80}\b(dolares?|usd|us\$)|\b(dolares?|usd)\b[^.\n]{0,40}\b(pago|pagos|moneda|se acepta|aceptamos)/ },
@@ -51,7 +51,12 @@ export const PROVINCE_ALIASES: Record<Province, string[]> = {
   Guantánamo: ['guantanamo', 'gtmo'],
 }
 
-export const paymentsIn = (text: string) => { const t = normL(text); return PAYMENTS.filter((p) => p.re.test(t)).map((p) => p.name) }
+/**
+ * Selectores de moneda y de país de las tiendas («Moneda $ USD € EUR £ GBP», «Está a punto de cambiar a…, una moneda
+ * distinta a la sugerida»): dicen en qué moneda se muestran los precios, no cómo se paga.
+ */
+const CURRENCY_UI = /(moneda|currency)[\s:$€£]*(usd|eur|gbp|cad|mxn)([\s$€£]+(usd|eur|gbp|cad|mxn)\b)+|cambiar a[^.\n]{0,40}moneda distinta[^.\n]*/g
+export const paymentsIn = (text: string) => { const t = normL(text).replace(CURRENCY_UI, ' '); return PAYMENTS.filter((p) => p.re.test(t)).map((p) => p.name) }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Municipio o provincia del oriente nombrado en el texto, con su provincia. Evita «Colombia» o «Mella» sueltos sin contexto de entrega. */
@@ -127,8 +132,14 @@ export function pricedItems(text: string): { product: string; price: number; cur
  * un recargo o una explicación de envío («se aplica un 30 % de arancel», «el costo extra por la entrega»).
  */
 const PRODUCT_WORD = /\b(combos?|paquetes?|kit|jabas?|canastas?|modulos?|cajas?|despensa|pollo|cerdo|res|carne|picadillo|jamon|salchichas?|pescado|huevos?|arroz|frijol(es)?|azucar|aceite|cafe|leche|pasta|espaguetis?|harina|galletas?|queso|viandas?|refrescos?|cerveza|detergente|jabon|aseo)\b/
-const NOT_PRODUCT = /\b(arancel|impuestos?|tarifa|costo|costos|envio|envios|entrega|aduana|descuento|valor|equivalente|aplica|provincias|estimado|domicilio|express|recargo|cargo|miscelaneas|televisor|abonar|destinatario|remision|oscila|varia|asignado)\b/
-export const isProductName = (t: string) => { const n = normL(t); return PRODUCT_WORD.test(n) && !NOT_PRODUCT.test(n) && n.split(' ').length <= 12 }
+const NOT_PRODUCT = /\b(exento|minimo|requerido|limite|pesa|salen|unos|arancel|impuestos?|tarifa|costo|costos|envio|envios|entrega|aduana|descuento|valor|equivalente|aplica|provincias|estimado|domicilio|express|recargo|cargo|miscelaneas|televisor|abonar|destinatario|remision|oscila|varia|asignado)\b/
+export const isProductName = (t: string) => {
+  const n = normL(t), s = String(t || '').trim()
+  // trozos de una frase: empieza por un signo o una minúscula, lleva otro precio, asteriscos o un paréntesis sin cerrar,
+  // o es un enlace («Ver combos»)
+  if (!/^(?:(?:el|la|los|las|un|una|del?)\s+)?[\p{Lu}\d]/u.test(s) || /[$€*]/.test(s) || (s.match(/\(/g) || []).length !== (s.match(/\)/g) || []).length || /^ver\b/.test(n)) return false
+  return PRODUCT_WORD.test(n) && !NOT_PRODUCT.test(n) && n.split(' ').length <= 12
+}
 
 /** Calificación de reseñas en el texto: «4.3/5», «4,3 de 5 estrellas», «TrustScore 4.3», «★ 4.5». */
 export function ratingIn(text: string): number | null {

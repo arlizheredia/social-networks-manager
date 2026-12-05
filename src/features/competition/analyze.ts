@@ -17,7 +17,7 @@ import { aiAuto, generate } from '@/features/ai/engine'
 import { deliveryHoursIn, isProductName, MUNICIPALITIES, PAYMENTS, paymentsIn, placesIn, pricesIn, PROVINCES, type Province } from './data'
 import { fullCompetitor, useCompetition, type BrandProfile, type Competitor } from './store'
 import { upcomingEvents, fmtDay } from './calendar'
-import { buildSocialStudy, isOnTopic, engagementOf, engagementTxt, DYN_TXT, influencerCollabs, type InfluencerCollab, type SocialStudy } from './social'
+import { buildSocialStudy, isOnTopic, ownPosts, engagementOf, engagementTxt, DYN_TXT, influencerCollabs, type InfluencerCollab, type SocialStudy } from './social'
 import { useInfluencers } from './influencers'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
@@ -261,7 +261,7 @@ export async function buildCompetitionModel(opts: {
     if (checkAI(c.model, { min: 12, topic: COMMERCE_TOPIC })) B.push(`Propuesta: ${c.model.replace(/[.\s]+$/, '')}.`)
     if (c.rating != null || c.reputation) B.push(`Reputación: ${c.rating != null ? `${c.rating}/5` : ''}${c.rating != null && c.reputation ? ' · ' : ''}${c.reputation.replace(/\.$/, '')}.`)
     if (ms.length) B.push(`En los comentarios: ${ms.length} ${ms.length === 1 ? 'mención' : 'menciones'}${favor ? `, ${favor} a su favor frente a ${brand}` : ''}.`)
-    if (c.prices.length) B.push(`Precios publicados: ${c.prices.slice(0, 3).map((p) => `${p.product} ${p.price} ${p.currency}`).join('; ')}.`)
+    if (c.prices.some((p) => isProductName(p.product))) B.push(`Precios publicados: ${c.prices.filter((p) => isProductName(p.product)).slice(0, 3).map((p) => `${p.product} ${p.price} ${p.currency}`).join('; ')}.`)
     // publicidad activa: invierte en captar clientes ahora mismo
     if (c.ads?.active) { score += Math.min(3, Math.ceil(c.ads.active / 3)); B.push(`Publicidad activa: ${c.ads.active} ${c.ads.active === 1 ? 'anuncio' : 'anuncios'} en Facebook e Instagram${c.ads.since ? ` (desde el ${c.ads.since})` : ''}.`) }
     if (c.telegram) B.push(`Canal de Telegram: ${c.telegram.title}${c.telegram.combos ? ` (${c.telegram.combos} combos publicados)` : ''}.`)
@@ -501,17 +501,21 @@ export async function buildCompetitionModel(opts: {
   const regional = buildRegionalContent({ ...stratIn, fieldDigital })
   // redes sociales: solo las publicaciones leídas de las cuentas de cada competidor (no las de tus seguimientos de
   // comentarios, que pueden ser de otras páginas); la comunidad sale de los comentarios en sus páginas
+  // (sin las publicaciones de cuentas que el usuario descartó en la ficha del competidor)
+  const rejectedAcc = new Set(useCompetition.getState().competitors.flatMap((c) => c.socialsRejected || []))
+  // (sin las de cuentas descartadas ni las que no son suyas: reels recomendados, páginas sin contenido)
+  const allPosts = ownPosts((useCompetition.getState().socialPosts?.posts || []).filter((p) => !p.account || !rejectedAcc.has(p.account)), useCompetition.getState().competitors)
   const socialStudy = buildSocialStudy({
     brand, comps: [...comps, ...pendingWeb], comments: everyone as (Comment & { _postAuthor?: string })[],
-    posts: (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil'),
+    posts: allPosts.filter((p) => p.source === 'perfil'),
   })
   if (socialStudy && useCompetition.getState().socialPosts?.error) socialStudy.error = useCompetition.getState().socialPosts!.error
   socialStudy?.recs.slice(0, 2).forEach((r) => { if (!R.includes(r)) R.push(r) })
-  const collabs = influencerCollabs([...comps, ...pendingWeb], useInfluencers.getState().list, useCompetition.getState().socialPosts?.posts || [])
+  const collabs = influencerCollabs([...comps, ...pendingWeb], useInfluencers.getState().list, allPosts)
   if (collabs.length) R.push(`Antes de contactar a influencers, revisar con quién colaboran: ${collabs.length === 1 ? 'uno ya trabaja' : `${collabs.length} ya trabajan`} con la competencia (${[...new Set(collabs.map((x) => x.competitor))].slice(0, 3).join(', ')}); buscar perfiles sin vínculo o con exclusividad para ${brand}.`)
   // fechas y eventos próximos (60 días): ideas acordes al momento y lo que ya publica el sector sobre esas fechas
   // (solo las del enfoque de la marca: combos, comida, ayuda familiar y envíos)
-  const sectorPosts = (useCompetition.getState().socialPosts?.posts || []).filter((p) => p.source === 'perfil' && isOnTopic(p.text))
+  const sectorPosts = allPosts.filter((p) => p.source === 'perfil' && isOnTopic(p.text))
   const seasonal = upcomingEvents(Date.now(), 60, bp.deliveryHours, brand).map((e) => ({
     name: e.name, date: e.date, daysLeft: e.daysLeft, orderBy: e.orderBy, startAt: e.startAt, dynamics: e.dynamics.map((k) => DYN_TXT[k]), ideas: e.ideas,
     examples: sectorPosts.filter((p) => e.words.test(normL(p.text))).sort((a, b) => engagementOf(b) - engagementOf(a)).slice(0, 3)

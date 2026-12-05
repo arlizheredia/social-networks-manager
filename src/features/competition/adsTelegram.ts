@@ -12,7 +12,8 @@ import { normL } from '@/features/comments/text'
 import { extractCombos } from './combos'
 import { pricedItems, type Province } from './data'
 import { isBusinessName, keyOf } from './discover'
-import { newCompetitor, type AdsInfo, type Competitor, type PriceRef, type TelegramInfo } from './store'
+import { isDue, markRead, planFor, usePlanOff, withDiag } from './plan'
+import { newCompetitor, useCompetition, type AdsInfo, type Competitor, type PriceRef, type TelegramInfo } from './store'
 import type { SearchHit } from './websearch'
 
 /* ---------- Biblioteca de anuncios ---------- */
@@ -107,7 +108,13 @@ export async function researchMoreSources(opts: {
   const isBrand = (n: string) => { const k = keyOf(n).replace(/ /g, ''); return opts.brandKeys.some((b) => k.includes(b.replace(/[^a-z0-9]/g, ''))) }
   const ignored = new Set(opts.ignored.map(keyOf))
   const known = opts.competitors.filter((c) => c.status !== 'pendiente')
-  const top = [...known].sort((a, b) => (b.mentions || 0) - (a.mentions || 0)).slice(0, 6)
+  // plan: anuncios de los que les toca (cada 4 días); Telegram de los que les toca (cada semana)
+  const adsDue = planFor(known, 'ads', 6)
+  const tgDue = new Set(known.filter((c) => isDue(c, 'telegram')).map((c) => c.id))
+  // búsquedas ya hechas esta semana (no se repiten salvo en modo pruebas)
+  const done = useCompetition.getState().webQueries || {}
+  const fresh = (q: string, days = 7) => !usePlanOff.getState().off && !!done[q] && Date.now() - done[q] < days * 864e5
+  const ran: string[] = []
   let comps = opts.competitors.map((c) => ({ ...c }))
   const byKey = (n: string) => comps.find((c) => [c.name, ...c.aliases].some((x) => keyOf(x) === keyOf(n)))
   const addNew = (name: string, extra: Partial<Competitor>) => {
@@ -120,35 +127,47 @@ export async function researchMoreSources(opts: {
   /* 1) canales de Telegram: los que ya figuran en las fichas y los que encuentre Google */
   const channels = new Map<string, string | null>() // canal → id del competidor (null = sin asignar)
   if (opts.telegram) {
-    comps.forEach((c) => [c.url, ...(c.refUrls || [])].forEach((u) => { const ch = u && tgChannel(u); if (ch) channels.set(ch.toLowerCase(), c.id) }))
+    // canales de las fichas: solo de quien le toca releerlo
+    const known_ = new Set<string>()
+    comps.forEach((c) => [c.url, c.telegram?.url, ...(c.refUrls || [])].forEach((u) => { const ch = u && tgChannel(u); if (!ch) return; known_.add(ch.toLowerCase()); if (tgDue.has(c.id)) channels.set(ch.toLowerCase(), c.id) }))
+    const hasChannel = new Set(comps.filter((c) => [c.url, c.telegram?.url, ...(c.refUrls || [])].some((u) => u && tgChannel(u))).map((c) => c.id))
     const provs = opts.provinces.slice(0, 3).join(' OR ')
-    const queries = [`site:t.me combos a domicilio ${provs}`, ...top.slice(0, 3).map((c) => `"${c.name}" telegram`)]
-    step('Buscando canales de Telegram…', 3)
-    try {
-      const r = await publisherCommandRetry('search', { queries, parallel: 1, delay: [2500, 5000] }, 6 * 60_000)
-      ;((r.results as SearchHit[]) || []).forEach((h) => {
-        const ch = tgChannel(h.url)
-        if (!ch || channels.has(ch.toLowerCase())) return
-        const forComp = top.find((c) => h.query.includes(`"${c.name}"`) && normL(h.title + ' ' + h.snippet).includes(normL(c.name).split(' ')[0]))
-        channels.set(ch.toLowerCase(), forComp?.id ?? null)
-      })
-    } catch { /* sin Google: solo los canales de las fichas */ }
+    // búsqueda general de canales y por nombre solo de quien le toca y aún no tiene canal; ninguna repetida en la semana
+    const look = known.filter((c) => tgDue.has(c.id) && !hasChannel.has(c.id)).sort((a, b) => (b.mentions || 0) - (a.mentions || 0))
+    const queries = [`site:t.me combos a domicilio ${provs}`, ...look.map((c) => `"${c.name}" telegram`)].filter((q) => !fresh(q)).slice(0, 4)
+    if (queries.length) {
+      step('Buscando canales de Telegram…', 3)
+      try {
+        const r = await publisherCommandRetry('search', { queries, parallel: 1, delay: [2500, 5000] }, 6 * 60_000)
+        const hits = (r.results as SearchHit[]) || []
+        if (r.ok) ran.push(...queries)
+        hits.forEach((h) => {
+          const ch = tgChannel(h.url)
+          if (!ch || channels.has(ch.toLowerCase()) || known_.has(ch.toLowerCase())) return
+          const forComp = look.find((c) => h.query.includes(`"${c.name}"`) && normL(h.title + ' ' + h.snippet).includes(normL(c.name).split(' ')[0]))
+          channels.set(ch.toLowerCase(), forComp?.id ?? null)
+        })
+      } catch { /* sin Google: solo los canales de las fichas */ }
+    }
   }
 
   /* 2) lectura: anuncios de cada competidor conocido + búsqueda de anunciantes de combos; canales de Telegram */
   const sites: { key: string; urls: string[]; per: number; render?: 'force' | boolean; wait?: number }[] = []
   if (opts.adLibrary) {
-    top.forEach((c) => sites.push({ key: 'ads:' + c.id, urls: [adLibraryUrl(c.name)], per: 1, render: 'force', wait: 5000 }))
-    sites.push({ key: 'ads:*', urls: [adLibraryUrl(`combos ${opts.provinces[0] || 'Cuba'} domicilio`)], per: 1, render: 'force', wait: 5000 })
+    adsDue.forEach((c) => sites.push({ key: 'ads:' + c.id, urls: [adLibraryUrl(c.name)], per: 1, render: 'force', wait: 5000 }))
+    // anunciantes nuevos de combos: una vez cada 4 días
+    const adQ = `ads:combos ${opts.provinces[0] || 'Cuba'} domicilio`
+    if (!fresh(adQ, 4)) { sites.push({ key: 'ads:*', urls: [adLibraryUrl(adQ.slice(4))], per: 1, render: 'force', wait: 5000 }); ran.push(adQ) }
   }
+  const saveRan = () => { if (ran.length) useCompetition.setState((s) => ({ webQueries: { ...(s.webQueries || {}), ...Object.fromEntries(ran.map((q) => [q, Date.now()])) } })) }
   ;[...channels.keys()].slice(0, 10).forEach((ch) => sites.push({ key: 'tg:' + ch, urls: [tgUrl(ch)], per: 1 }))
-  if (!sites.length) return out
+  if (!sites.length) { saveRan(); return out }
   step(`Leyendo ${sites.length} página${sites.length === 1 ? '' : 's'} (anuncios y Telegram)…`, 10)
   let readN = 0
   const off = onPublisherProgress((t) => { if (/^Leyendo /.test(t)) { readN++; step(t.replace(/^Leyendo ads:.*/, 'Leyendo la Biblioteca de anuncios…').replace(/^Leyendo tg:/, 'Leyendo el canal de Telegram '), 10 + Math.min(80, (80 * readN) / sites.length)) } })
   let rs: Awaited<ReturnType<typeof publisherCommand>>
   try { rs = await publisherCommandRetry('sites', { sites, perSite: 1 }, 10 * 60_000) } finally { off() }
-  if (!rs.ok) { out.error = String(rs.error || 'No se pudieron leer los anuncios ni Telegram.'); return out }
+  if (!rs.ok) { out.error = String(rs.error || 'No se pudieron leer los anuncios ni Telegram.'); saveRan(); return out }
   const pages = new Map(((rs.sites as { key: string; pages: { title: string; text: string; url: string }[] }[]) || []).map((x) => [x.key, x.pages[0]]))
 
   // anuncios
@@ -163,12 +182,16 @@ export async function researchMoreSources(opts: {
       names.forEach((n) => { const mine = ads.filter((a) => a.page === n); const c = byKey(n) || addNew(n, {}); if (c) Object.assign(c, { ads: adsInfo(mine, adLibraryUrl(n)) }) })
       continue
     }
-    const c = comps.find((x) => 'ads:' + x.id === key)
-    if (!c) continue
+    const i = comps.findIndex((x) => 'ads:' + x.id === key)
+    if (i < 0) continue
+    const c = comps[i]
     const mine = adsOf(ads, c)
     c.ads = adsInfo(mine, adLibraryUrl(c.name))
     out.ads += mine.length
+    comps[i] = withDiag(markRead(c, ['ads']), [{ key: 'ads', status: mine.length ? 'ok' : 'vacio', note: mine.length ? `${mine.length} anuncio${mine.length === 1 ? '' : 's'} activo${mine.length === 1 ? '' : 's'}` : 'Sin anuncios activos a su nombre' }])
   }
+  // anuncios que no se pudieron leer: se reintentan en la siguiente actualización
+  adsDue.forEach((d) => { if (pages.get('ads:' + d.id)) return; const i = comps.findIndex((x) => x.id === d.id); if (i >= 0) comps[i] = withDiag(comps[i], [{ key: 'ads', status: 'error', note: 'No se pudo leer la Biblioteca de anuncios' }]) })
   if (opts.adLibrary && pages.size && !adPagesRead && [...pages.keys()].some((k) => k.startsWith('ads:'))) out.needsUpdate = !/^2\.3\.[6-9]|^2\.[4-9]|^[3-9]/.test(String(useExtension.getState().publisher || ''))
 
   // Telegram
@@ -182,8 +205,13 @@ export async function researchMoreSources(opts: {
     c.telegram = tg
     if (!(c.manual || []).includes('prices') && tg.prices.length && !c.prices.length) c.prices = tg.prices
     if (combosList.length) c.combos = [...(c.combos || []).filter((x) => !String(x.url || '').includes('t.me/')), ...combosList].slice(0, 30)
+    const i = comps.indexOf(c)
+    comps[i] = withDiag(markRead(c, ['telegram']), [{ key: 'telegram', status: 'ok', note: `t.me/${ch}${tg.combos ? ` · ${tg.combos} combo${tg.combos === 1 ? '' : 's'}` : ''}` }])
     out.channels++
   }
+  // a quien le tocaba Telegram y no tiene canal: se anota la búsqueda para no repetirla hasta la semana que viene
+  if (opts.telegram) comps = comps.map((c) => tgDue.has(c.id) && !(c.reads?.telegram && Date.now() - c.reads.telegram < 60_000) && ![...channels.values()].includes(c.id) ? withDiag(markRead(c, ['telegram']), [{ key: 'telegram', status: 'vacio', note: 'Sin canal de Telegram encontrado' }]) : c)
+  saveRan()
   out.competitors = comps
   step('', 100)
   return out

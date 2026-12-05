@@ -166,7 +166,7 @@ export const useRecreating = create<Record<string, boolean>>(() => ({}))
 /** Huella de los datos con que se recrea: fichas de competidores, descartados, marca y redes leídas. */
 export function recreateSig() {
   const st = useCompetition.getState()
-  const comps = (st.competitors || []).map((c) => [c.id, c.name, c.status, (c.provinces || []).join(','), (c.payments || []).length, c.deliveryHours || 0, c.combos?.length || 0, (c.prices || []).length, (c.socials || []).length, c.url || ''].join('|')).sort()
+  const comps = (st.competitors || []).map((c) => [c.id, c.name, c.status, (c.provinces || []).join(','), (c.payments || []).length, c.deliveryHours || 0, c.combos?.length || 0, (c.prices || []).length, (c.socials || []).length, (c.socialsRejected || []).length, c.url || ''].join('|')).sort()
   return JSON.stringify([REPORT_V, comps, (st.ignored || []).slice().sort(), st.brand?.analyzedAt || 0, (st.brand?.manual || []).length, st.socialPosts?.at || 0, st.socialPosts?.posts.length || 0])
 }
 /**

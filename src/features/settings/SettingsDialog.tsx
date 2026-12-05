@@ -12,6 +12,7 @@ import { chooseFolder, folderStatus, folderSupported, forgetFolder, listSnapshot
 import { restoreTracking, useTR } from '@/features/comments/tracking'
 import { restoreCompetitor, useCompetition } from '@/features/competition/store'
 import { restoreInfluencer, useInfluencers } from '@/features/competition/influencers'
+import { setPlanOff, usePlanOff } from '@/features/competition/plan'
 
 type Tab = 'general' | 'ia' | 'extension' | 'publicar' | 'comentarios' | 'datos'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -145,6 +146,9 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
                 <Toggle label="Notificaciones del sistema" checked={st.sysNotify} onChange={(v) => { updateSettings({ sysNotify: v }); if (v && 'Notification' in window) Notification.requestPermission() }} />
               </Row>
               <Row title="Sonido al terminar la pausa"><Toggle label="Sonido al terminar la pausa" checked={st.sound} onChange={(v) => updateSettings({ sound: v })} /></Row>
+              <Row title="Modo pruebas en Competencia" sub="Cada búsqueda en Internet vuelve a leer todo de todos los competidores, sin esperar a que les toque y sin tiempo máximo. Para probar cambios seguidos; tarda más. Solo en este equipo.">
+                <PlanOffToggle />
+              </Row>
               <h3 className="mt-5 mb-1 text-base">Informes</h3>
               <p className="mb-2 text-xs text-text-2">Se usan en todos los informes (comentarios y difusión en grupos), que se exportan en hoja Carta con Arial a 12 pt.</p>
               <Row title="Cliente o marca"><input className="h-10 w-64 rounded-xl border border-outline bg-surface px-3" value={prefs.report.client} onChange={(e) => setPrefs({ report: { ...prefs.report, client: e.target.value } })} /></Row>
@@ -238,4 +242,10 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
       </div>
     </Dialog>
   )
+}
+
+/** Interruptor del modo pruebas de Competencia (se guarda en este navegador). */
+function PlanOffToggle() {
+  const off = usePlanOff((s) => s.off)
+  return <Toggle label="Modo pruebas en Competencia" checked={off} onChange={setPlanOff} />
 }

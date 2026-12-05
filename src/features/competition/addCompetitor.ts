@@ -43,8 +43,26 @@ export function addCompetitor(name: string, link = ''): { competitor: Competitor
   return { competitor: c, existed: false }
 }
 
+/**
+ * «Completar ahora» (diagnóstico de la ficha): busca de nuevo al competidor (su nombre, su sitio, el catálogo de su
+ * tienda y, si falta algo, dentro de su sitio) y lee sus redes y sus últimas publicaciones. Devuelve la ficha nueva.
+ */
+export async function completeNow(id: string) {
+  await fill(id, { quiet: true })
+  if (!useCompetition.getState().competitors.some((x) => x.id === id) || !useExtension.getState().publisher) return useCompetition.getState().competitors.find((x) => x.id === id)
+  setFilling(id, 'Leyendo sus redes sociales…')
+  try {
+    const { runSocialResearch } = await import('./components')
+    await runSocialResearch((step, p) => setFilling(id, `${step || 'Redes sociales…'}${p != null ? ` ${Math.round(p)} %` : ''}`), [id])
+  } catch (e) { toast(`No se pudieron leer sus redes: ${(e as Error).message}`) }
+  finally { setFilling(id, null) }
+  const c = useCompetition.getState().competitors.find((x) => x.id === id)
+  if (c) toast(`Ficha de «${c.name}» revisada: mira el diagnóstico para ver qué se leyó y qué sigue faltando.`, 'fact_check')
+  return c
+}
+
 /** Busca al competidor en Internet y rellena su ficha (lo que el usuario haya corregido no se toca). */
-export async function fill(id: string) {
+export async function fill(id: string, opts: { quiet?: boolean } = {}) {
   const c0 = useCompetition.getState().competitors.find((x) => x.id === id)
   if (!c0) return
   if (!useExtension.getState().publisher) { toast(`Ficha de «${c0.name}» creada. Para rellenarla sola desde Internet, instala la extensión de Chrome (Ajustes › Extensión).`, 'extension'); return }
@@ -58,6 +76,7 @@ export async function fill(id: string) {
     const next = { ...r.competitor, ...Object.fromEntries([...man].map((k) => [k, (cur as unknown as Record<string, unknown>)[k]])), status: cur.status } as Competitor
     upsertCompetitor(next)
     const got = [next.url && 'sitio', next.provinces.length && 'provincias', next.payments.length && 'pagos', next.deliveryHours && 'plazo de entrega', (next.combos?.length || next.prices.length) && 'combos y precios', next.socials?.length && 'redes sociales'].filter(Boolean)
+    if (opts.quiet) return
     toast(r.error && !r.hits && !r.pages ? `No se encontró información de «${next.name}»: ${r.error} Puedes completar su ficha a mano.`
       : `Ficha de «${next.name}» completada${got.length ? `: ${got.join(', ')}` : ''}. Sus redes se leerán en la próxima actualización del análisis.`, 'storefront')
   } catch (e) { toast(`No se pudo completar la ficha de «${c0.name}»: ${(e as Error).message}`) }

@@ -1,4 +1,5 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
+import type { DiagStep, ReadKind } from './plan'
 import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
 import type { SocialNet, SocialPost, SocialProfile } from './social'
@@ -69,6 +70,13 @@ export interface Competitor {
   combosProbedAt?: number
   /** Páginas de su sitio con preguntas frecuentes o formas de pago (pagos, monedas, envíos): se leen siempre. */
   infoUrls?: string[]
+  /** Cuándo se hizo cada lectura del plan (sitio, búsqueda por su nombre, búsqueda dentro de su sitio, redes). */
+  reads?: Partial<Record<ReadKind, number>>
+  /** Huella de las páginas leídas de su sitio en la última lectura y cuántas lecturas seguidas salió igual (sin cambios). */
+  siteSig?: string
+  siteSame?: number
+  /** Qué se intentó en las últimas actualizaciones y qué salió (se muestra en su ficha). */
+  diag?: DiagStep[]
   /** Cuándo se buscaron sus redes en su sitio (iconos y enlaces de la portada). */
   socialSiteAt?: number
   /** Cuándo se intentaron leer sus redes por última vez (para repartir los turnos entre competidores). */
@@ -192,6 +200,14 @@ export function upsertCompetitor(c0: Competitor) {
   const c = { ...c0, name: cleanName(c0.name) || c0.name.trim(), aliases: cleanAliases(c0.aliases || [], c0.name) }
   setComp((s) => ({ competitors: s.competitors.some((x) => x.id === c.id) ? s.competitors.map((x) => (x.id === c.id ? c : x)) : [...s.competitors, c] }))
 }
+/** El usuario confirma una cuenta encontrada en Google: es la del competidor. */
+export function confirmSocial(id: string, url: string) {
+  setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, socials: (c.socials || []).map((p) => (p.url === url ? { ...p, confirmed: true } : p)) } : c)) }))
+}
+/** El usuario descarta una cuenta: no es la del competidor; no se vuelve a asociar y sus publicaciones dejan de contar. */
+export function rejectSocial(id: string, url: string) {
+  setComp((s) => ({ competitors: s.competitors.map((c) => (c.id === id ? { ...c, socials: (c.socials || []).filter((p) => p.url !== url), socialsRejected: [...new Set([...(c.socialsRejected || []), url])].slice(-30) } : c)) }))
+}
 /** Elimina una ficha (si se vuelve a encontrar en una búsqueda, se crea de nuevo). */
 /** Lleva fichas a la papelera (no se borran: se pueden restaurar). */
 const toTrash = (s: CompState, items: Competitor[], why: string) => [...items.map((item) => ({ item, at: Date.now(), why })), ...(s.trash || []).filter((t) => !items.some((x) => x.id === t.item.id))].slice(0, 2000)
@@ -240,7 +256,11 @@ export function commitCompetitors(list: Competitor[], base: Competitor[]) {
         const u = cur.get(c.id)
         if (!u) return c
         const man = u.manual || []
-        return { ...c, ...Object.fromEntries(man.map((k) => [k, (u as unknown as Record<string, unknown>)[k]])), manual: man, status: u.status === 'confirmado' || c.status === 'confirmado' ? 'confirmado' as const : c.status, verifiedAt: u.verifiedAt ?? c.verifiedAt }
+        // cuentas que el usuario confirmó o descartó mientras se buscaba
+        const rej = [...new Set([...(c.socialsRejected || []), ...(u.socialsRejected || [])])].slice(-30)
+        const okd = new Set((u.socials || []).filter((p) => p.confirmed !== false).map((p) => p.url))
+        const socials = c.socials && (c.socials.filter((p) => !rej.includes(p.url)).map((p) => (p.confirmed === false && okd.has(p.url) ? { ...p, confirmed: true } : p)))
+        return { ...c, ...(socials ? { socials } : {}), ...(rej.length ? { socialsRejected: rej } : {}), ...Object.fromEntries(man.map((k) => [k, (u as unknown as Record<string, unknown>)[k]])), manual: man, status: u.status === 'confirmado' || c.status === 'confirmado' ? 'confirmado' as const : c.status, verifiedAt: u.verifiedAt ?? c.verifiedAt }
       })
     s.competitors.forEach((c) => { if (!baseIds.has(c.id) && !out.some((x) => x.id === c.id)) out.push(c) }) // creada durante el proceso
     // un competidor que había y no viene en el resultado (y no se unió a otro, cuyo nombre pasa a ser uno de sus

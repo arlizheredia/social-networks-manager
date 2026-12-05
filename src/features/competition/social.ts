@@ -48,9 +48,15 @@ export interface SocialPost {
   postedAt?: number | null
   /** De un negocio parecido que solo está en redes (referente del sector, sin ficha de competidor). */
   referent?: boolean
+  /** Cuenta en la que se leyó (para ocultarla si el usuario descarta esa cuenta). */
+  account?: string
 }
 /** Perfil social de un competidor. */
-export interface SocialProfile { network: SocialNet; url: string; handle: string; followers: number | null; bio?: string; at?: number }
+export interface SocialProfile { network: SocialNet; url: string; handle: string; followers: number | null; bio?: string; at?: number
+  /** De dónde salió: enlazada desde su sitio, indicada por el usuario o encontrada en Google (sin dato: de antes, se da por buena). */
+  source?: 'sitio' | 'usuario' | 'google'
+  /** false: encontrada en Google, falta que el usuario la confirme (se lee igual, pero se marca «por confirmar»). */
+  confirmed?: boolean }
 
 /* ---------- Dinámicas ---------- */
 export type DynamicKey = 'sorteo' | 'oferta' | 'testimonio' | 'video' | 'directo' | 'pregunta' | 'fecha' | 'familia' | 'informativo' | 'novedad' | 'humor'
@@ -189,7 +195,14 @@ export function profileLink(url: string): { network: SocialNet; handle: string; 
 /** Perfiles de un competidor a partir de enlaces (de su sitio o de su ficha), uno por red. */
 export function profilesFrom(urls: string[], prev: SocialProfile[] = []): SocialProfile[] {
   const out = prev.filter((p) => isSocialNet(p.network))
-  urls.forEach((u) => { const p = profileLink(u); if (p && !out.some((x) => x.network === p.network)) out.push({ ...p, followers: null }) })
+  urls.forEach((u) => {
+    const p = profileLink(u)
+    if (!p) return
+    // la indicada por el usuario sustituye a una encontrada en Google sin confirmar
+    const i = out.findIndex((x) => x.network === p.network)
+    if (i < 0) out.push({ ...p, followers: null, source: 'usuario', confirmed: true })
+    else if (out[i].url === p.url || out[i].confirmed === false) out[i] = { ...out[i], ...p, source: 'usuario', confirmed: true, followers: out[i].url === p.url ? out[i].followers : null }
+  })
   return out.slice(0, 5)
 }
 
@@ -201,10 +214,14 @@ export function siteProfiles(c: Pick<Competitor, 'name' | 'aliases' | 'url' | 's
   const out = (c.socials || []).filter((p) => isSocialNet(p.network))
   const found = [...new Map(urls.map(profileLink).filter((p): p is NonNullable<typeof p> => !!p && isSocialNet(p.network) && !(c.socialsRejected || []).includes(p.url)).map((p) => [p.url.toLowerCase(), p])).values()]
   ;(['facebook', 'instagram', 'tiktok'] as const).forEach((net) => {
-    if (out.some((p) => p.network === net)) return
     const l = found.filter((p) => p.network === net)
     const best = l.find((p) => accountMatches(c, p.handle)) || (l.length === 1 ? l[0] : undefined)
-    if (best) out.push({ ...best, followers: null })
+    if (!best) return
+    // la que enlaza su propio sitio queda confirmada; sustituye a la encontrada en Google sin confirmar
+    const i = out.findIndex((p) => p.network === net)
+    if (i < 0) out.push({ ...best, followers: null, source: 'sitio', confirmed: true })
+    else if (out[i].url.toLowerCase() === best.url.toLowerCase()) out[i] = { ...out[i], source: out[i].source === 'usuario' ? 'usuario' : 'sitio', confirmed: true }
+    else if (out[i].confirmed === false) out[i] = { ...best, followers: null, source: 'sitio', confirmed: true }
   })
   return out
 }
@@ -285,6 +302,32 @@ export function postsFromTracking(posts: Post[], items: Map<string, TrackItem>, 
     const text = [p.title, p.name].filter(Boolean).join(' · ')
     const who = comps.find((c) => [c.name, ...c.aliases].some((n) => sameName(n, p.author || '')))?.name || (sameName(brand, p.author || '') ? brand : p.author || 'Sin autor')
     return { url: p.url, network: NET_OF[p.platform], who, text: text.slice(0, 240), dynamics: dynamicsOf(text, p.url), reactions: null, comments, shares: null, views: null, reach: 2 * comments, source: 'seguimiento' as const, at: now }
+  })
+}
+
+/**
+ * Publicaciones leídas en las cuentas de la competencia que no son suyas: la misma publicación (su texto) aparece en
+ * varios competidores (la sección de reels muestra también reels recomendados de otras cuentas), direcciones sin
+ * publicación concreta («…/reel/?s=tab»), páginas sin contenido («(1) Facebook») y la descripción de la página
+ * («Esencial Pack. 8892 seguidores · 253 personas están hablando de esto»).
+ */
+export function ownPosts<T extends Pick<SocialPost, 'url' | 'who' | 'text' | 'source'>>(posts: T[], comps: Pick<Competitor, 'name' | 'socials'>[] = []): T[] {
+  // sus cuentas de Facebook: una publicación en «facebook.com/<otra cuenta>/posts/…» no es suya
+  const fb = new Map(comps.map((c) => [normL(c.name), (c.socials || []).filter((x) => x.network === 'facebook').map((x) => String(x.handle || '').toLowerCase())]))
+  const key = (p: T) => normL(p.text || '').replace(/[^a-z0-9]/g, '').slice(0, 160)
+  const whos = new Map<string, Set<string>>()
+  posts.forEach((p) => { if (p.source !== 'perfil') return; const k = key(p); if (k.length >= 20) whos.set(k, (whos.get(k) || new Set()).add(normL(p.who))) })
+  return posts.filter((p) => {
+    if (p.source !== 'perfil') return true
+    const t = String(p.text || '').trim()
+    if (/\/(reel|watch)\/?(\?|$)/.test(p.url) || /^\(\d+\)\s*facebook$/i.test(t) || /^notificaciones$/i.test(t) || /\d[\d\s.,]*\s*seguidores\s*·/i.test(t)) return false
+    // abiertas desde las notificaciones de quien usa la app (publicaciones de sus amigos, no del competidor)
+    if (/[?&](notif_id|notif_t|from_close_friend)=/.test(p.url)) return false
+    const owner = p.url.match(/facebook\.com\/([\w.-]+)\/posts\//i)?.[1]?.toLowerCase()
+    const mine = fb.get(normL(p.who))
+    if (owner && mine?.length && !mine.includes(owner)) return false
+    const k = key(p)
+    return !(k.length >= 20 && (whos.get(k)?.size || 0) >= 2)
   })
 }
 

@@ -3,6 +3,7 @@
  * dominio) y aquí se deduce la cobertura por provincia, los métodos de pago, el plazo de entrega, si publica combos
  * con precio y dónde tiene reseñas. La IA de la app resume la propuesta de valor. Lo corregido a mano se respeta.
  */
+import type { StoreProduct } from './combos'
 import { aiTextProblem } from '@/features/ai/guard'
 import { aiAuto, generate } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
@@ -10,7 +11,9 @@ import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES
 import type { BrandProfile } from './store'
 import type { SiteAudit } from './siteAudit'
 
-export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit; /** enlaces a perfiles de redes sociales que hay en la página */ social?: string[] }
+export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit; /** enlaces a perfiles de redes sociales que hay en la página */ social?: string[]
+  /** productos de sus datos estructurados (JSON-LD, extensión 2.7.0+) y, en la primera página, los de su catálogo (WooCommerce o Shopify) */
+  ld?: StoreProduct[]; products?: StoreProduct[] }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const has = (t: string, w: string) => new RegExp('(^|[^a-z])' + esc(normL(w)) + '($|[^a-z])').test(t)
@@ -81,7 +84,11 @@ export function profileFromSite(pages: SitePage[]): Omit<BrandProfile, 'urls' | 
   if (Object.keys(coverage).length) evidence.coverage = snippet(sentences, (n) => PROVINCES.some((p) => PROVINCE_ALIASES[p].some((a) => has(n, a)) || MUNICIPALITIES[p].some((m) => has(n, m))))
   const payments = paymentsIn(all)
   if (payments.length) evidence.payments = snippet(sentences, (n) => paymentsIn(n).length > 0)
-  const hs = deliv.map((x) => ({ x, h: deliveryHoursIn(x).filter((h) => h >= 2 && h <= 24 * 30) })).filter((y) => y.h.length)
+  // (no las promociones de recargas o datos: «Internet ilimitado 24H por 10 días»; las entregas exprés solo si no hay otras)
+  const NOT_DELIV = /(internet|saldo|recarga|megas|\bgb\b|datos moviles|nauta|cubacel|ilimitad|validez|vigencia|cash ?back)/
+  const all0 = deliv.filter((x) => !NOT_DELIV.test(normL(x))).map((x) => ({ x, h: deliveryHoursIn(x).filter((h) => h >= 2 && h <= 24 * 30) })).filter((y) => y.h.length)
+  const std = all0.filter((y) => !/(express|expres|exprés|mismo dia|urgente)/.test(normL(y.x)))
+  const hs = std.length ? std : all0
   const hours = hs.flatMap((y) => y.h)
   const deliveryHours = hours.length ? Math.max(...hours.filter((h) => h <= Math.min(...hours) * 4)) : 0
   if (deliveryHours) evidence.deliveryHours = (hs.find((y) => y.h.includes(deliveryHours))?.x || '').replace(/\s+/g, ' ').trim().slice(0, 180)

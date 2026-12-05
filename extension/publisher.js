@@ -150,6 +150,56 @@ function iconOf(html, base) {
   tags.sort((a, b) => b.size - a.size);
   try { return new URL(ent(tags[0] ? tags[0].href : '/favicon.ico'), base).href; } catch { return ''; }
 }
+/* Productos que la página declara en sus datos estructurados (JSON-LD de schema.org: Product con Offer): nombre, precio,
+   moneda, dirección y descripción. Más fiables que el texto: se leen antes. */
+function ldProducts(html, base) {
+  const out = [];
+  const strip = (x) => ent(String(x || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const walk = (o, d = 0) => {
+    if (!o || typeof o !== 'object' || d > 6 || out.length >= 60) return;
+    if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+    const types = [].concat(o['@type'] || []).map(String);
+    if (types.some((t) => /^Product$/i.test(t))) {
+      const offers = [].concat(o.offers || []).flatMap((f) => (f && f['@type'] === 'AggregateOffer' ? [{price: f.lowPrice, priceCurrency: f.priceCurrency}] : [f])).filter(Boolean);
+      const f = offers.find((x) => x.price != null || (x.priceSpecification && x.priceSpecification.price != null)) || {};
+      const price = parseFloat(String(f.price != null ? f.price : (f.priceSpecification || {}).price || '').replace(',', '.'));
+      let url = ''; try { url = new URL(String(o.url || f.url || base), base).href; } catch {}
+      if (o.name && price > 0) out.push({name: strip(o.name).slice(0, 120), price, currency: String(f.priceCurrency || (f.priceSpecification || {}).priceCurrency || '').toUpperCase(), url, desc: strip(o.description).slice(0, 1500), cats: [].concat(o.category || []).map(strip).slice(0, 4), src: 'ld'});
+    }
+    if (o['@graph']) walk(o['@graph'], d + 1);
+    if (o.itemListElement) walk([].concat(o.itemListElement).map((x) => (x && x.item) || x), d + 1);
+  };
+  for (const m of String(html || '').matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) { try { walk(JSON.parse(m[1].trim())); } catch {} }
+  return out;
+}
+/* Catálogo de la tienda por su API pública: WooCommerce (Store API, sin claves) o Shopify (products.json). Da los
+   productos con su precio y descripción sin depender de cómo se pinte la página. */
+async function storeProducts(origin) {
+  const get = async (u) => { try { const r = await fetch(u, {credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(8000)}); return r.ok && /json/i.test(r.headers.get('content-type') || '') ? await r.json() : null; } catch { return null; } };
+  const strip = (x) => ent(String(x || '').replace(/<(br|\/p|\/li|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').replace(/\n\s*/g, '\n').trim();
+  // WooCommerce: primero lo que se llama «combo», si no hay nada, todo el catálogo (hasta 100)
+  for (const path of ['/wp-json/wc/store/v1/products', '/wp-json/wc/store/products']) {
+    let list = await get(origin + path + '?per_page=100&search=combo');
+    if (Array.isArray(list) && !list.length) list = await get(origin + path + '?per_page=100');
+    if (Array.isArray(list)) {
+      return {store: 'woocommerce', products: list.slice(0, 100).map((x) => {
+        const pr = x.prices || {}, k = Math.pow(10, +pr.currency_minor_unit || 0);
+        return {name: strip(x.name).slice(0, 120), price: (+pr.price || 0) / k, currency: String(pr.currency_code || '').toUpperCase(), url: String(x.permalink || ''), desc: strip(x.short_description || x.description).slice(0, 1500), cats: (x.categories || []).map((c) => strip(c.name)).slice(0, 4), stock: x.is_in_stock !== false, src: 'woocommerce'};
+      }).filter((x) => x.name && x.price > 0)};
+    }
+  }
+  // Shopify: su moneda sale del carrito
+  const sp = await get(origin + '/products.json?limit=250');
+  if (sp && Array.isArray(sp.products)) {
+    const cart = await get(origin + '/cart.js');
+    const cur = String((cart && cart.currency) || '').toUpperCase();
+    return {store: 'shopify', products: sp.products.slice(0, 250).map((x) => {
+      const v = (x.variants || [])[0] || {};
+      return {name: strip(x.title).slice(0, 120), price: parseFloat(v.price) || 0, currency: cur, url: origin + '/products/' + x.handle, desc: strip(x.body_html).slice(0, 1500), cats: [x.product_type, ...[].concat(x.tags || []).slice(0, 3)].filter(Boolean).map(String), stock: (x.variants || []).some((y) => y.available !== false), src: 'shopify'};
+    }).filter((x) => x.name && x.price > 0)};
+  }
+  return null;
+}
 async function askSitePermission(origins) {
   if (await chrome.permissions.contains({origins})) return true;
   progress('Pidiendo permiso para leer el sitio de tu marca…');
@@ -359,7 +409,9 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
       if (!stats.desc && caption) stats.desc = caption;
       if (!Object.values(stats).some((v) => v)) stats = undefined;
     }
-    if (text) pages.push({url, title: title.slice(0, 200), text, ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
+    let ld = [];
+    if (html) { try { ld = ldProducts(html, finalUrl); } catch {} }
+    if (text) pages.push({url, title: title.slice(0, 200), text, ...(ld.length ? {ld} : {}), ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
     // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
     // primero combos y ofertas; luego preguntas frecuentes, envíos y cobertura (provincias, plazos, pagos); luego el catálogo
     const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /pregunta|faq|frecuente|envio|envío|entrega|cobertura|shipping|delivery|ayuda|help/.test(t) ? 1 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 2 : 3; };
@@ -410,7 +462,7 @@ async function avatarData(u) {
   } catch { return ''; }
 }
 async function readSites(job) {
-  const sites = ((job && job.sites) || []).map((s) => ({key: String(s.key || ''), urls: cleanUrls(s.urls, 6), per: +s.per || 0, render: !!s.render, force: s.render === 'force', wait: Math.max(1200, Math.min(9000, +s.wait || 1200))})).filter((s) => s.key && s.urls.length).slice(0, 24);
+  const sites = ((job && job.sites) || []).map((s) => ({key: String(s.key || ''), urls: cleanUrls(s.urls, 6), per: +s.per || 0, store: !!s.store, render: !!s.render, force: s.render === 'force', wait: Math.max(1200, Math.min(9000, +s.wait || 1200))})).filter((s) => s.key && s.urls.length).slice(0, 24);
   const per = Math.max(1, Math.min(4, +(job && job.perSite) || 2));
   if (!sites.length) return {ok: true, sites: []};
   const origins = [...new Set([...sites.flatMap((s) => s.urls.map((u) => new URL(u).origin + '/*')), ...(job && job.avatars ? AVATAR_CDNS : [])])];
@@ -425,7 +477,10 @@ async function readSites(job) {
       const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait, String((job && job.province) || ''));
       // perfiles de influencers: la foto se descarga en miniatura
       if (job && job.avatars && pages[0] && pages[0].meta) { const m = pages[0].meta; m.avatarData = await avatarData(m.avatar || m.ogImage); }
-      out.push({key: s.key, pages});
+      // catálogo de la tienda por su API (WooCommerce o Shopify), si se pide
+      let shop = null;
+      if (s.store) { progress(`Leyendo el catálogo de ${new URL(s.urls[0]).hostname}…`); try { shop = await storeProducts(new URL(s.urls[0]).origin); } catch {} }
+      out.push({key: s.key, pages, ...(shop ? {store: shop.store, products: shop.products} : {})});
     }
   };
   // pestañas a la vez: 3 (1 en modo ligero, para equipos de pocas prestaciones)

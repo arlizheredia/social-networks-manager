@@ -10,7 +10,8 @@ import { aiAuto, generate, parseJsonLoose } from '@/features/ai/engine'
 import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
-import { combosOutsideEast, extractCombos, isFoodCombo, topProducts, type Combo } from './combos'
+import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
+import { markRead, pagesSig, planFor, withDiag, type DiagStep } from './plan'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
 import { accountMatches, isSocialNet, SOCIAL_EXT_VERSION, feedUrls, pickFromFeed, postFromPage, postKey, profileFromPost, profileLink, profilesFrom, siteProfiles, type SocialPost, type SocialProfile } from './social'
@@ -144,11 +145,16 @@ async function classifyAll(list: { c: WebCandidate; pages: SitePage[] }[], brand
 
 /** Combos de varias páginas, sin repetir (mismo nombre y precio). */
 export function combosOf(pages: SitePage[], prev: Combo[] = []) {
-  const out = [...prev]
-  pages.forEach((p) => extractCombos(p.title + '\n' + p.text, p.url).forEach((c) => { if (!out.some((x) => normL(x.name) === normL(c.name) && Math.abs(x.price - c.price) < 0.01)) out.push(c) }))
+  // primero los que declara la tienda en sus datos (catálogo de WooCommerce o Shopify, JSON-LD): nombre y precio exactos;
+  // del texto, solo los que no estén ya (por su nombre)
+  const structured = structuredCombos(pages.flatMap((p) => [...(p.products || []), ...(p.ld || [])]))
+  const out = [...structured, ...prev.filter((x) => !structured.some((y) => normL(y.name) === normL(x.name)))]
+  // (los artículos del blog o la revista del sitio no son su catálogo: sus combos no cuentan)
+  pages.filter((p) => !isArticleUrl(p.url)).forEach((p) => extractCombos(p.title + '\n' + p.text, p.url).forEach((c) => { if (!out.some((x) => normL(x.name) === normL(c.name) && (structured.includes(x) || Math.abs(x.price - c.price) < 0.01))) out.push(c) }))
   // si alguna página del sitio dice que sus combos solo se entregan fuera del oriente, eso vale para todos sus combos
   const outside = pages.some((p) => combosOutsideEast(p.title + '\n' + p.text))
-  return out.slice(0, 40).map((c) => (outside ? { ...c, area: 'fuera' as const } : c))
+  // (lo que no es un combo válido no se guarda; los de aseo y otros que no son de comida se conservan)
+  return out.filter((c) => (c.food === false ? !badComboName(c.name) : validCombo(c))).slice(0, 40).map((c) => (outside ? { ...c, area: 'fuera' as const } : c))
 }
 
 /**
@@ -162,6 +168,7 @@ export function comboPagesOf(ps: SitePage[], site = '') {
     try { const h = new URL(p.url).host.replace(/^www\./, ''); if (origin && h !== origin) return false } catch { return false }
     const path = (() => { try { return decodeURIComponent(new URL(p.url).pathname + new URL(p.url).search) } catch { return p.url } })()
     if (path.replace(/\/$/, '') === '') return false // la portada no es una página de combos
+    if (isArticleUrl(p.url)) return false // ni un artículo de su blog
     return /combo|oferta|paquete|jaba|canasta|cesta|kit/i.test(path) || extractCombos(p.title + '\n' + p.text, p.url).length >= 2
   }).map((p) => p.url.split('#')[0])
 }
@@ -173,6 +180,7 @@ export const COMBO_PATHS = ['/combos/', '/combos-comida-cuba/', '/combos-comida/
 /** ¿Una página probada es de verdad una página de combos? (con combos con precio y no un «no encontrada») */
 export const isComboPage = (p: Pick<SitePage, 'url' | 'title' | 'text'>) => {
   const t = (p.title + '\n' + p.text).slice(0, 20000)
+  if (isArticleUrl(p.url)) return false
   if (/(p[aá]gina no encontrada|page not found|\b404\b|no se encontr[oó] (la p[aá]gina|nada)|nothing (was )?found)/i.test(t.slice(0, 3000))) return false
   return /combo/i.test(t) && (extractCombos(t, p.url).length >= 1 || pricedItems(t).length >= 2)
 }
@@ -199,7 +207,7 @@ async function probeComboPages(list: Competitor[], step: (s: string, pct?: numbe
 export function mergeCatalog(c: Pick<Competitor, 'catalogUrls' | 'manual'>, found: string[]) {
   const key = (u: string) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').toLowerCase()
   const out: string[] = []
-  ;[...(c.catalogUrls || []), ...found].forEach((u) => { if (u && !out.some((x) => key(x) === key(u))) out.push(u) })
+  ;[...(c.catalogUrls || []), ...found].forEach((u) => { if (u && !isArticleUrl(u) && !out.some((x) => key(x) === key(u))) out.push(u) })
   return out.slice(0, 5)
 }
 /** Logo del sitio (su icono) si aún no tiene el de su red social. */
@@ -213,7 +221,37 @@ const siteLogo = (c: Pick<Competitor, 'logo' | 'logoFrom'>, ps: SitePage[]) => {
 const FAQ_RE = /pregunta|faq|frecuente|formas?-de-pago|metodos?-de-pago|como-comprar|como-pagar/i
 export const infoPagesOf = (ps: SitePage[], prev: string[] = []) => [...new Set([...prev, ...ps.map((p) => p.url).filter((u) => FAQ_RE.test(u))])].slice(0, 3)
 /** Lo que se lee de su sitio: portada, páginas de combos y su página de preguntas frecuentes o formas de pago. */
-const siteSeeds = (c: Pick<Competitor, 'url' | 'catalogUrls' | 'infoUrls'>) => [...new Set([c.url, ...(c.catalogUrls || []), ...(c.infoUrls || []).slice(0, 1)].filter((u): u is string => !!u && /^https?:/.test(u)))]
+const siteSeeds = (c: Pick<Competitor, 'url' | 'catalogUrls' | 'infoUrls'>) => [...new Set([c.url, ...(c.catalogUrls || []).filter((u) => !isArticleUrl(u)), ...(c.infoUrls || []).slice(0, 1)].filter((u): u is string => !!u && /^https?:/.test(u)))]
+
+/** Lo que devuelve la extensión por cada sitio: sus páginas y, si se pidió, el catálogo de la tienda (extensión 2.7.0+). */
+type SiteResult = { key: string; pages: SitePage[]; store?: string; products?: StoreProduct[] }
+/** Páginas de un sitio con el catálogo de su tienda en la primera (así lo usa todo lo que lee páginas). */
+export const resultPages = (x?: SiteResult | null): SitePage[] => {
+  if (!x) return []
+  const ps = x.pages || []
+  if (!x.products?.length) return ps
+  return ps.length ? [{ ...ps[0], products: x.products }, ...ps.slice(1)] : [{ url: x.products[0].url, title: '', text: '', products: x.products }]
+}
+const resultsOf = (rs: { ok?: boolean; sites?: unknown } | null | undefined) => new Map(((rs?.ok ? (rs.sites as SiteResult[]) : []) || []).map((x) => [x.key, x]))
+const FAQ_URL = /pregunta|faq|frecuente|formas?-de-pago|metodos?-de-pago|pagos?|como-comprar|como-pagar|envios?|entregas?|ayuda|help|shipping/i
+/**
+ * Diagnóstico de la lectura de su sitio: si se pudo leer, el catálogo de la tienda, los combos y la página de preguntas
+ * frecuentes o pagos.
+ */
+export function siteDiag(c: Competitor, x: SiteResult | undefined, tried: boolean): Omit<DiagStep, 'at'>[] {
+  if (!tried) return []
+  const ps = resultPages(x)
+  const out: Omit<DiagStep, 'at'>[] = []
+  if (!ps.some((p) => p.text)) out.push({ key: 'site', status: x ? 'vacio' : 'error', note: x ? 'El sitio no devolvió texto (¿página en blanco o protegida?).' : 'No se pudo leer su sitio (no responde o no se dio permiso).' })
+  else out.push({ key: 'site', status: 'ok', note: `${ps.filter((p) => p.text).length} página${ps.filter((p) => p.text).length === 1 ? '' : 's'} leída${ps.filter((p) => p.text).length === 1 ? '' : 's'}.` })
+  if (x?.store) { const n = structuredCombos(x.products || []).length; out.push({ key: 'catalog', status: n ? 'ok' : 'vacio', note: `Tienda ${x.store === 'shopify' ? 'Shopify' : 'WooCommerce'}: ${x.products?.length || 0} productos, ${n} combo${n === 1 ? '' : 's'}.` }) }
+  const combos = combosOf(ps)
+  if (ps.some((p) => p.text) || x?.store) out.push(combos.length ? { key: 'combos', status: 'ok', note: `${combos.length} combo${combos.length === 1 ? '' : 's'} con precio.` } : { key: 'combos', status: 'vacio', note: 'Ninguna página leída tiene combos con precio.' })
+  const faq = ps.find((p) => FAQ_URL.test(p.url))
+  if (faq) out.push({ key: 'faq', status: 'ok', note: `Leída ${(() => { try { return new URL(faq.url).pathname } catch { return faq.url } })()}${c.payments.length ? ` · Pagos: ${c.payments.slice(0, 4).join(', ')}` : ''}.` })
+  else if (ps.some((p) => p.text) && !(c.infoUrls || []).length) out.push({ key: 'faq', status: 'vacio', note: 'No se encontró su página de preguntas frecuentes o formas de pago.' })
+  return out
+}
 
 /** Mezcla en la ficha lo encontrado en Google (resultados) y en su sitio (páginas), sin tocar lo corregido a mano. */
 export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Competitor {
@@ -243,6 +281,63 @@ export function mergeFound(c: Competitor, hs: SearchHit[], ps: SitePage[]): Comp
     combos: man.has('combos') ? c.combos : ps.length ? combosOf(docs) : combosOf(docs, c.combos || []),
     lastSeen: Date.now(),
   }
+}
+
+/**
+ * Búsquedas dentro de su sitio para lo que sigue faltando después de leerlo: «site:dominio combos» si no se encontraron
+ * combos y «site:dominio preguntas frecuentes OR formas de pago OR envíos» si no se encontraron sus formas de pago.
+ * Mucho más preciso que probar direcciones a ciegas: Google conoce las páginas aunque el menú no las enlace.
+ */
+export function siteQueries(c: Pick<Competitor, 'url' | 'combos' | 'payments' | 'manual'>) {
+  const d = /^https?:/.test(c.url || '') ? rootDomain(host(c.url)) : ''
+  if (!d || NOT_BUSINESS.test(d + '.')) return []
+  const man = new Set(c.manual || []), out: { kind: 'combos' | 'info'; q: string }[] = []
+  if (!man.has('combos') && !(c.combos || []).length) out.push({ kind: 'combos', q: `site:${d} combos` })
+  if (!man.has('payments') && !c.payments.length) out.push({ kind: 'info', q: `site:${d} preguntas frecuentes OR formas de pago OR envíos` })
+  return out
+}
+/** Busca dentro del sitio de cada competidor lo que le falta, lee las páginas encontradas y devuelve las fichas actualizadas. */
+export async function searchInSites(list: Competitor[], step: (s: string, pct?: number) => void, maxQueries = 6): Promise<Competitor[]> {
+  const asks = list.flatMap((c) => siteQueries(c).map((x) => ({ c, ...x }))).slice(0, maxQueries)
+  if (!asks.length) return []
+  const who = [...new Set(asks.map((a) => a.c))]
+  step(`Buscando en Google dentro del sitio de ${who.length} competidor${who.length === 1 ? '' : 'es'}…`)
+  const r = await publisherCommandRetry('search', { queries: asks.map((a) => a.q), parallel: 1, delay: [2500, 5000], pages: 1 }, 6 * 60_000, (msg) => step(msg))
+  const hits = (r.results as SearchHit[]) || []
+  const found = new Map<string, string[]>()
+  asks.forEach((a) => {
+    const d = rootDomain(host(a.c.url)), known = new Set([...(a.c.catalogUrls || []), ...(a.c.infoUrls || []), a.c.url].map((u) => (u || '').replace(/\/$/, '')))
+    const urls = hits.filter((h) => h.query === a.q && rootDomain(host(h.url)) === d && !known.has(h.url.replace(/\/$/, '')))
+      .map((h) => h.url.split('#')[0]).filter((u) => (a.kind === 'combos' ? /combo|oferta|paquete|jaba|canasta|cesta|categor|category|collection|tienda|shop/i : FAQ_URL).test(u))
+    found.set(a.c.id, [...new Set([...(found.get(a.c.id) || []), ...urls.slice(0, 3)])])
+  })
+  const toRead = who.filter((c) => found.get(c.id)?.length)
+  let res = new Map<string, SiteResult>()
+  if (toRead.length) {
+    step(`Leyendo ${toRead.length === 1 ? 'las páginas encontradas' : `las páginas encontradas de ${toRead.length} competidores`} dentro de su sitio…`)
+    const rs = await publisherCommandRetry('sites', { sites: toRead.map((c) => ({ key: c.id, urls: found.get(c.id)!.slice(0, 4), per: Math.min(4, found.get(c.id)!.length) })), province: region(), perSite: 4 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
+    res = resultsOf(rs)
+  }
+  return who.map((c) => {
+    const ps = resultPages(res.get(c.id)).filter((p) => p.text)
+    const urls = found.get(c.id) || []
+    let n: Competitor = c
+    if (ps.length) {
+      const prof = profileFromSite(ps), man = new Set(c.manual || [])
+      const combos = (c.combos || []).length || man.has('combos') ? c.combos : combosOf(ps)
+      n = { ...c, combos,
+        payments: man.has('payments') ? c.payments : [...new Set([...c.payments, ...prof.payments])],
+        provinces: man.has('provinces') ? c.provinces : PROVINCES.filter((x) => c.provinces.includes(x) || prof.coverage[x]),
+        deliveryHours: man.has('deliveryHours') || c.deliveryHours ? c.deliveryHours : prof.deliveryHours,
+        catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), infoUrls: [...new Set([...(c.infoUrls || []), ...ps.map((p) => p.url).filter((u) => FAQ_URL.test(u))])].slice(0, 3) }
+    }
+    const got = [(n.combos || []).length > (c.combos || []).length ? `${(n.combos || []).length} combos` : '', n.payments.length > c.payments.length ? `pagos: ${n.payments.slice(0, 4).join(', ')}` : ''].filter(Boolean)
+    const paths = urls.map((u) => { try { return new URL(u).pathname } catch { return u } }).slice(0, 3).join(', ')
+    const st: Omit<DiagStep, 'at'> = r.blocked && !hits.length ? { key: 'siteSearch', status: 'bloqueado', note: 'Google pidió verificación; se reintentará.' }
+      : !urls.length ? { key: 'siteSearch', status: 'vacio', note: `Google no encontró en su sitio páginas de ${siteQueries(c).map((x) => (x.kind === 'combos' ? 'combos' : 'pagos o envíos')).join(' ni de ')}.` }
+      : { key: 'siteSearch', status: got.length ? 'ok' : 'vacio', note: `Encontradas: ${paths}${got.length ? ` · ${got.join(' · ')}` : ' (sin datos nuevos)'}.` }
+    return withDiag(markRead(n, r.blocked && !hits.length ? [] : ['siteSearch']), [st])
+  })
 }
 
 /**
@@ -326,16 +421,29 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   const sites = [
     ...(refs.length ? [{ key: 'ref', urls: refs.slice(0, 6), per: Math.min(8, refs.length + 2), render: true }] : []),
     // su sitio: la portada, sus páginas de combos (las indicadas y las encontradas antes) y las páginas de los resultados
-    ...(url ? [{ key: 'site', urls: [...new Set([...siteSeeds({ url, catalogUrls, infoUrls: c.infoUrls }), ...hs.filter((h) => rootDomain(host(h.url)) === rootDomain(host(url))).map((h) => h.url)])].slice(0, 6), per: 6 }] : []),
+    ...(url ? [{ key: 'site', urls: [...new Set([...siteSeeds({ url, catalogUrls, infoUrls: c.infoUrls }), ...hs.filter((h) => rootDomain(host(h.url)) === rootDomain(host(url))).map((h) => h.url)])].slice(0, 6), per: 6, store: true }] : []),
   ]
+  let res = new Map<string, SiteResult>()
   if (sites.length) {
     step(refs.length ? `Leyendo las direcciones de referencia de ${c.name}…` : `Leyendo el sitio de ${c.name}…`, 60)
     const rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 5 }, 6 * 60_000, (msg) => step(msg))
-    if (rs.ok) ps = ((rs.sites as { key: string; pages: SitePage[] }[]) || []).flatMap((x) => x.pages || [])
+    res = resultsOf(rs)
+    ps = [...res.values()].flatMap((x) => resultPages(x))
   }
-  step('Actualizando la ficha…', 95)
+  step('Actualizando la ficha…', 90)
   const site = siteAuditOf(ps, [url])
-  const competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url, catalogUrls, combosProbedAt: catalogUrls !== c.catalogUrls ? Date.now() : c.combosProbedAt }, hs, ps), ...(site ? { site } : {}) } : c
+  let competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url, catalogUrls, combosProbedAt: catalogUrls !== c.catalogUrls ? Date.now() : c.combosProbedAt }, hs, ps), ...(site ? { site } : {}) } : { ...c, url }
+  // diagnóstico: búsqueda por su nombre y lectura de su sitio
+  competitor = withDiag(markRead(competitor, url ? ['deep', 'site'] : ['deep']), [
+    r.ok ? { key: 'deep', status: hs.length ? 'ok' : 'vacio', note: hs.length ? `${hs.length} resultado${hs.length === 1 ? '' : 's'} en Google con su nombre.` : 'Google no devolvió resultados con su nombre.' } : { key: 'deep', status: r.blocked ? 'bloqueado' : 'error', note: String(r.error || 'No se pudo buscar en Google.').slice(0, 140) },
+    ...(url ? siteDiag(competitor, res.get('site'), true) : [{ key: 'site' as const, status: 'noexiste' as const, note: 'No se encontró su sitio web (ni en Google ni con dominios de su nombre).' }]),
+  ])
+  // lo que sigue faltando (combos o formas de pago): búsqueda dentro de su sitio
+  if (url && !r.blocked && siteQueries(competitor).length) {
+    step('Buscando lo que falta dentro de su sitio…', 93)
+    const [upd] = await searchInSites([competitor], step, 2).catch(() => [])
+    if (upd) competitor = upd
+  }
   return { competitor, hits: hs.length, pages: ps.length, error: r.ok ? (hs.length || ps.length ? '' : 'El buscador no devolvió resultados sobre este competidor.') : String(r.error || 'No se pudo buscar en Google.') }
 }
 
@@ -345,8 +453,9 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
  * precios con su producto, pagos, plazos, provincias y la calificación de sus reseñas (sin tocar lo corregido).
  */
 async function deepen(list: Competitor[], step: (s: string, pct?: number) => void): Promise<{ list: Competitor[]; deepened: string[] }> {
-  const targets = [...list].filter((c) => c.status !== 'pendiente' || c.source === 'web')
-    .sort((a, b) => Number(!!a.prices.length) - Number(!!b.prices.length) || (b.mentions || 0) - (a.mentions || 0)).slice(0, 5)
+  // según el plan: a quien le faltan datos que da esta búsqueda (sitio, precios, pagos, combos) y, después, el que hace
+  // más tiempo que no se busca (cada 7 días si le faltan datos, cada 30 si no)
+  const targets = planFor(list.filter((c) => c.status !== 'pendiente' || c.source === 'web'), 'deep', 5)
   if (!targets.length) return { list, deepened: [] }
   const qOf = (c: Competitor) => `"${c.name}" combos precios contenido libras Zelle opiniones`
   step(`Buscando en Internet datos de ${targets.length} competidor${targets.length === 1 ? '' : 'es'}…`, 92)
@@ -362,21 +471,24 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   const domOf = (c: Competitor) => (c.url ? rootDomain(host(c.url)) : '')
   const mine = (c: Competitor) => hits.filter((h) => h.query === qOf(c) && ((domOf(c) && rootDomain(host(h.url)) === domOf(c)) || normL(h.title + ' ' + h.snippet).includes(normL(c.name))))
   // páginas de combos/precios de su sitio (de los resultados o la portada)
-  const sites = targets.filter((c) => c.url || c.refUrls?.length).map((c) => ({ key: c.id, urls: [...new Set([...siteSeeds(c), ...(c.refUrls || []), ...mine(c).filter((h) => domOf(c) && rootDomain(host(h.url)) === domOf(c)).map((h) => h.url)].filter(Boolean))].slice(0, 6), per: 6, render: !!c.refUrls?.length }))
-  let pages = new Map<string, SitePage[]>()
+  const sites = targets.filter((c) => c.url || c.refUrls?.length).map((c) => ({ key: c.id, urls: [...new Set([...siteSeeds(c), ...(c.refUrls || []), ...mine(c).filter((h) => domOf(c) && rootDomain(host(h.url)) === domOf(c)).map((h) => h.url)].filter(Boolean))].slice(0, 6), per: 6, render: !!c.refUrls?.length, store: !!c.url }))
+  let res = new Map<string, SiteResult>()
   if (sites.length) {
     step('Leyendo las páginas de combos y precios de la competencia…', 95)
     const rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 5 }, 8 * 60_000, (msg) => step(msg))
-    if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
+    res = resultsOf(rs)
   }
   const deepened: string[] = []
   const out = list.map((c) => {
     if (!targets.includes(c)) return c
-    const hs = mine(c), ps = pages.get(c.id) || []
-    if (!hs.length && !ps.length) return c
+    const hs = mine(c), ps = resultPages(res.get(c.id))
+    const d: Omit<DiagStep, 'at'> = r.ok || hits.length ? { key: 'deep', status: hs.length ? 'ok' : 'vacio', note: hs.length ? `${hs.length} resultado${hs.length === 1 ? '' : 's'} en Google con su nombre.` : 'Google no devolvió resultados con su nombre.' }
+      : { key: 'deep', status: r.blocked ? 'bloqueado' : 'error', note: String(r.error || 'No se pudo buscar en Google.').slice(0, 140) }
+    if (!hs.length && !ps.length) return withDiag(r.blocked ? c : markRead(c, ['deep']), [d])
     deepened.push(c.name)
     const site = siteAuditOf(ps, [c.url])
-    return { ...mergeFound(c, hs, ps), ...(site ? { site } : {}) }
+    const n = { ...mergeFound(c, hs, ps), ...(site ? { site } : {}) }
+    return withDiag(markRead(n, c.url ? ['deep', 'site'] : ['deep']), [d, ...(c.url ? siteDiag(n, res.get(c.id), true) : [])])
   })
   return { list: out, deepened }
 }
@@ -394,6 +506,8 @@ export const buildBrandQueries = (brand: string, _provinces: readonly Province[]
 export async function researchOnWeb(opts: {
   provinces: readonly Province[]; brand: string; brandKeys: string[]; brandProfile: BrandProfile
   competitors: Competitor[]; ignored: string[]; onStep?: (s: string, pct?: number) => void; maxNew?: number
+  /** Tiempo de la actualización: las lecturas opcionales (búsqueda dentro de sus sitios, búsqueda por su nombre) se omiten si se acaba. */
+  budget?: { over: (reserveMs?: number) => boolean }
 }): Promise<{ brandProfile: BrandProfile; brandFound: string[]; competitors: Competitor[]; found: string[]; refreshed: string[]; blocked: boolean; error: string }> {
   const step = opts.onStep || (() => {})
   const none = { brandProfile: opts.brandProfile, brandFound: [], competitors: opts.competitors, found: [], refreshed: [], blocked: false }
@@ -433,7 +547,9 @@ export async function researchOnWeb(opts: {
   if (attach.size) opts = { ...opts, competitors: opts.competitors.map((x) => (attach.has(x.id) ? { ...x, url: attach.get(x.id)! } : x)) }
   const fresh = cands.filter((c) => !known.has(c.domain) && !owner(c)).slice(0, opts.maxNew ?? 15)
   // los confirmados con sitio propio (una página cada uno: su portada, para la ficha y la comparativa de sitios)
-  let withSite = opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')).slice(0, 12)
+  // (según el plan: a quien le toca —cada 2 días si le faltan combos, pagos o provincias; cada 7 si no—, primero los
+  // que tienen más datos por completar y después los que hace más tiempo que no se leen)
+  let withSite = planFor(opts.competitors.filter((c) => c.url && /^https?:/.test(c.url) && c.status !== 'pendiente' && !NOT_BUSINESS.test(rootDomain(host(c.url)) + '.')), 'site', 12)
   // sin página de combos conocida: se prueban las direcciones habituales (…/combos/, …/combos-comida-cuba/…)
   const probed = await probeComboPages(withSite, step).catch(() => new Map<string, string[]>())
   if (probed.size) {
@@ -445,9 +561,9 @@ export async function researchOnWeb(opts: {
     ...(brandOrigins.length || opts.brandProfile.catalogUrls?.length ? [{ key: 'brand', urls: [...brandOrigins.slice(0, 2), ...(opts.brandProfile.catalogUrls || []).slice(0, 4)], per: 8 }] : []),
     ...fresh.map((c) => ({ key: c.domain, urls: [c.url], per: 1 })),
     // los confirmados con sitio: su portada y sus páginas de combos (la extensión sigue primero los enlaces de combos)
-    ...withSite.map((c) => ({ key: 'id:' + c.id, urls: siteSeeds(c), per: 4 })),
+    ...withSite.map((c) => ({ key: 'id:' + c.id, urls: siteSeeds(c), per: 4, store: true })),
   ]
-  let pages = new Map<string, SitePage[]>()
+  let pages = new Map<string, SitePage[]>(), raw = new Map<string, SiteResult>()
   if (sites.length) {
     step(`Leyendo ${sites.length} sitio${sites.length === 1 ? '' : 's'} encontrado${sites.length === 1 ? '' : 's'}…`, 55)
     // cada sitio leído suma su parte (55 % → 78 %)
@@ -455,7 +571,8 @@ export async function researchOnWeb(opts: {
     const offS = onPublisherProgress((t) => { if (/^Leyendo /.test(t)) { readN++; step(t, 55 + Math.min(23, (23 * readN) / Math.max(1, sites.length * 1.5))) } })
     let rs: Awaited<ReturnType<typeof publisherCommand>>
     try { rs = await publisherCommandRetry('sites', { sites, province: region(), perSite: 2 }, 8 * 60_000, (msg) => step(msg)) } finally { offS() }
-    if (rs.ok) pages = new Map(((rs.sites as { key: string; pages: SitePage[] }[]) || []).map((x) => [x.key, x.pages]))
+    raw = resultsOf(rs)
+    pages = new Map([...raw.values()].map((x) => [x.key, resultPages(x)]))
   }
   /* ---- ficha de la marca ---- */
   let brandProfile = opts.brandProfile, brandFound: string[] = []
@@ -496,19 +613,36 @@ export async function researchOnWeb(opts: {
   }
   withSite.forEach((c) => {
     const ps = pages.get('id:' + c.id)
-    if (!ps?.length) return
-    const p = profileFromSite(ps), man = new Set(c.manual || []), i = next.findIndex((x) => x.id === c.id)
-    next[i] = { ...c, provinces: man.has('provinces') ? c.provinces : PROVINCES.filter((x) => c.provinces.includes(x) || p.coverage[x]),
+    const i = next.findIndex((x) => x.id === c.id)
+    if (!ps?.length) { next[i] = withDiag(markRead(next[i], ['site']), siteDiag(next[i], raw.get('id:' + c.id), true)); return }
+    // mismas páginas que en la última lectura (y misma versión de la lectura): no se procesa de nuevo
+    const sig = pagesSig(ps)
+    if (c.siteSig === sig) {
+      next[i] = withDiag(markRead({ ...next[i], lastSeen: Date.now(), siteSame: (c.siteSame || 0) + 1 }, ['site']), [{ key: 'site', status: 'ok', note: `Sin cambios desde la última lectura (${ps.length} página${ps.length === 1 ? '' : 's'}): se conservan sus datos` }])
+      return
+    }
+    const p = profileFromSite(ps), man = new Set(c.manual || [])
+    next[i] = { ...c, siteSig: sig, siteSame: 0, provinces: man.has('provinces') ? c.provinces : PROVINCES.filter((x) => c.provinces.includes(x) || p.coverage[x]),
       payments: man.has('payments') ? c.payments : [...new Set([...c.payments, ...p.payments])],
       deliveryHours: man.has('deliveryHours') || !p.deliveryHours ? c.deliveryHours : p.deliveryHours, lastSeen: Date.now(), site: siteAuditOf(ps, [c.url]) || c.site || null, socials: siteProfiles(c, ps.flatMap((x) => x.social || [])),
       // sus páginas de combos y sus combos (rehechos con lo leído; lo corregido a mano se respeta)
       catalogUrls: mergeCatalog(c, comboPagesOf(ps, c.url)), infoUrls: infoPagesOf(ps, c.infoUrls), ...siteLogo(c, ps),
       ...(man.has('combos') || !combosOf(ps).length ? {} : { combos: combosOf(ps) }) }
+    next[i] = withDiag(markRead(next[i], ['site']), siteDiag(next[i], raw.get('id:' + c.id), true))
     refreshed.push(c.name)
   })
+  /* ---- lo que sigue faltando: búsqueda dentro de su sitio («site:dominio combos», «… preguntas frecuentes») ---- */
+  if (!r.blocked && !opts.budget?.over(6 * 60_000)) {
+    const ss = planFor(next.filter((c) => c.status !== 'pendiente' && siteQueries(c).length), 'siteSearch', 4)
+    if (ss.length) {
+      const upd = await searchInSites(ss, (x) => step(x, 90)).catch(() => [] as Competitor[])
+      upd.forEach((u) => { const i = next.findIndex((x) => x.id === u.id); if (i >= 0) { next[i] = u; refreshed.push(u.name) } })
+    }
+  }
   /* ---- en profundidad: precios, pagos, plazos y reseñas de los principales ---- */
   let deep: { list: Competitor[]; deepened: string[] } = { list: next, deepened: [] }
-  if (!r.blocked) { try { deep = await deepen(next, step) } catch { /* se queda lo que hay */ } }
+  if (!r.blocked && !opts.budget?.over(5 * 60_000)) { try { deep = await deepen(next, step) } catch { /* se queda lo que hay */ } }
+  else if (opts.budget?.over(5 * 60_000)) step('Búsqueda por nombre de la competencia: se deja para la próxima actualización (tiempo agotado)', 96)
   return { brandProfile, brandFound, competitors: deep.list, found, refreshed: [...new Set([...refreshed, ...deep.deepened])], blocked: !!r.blocked, error: r.ok ? '' : String(r.error || '') }
 }
 
@@ -556,7 +690,9 @@ async function findReferents(comps: Competitor[], step: (s: string, pct?: number
  *  3. de ellas, las de más actividad, que se abren una a una para leer me gusta, comentarios, reproducciones y texto.
  * Se abren en pestañas de tu navegador (con tus sesiones): lo que la red muestra a un visitante.
  */
-export async function researchSocial(opts: { competitors: Competitor[]; onStep?: (s: string, pct?: number) => void; maxCompetitors?: number; perAccount?: number }): Promise<{ posts: SocialPost[]; competitors: Competitor[]; error: string }> {
+export async function researchSocial(opts: { competitors: Competitor[]; onStep?: (s: string, pct?: number) => void; maxCompetitors?: number; perAccount?: number
+  /** Solo estos competidores (botón «Completar ahora» de su ficha): sin referentes del sector ni turnos. */
+  only?: string[] }): Promise<{ posts: SocialPost[]; competitors: Competitor[]; error: string }> {
   const step = opts.onStep || (() => {})
   if (!useExtension.getState().publisher) return { posts: [], competitors: opts.competitors, error: 'La búsqueda en redes sociales necesita la extensión de Chrome.' }
   if (!versionAtLeast(useExtension.getState().publisher, SOCIAL_EXT_VERSION)) return { posts: [], competitors: opts.competitors, error: `Para leer los reels de la competencia, actualiza la extensión de Chrome a la versión ${SOCIAL_EXT_VERSION} o superior (Ajustes › Extensión).` }
@@ -567,8 +703,11 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
   // confirmados antes que los sin confirmar. Así, con muchos competidores, todos se cubren en pocas actualizaciones
   // (antes eran siempre los mismos 12 y el resto nunca se leía)
   const lastRead = (c: Competitor) => Math.max(c.socialTriedAt || 0, ...(c.socials || []).map((p) => p.at || 0))
-  const main = [...competitors].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || lastRead(a) - lastRead(b) || (b.mentions || 0) - (a.mentions || 0)).slice(0, opts.maxCompetitors ?? 15)
-  { const now = Date.now(); main.forEach((c0) => { const c = competitors.find((x) => x.id === c0.id); if (c) c.socialTriedAt = now }) }
+  const main = opts.only ? competitors.filter((c) => opts.only!.includes(c.id)) : [...competitors].sort((a, b) => Number(a.status === 'pendiente') - Number(b.status === 'pendiente') || lastRead(a) - lastRead(b) || (b.mentions || 0) - (a.mentions || 0)).slice(0, opts.maxCompetitors ?? 15)
+  { const now = Date.now(); main.forEach((c0) => { const c = competitors.find((x) => x.id === c0.id); if (c) { c.socialTriedAt = now; c.reads = { ...(c.reads || {}), social: now } } }) }
+  /** Diagnóstico de cada competidor leído (se guarda al final en su ficha). */
+  const diag = new Map<string, Omit<DiagStep, 'at'>[]>()
+  const note = (id: string, d: Omit<DiagStep, 'at'>) => diag.set(id, [...(diag.get(id) || []).filter((x) => x.key !== d.key), d])
   let error = ''
   // 1. sus redes en su propio sitio: los iconos y enlaces de la portada (mucho más rápido que buscarlas en Google, y
   //    son las oficiales). Una vez por semana, solo si le falta alguna red; si la portada no las muestra sin abrirla
@@ -582,9 +721,12 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
     return list.filter((c0, i) => {
       const cur = competitors.find((x) => x.id === c0.id)!
       const ps = got.get('s' + i) || []
-      if (!ps.length) return false
+      if (!ps.length) { note(cur.id, { key: 'socialSite', status: 'error', note: 'No se pudo abrir la portada de su sitio.' }); return false }
+      const before = (cur.socials || []).length
       cur.socials = siteProfiles(cur, ps.flatMap((p) => p.social || []))
       cur.socialSiteAt = Date.now()
+      const fromSiteN = cur.socials.filter((p) => p.source === 'sitio').length
+      note(cur.id, fromSiteN ? { key: 'socialSite', status: 'ok', note: `Su sitio enlaza: ${cur.socials.filter((p) => p.source === 'sitio').map((p) => p.network).join(', ')}${cur.socials.length > before ? ' (nuevas)' : ''}.` } : { key: 'socialSite', status: 'vacio', note: 'Su sitio no enlaza sus redes (ni con iconos).' })
       return missing(cur)
     })
   }
@@ -613,13 +755,25 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
       if (!a || !acc || acc.network !== a.n || !accountMatches(a.c, acc.handle, h.title)) return
       const cur = competitors.find((x) => x.id === a.c.id)!
       if ((cur.socialsRejected || []).includes(acc.url)) return
-      if (!cur.socials.some((p) => p.network === acc.network)) cur.socials.push({ ...acc, followers: null })
-      else if (!cur.socials.some((p) => p.url === acc.url)) { const k = cur.id + '|' + acc.network, l = spare.get(k) || []; if (!l.some((x) => x.url === acc.url)) spare.set(k, [...l, { ...acc, followers: null }]) }
+      // encontrada en Google: queda «por confirmar» (se lee igual; el usuario la confirma o la descarta en su ficha)
+      const g = { ...acc, followers: null, source: 'google' as const, confirmed: false }
+      if (!cur.socials.some((p) => p.network === acc.network)) cur.socials.push(g)
+      else if (!cur.socials.some((p) => p.url === acc.url)) { const k = cur.id + '|' + acc.network, l = spare.get(k) || []; if (!l.some((x) => x.url === acc.url)) spare.set(k, [...l, g]) }
+    })
+    // diagnóstico: qué redes se buscaron en Google y cuáles se encontraron
+    const byC = new Map<string, typeof asks>()
+    asks.forEach((a) => byC.set(a.c.id, [...(byC.get(a.c.id) || []), a]))
+    byC.forEach((l, id) => {
+      const cur = competitors.find((x) => x.id === id)!
+      const got = l.filter((a) => cur.socials.some((p) => p.network === a.n && p.source === 'google')).map((a) => a.n)
+      const miss = l.filter((a) => !got.includes(a.n)).map((a) => a.n)
+      note(id, !r.ok && !(r.results as SearchHit[] | undefined)?.length ? { key: 'socialGoogle', status: r.blocked ? 'bloqueado' : 'error', note: String(r.error || 'No se pudo buscar en Google.').slice(0, 140) }
+        : { key: 'socialGoogle', status: got.length ? 'ok' : 'vacio', note: `${got.length ? `Encontradas (por confirmar): ${got.join(', ')}.` : ''}${miss.length ? ` Sin cuenta con su nombre en: ${miss.join(', ')}.` : ''}`.trim() })
     })
   }
   // 2b. referentes del sector: negocios parecidos a la marca que solo venden por Facebook o Instagram (no tienen
   //     sitio web y no son competidores con ficha): se estudian sus dinámicas. Unas pocas búsquedas nuevas por vez.
-  const refs = await findReferents(competitors, step)
+  const refs = opts.only ? [] : await findReferents(competitors, step)
   // 3. últimas publicaciones de cada cuenta (y sus seguidores)
   const accounts = [
     ...main.flatMap((c0) => { const c = competitors.find((x) => x.id === c0.id)!; return c.socials.filter((p) => isSocialNet(p.network)).slice(0, 3).map((p) => ({ c, p })) }).slice(0, 40),
@@ -633,6 +787,7 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
     const logoNet = new Map<string, string>()
     const before = new Map(competitors.map((c) => [c.id, { logo: c.logo, logoFrom: c.logoFrom }]))
     /** Abre la página de publicaciones de cada cuenta; devuelve las que hay que probar en su lugar (la siguiente candidata de las descartadas). */
+    const fedOk = new Map<string, string[]>()
     const readFeeds = async (list: { c: Competitor; p: SocialProfile }[]) => {
       const retry: { c: Competitor; p: SocialProfile }[] = []
       // (con la foto de perfil de cada cuenta en pequeño: es el logo del competidor)
@@ -658,11 +813,13 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
         if (!fromUser && (/(this account is private|esta cuenta es privada|cuenta privada)/i.test(String(pg.text || '').slice(0, 2000)) || (pr.followers != null && pr.followers < 100))) {
           cur.socials = cur.socials.filter((x) => x.url !== p.url)
           cur.socialsRejected = [...new Set([...(cur.socialsRejected || []), p.url])].slice(-30)
+          note(cur.id, { key: 'feeds', status: 'vacio', note: `@${p.handle} (${p.network}) descartada: cuenta privada o casi sin seguidores.` })
           const next = (spare.get(cur.id + '|' + p.network) || []).shift()
           if (next) { cur.socials.push(next); retry.push({ c: cur, p: next }) }
           return
         }
         cur.socials = cur.socials.map((x) => (x.url === p.url ? { ...x, followers: pr.followers ?? x.followers, bio: pr.bio || x.bio, at: Date.now() } : x))
+        fedOk.set(cur.id, [...(fedOk.get(cur.id) || []), p.network])
         // logo: la foto de perfil de su red (Facebook antes que Instagram, Instagram antes que TikTok)
         const pic = (pg.meta as { avatarData?: string } | undefined)?.avatarData
         const rank = (n?: string) => (n === 'facebook' ? 0 : n === 'instagram' ? 1 : 2)
@@ -673,6 +830,12 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
     }
     const retry = await readFeeds(accounts)
     if (retry.length) { step(`Probando otras ${retry.length} cuenta${retry.length === 1 ? '' : 's'} de la competencia…`, 50); await readFeeds(retry) }
+    main.forEach((c) => {
+      const tried = accounts.filter((a) => a.c.id === c.id).map((a) => a.p.network), ok = fedOk.get(c.id) || []
+      if (!tried.length) return
+      if (ok.length) note(c.id, { key: 'feeds', status: 'ok', note: `Leídas: ${[...new Set(ok)].join(', ')}${tried.some((n) => !ok.includes(n)) ? ` · no se pudieron abrir: ${[...new Set(tried.filter((n) => !ok.includes(n)))].join(', ')}` : ''}.` })
+      else if (!diag.get(c.id)?.some((d) => d.key === 'feeds')) note(c.id, { key: 'feeds', status: 'error', note: `No se pudieron abrir sus cuentas (${[...new Set(tried)].join(', ')}): ¿sesión cerrada o la red pidió verificación?` })
+    })
     // la misma foto en varios competidores es la de la cuenta conectada en el navegador, no su logo: se quita (vuelve el de antes)
     const shared = sharedLogos(competitors)
     competitors.forEach((c) => {
@@ -701,9 +864,16 @@ export async function researchSocial(opts: { competitors: Competitor[]; onStep?:
       step(`Leyendo ${todo.length} publicaciones y reels de la competencia y del sector…`, 60)
       const rp = await publisherCommandRetry('sites', { sites: todo.map((t, i) => ({ key: 'r' + i, urls: [t.url], per: 1, render: t.p.network === 'facebook' || t.p.network === 'instagram' ? 'force' : true, wait: 3500 })), perSite: 1 }, 12 * 60_000, (msg) => step(msg))
       const pages = new Map(((rp.ok ? (rp.sites as { key: string; pages: (SitePage & { meta?: Record<string, string> })[] }[]) : []) || []).map((x) => [x.key, x.pages[0]]))
-      todo.forEach((t, i) => { const pg = pages.get('r' + i); if (pg) posts.push({ ...postFromPage(t.c, t.p.network, t.url, pg, t.label), ...(t.ref ? { referent: true } : {}) }) })
+      todo.forEach((t, i) => { const pg = pages.get('r' + i); if (pg) posts.push({ ...postFromPage(t.c, t.p.network, t.url, pg, t.label), account: t.p.url, ...(t.ref ? { referent: true } : {}) }) })
     }
+    main.forEach((c) => {
+      const n = posts.filter((p) => !p.referent && todo.some((t) => t.c.id === c.id && t.url === p.url)).length, chosen = picks.filter((x) => x.c.id === c.id).length
+      if (accounts.some((a) => a.c.id === c.id)) note(c.id, n ? { key: 'posts', status: 'ok', note: `${n} publicaci${n === 1 ? 'ón leída' : 'ones leídas'} (de las más recientes).` } : { key: 'posts', status: chosen ? 'omitido' : 'vacio', note: chosen ? 'Sus publicaciones recientes ya se leyeron hace poco o entran en la próxima actualización.' : 'No se encontraron publicaciones en sus cuentas (¿sesión cerrada?).' })
+    })
   }
+  // sin cuentas: nada que leer
+  main.forEach((c) => { const cur = competitors.find((x) => x.id === c.id)!; if (!cur.socials.length && !diag.get(c.id)?.some((d) => d.key === 'feeds')) note(c.id, { key: 'feeds', status: 'noexiste', note: 'No se le conoce ninguna cuenta en Facebook, Instagram ni TikTok.' }) })
+  competitors.forEach((c) => { if (diag.has(c.id)) c.diag = withDiag(c, diag.get(c.id)!).diag })
   step('Redes sociales de la competencia revisadas', 100)
   return { posts, competitors, error: posts.length || !error ? '' : error }
 }

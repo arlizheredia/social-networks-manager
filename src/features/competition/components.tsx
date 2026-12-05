@@ -9,13 +9,15 @@ import { ReportArticle } from '@/components/ReportArticle'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
-import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, type Competitor, type PriceRef, type SavedCompReport } from './store'
+import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, confirmSocial, rejectSocial, type Competitor, type PriceRef, type SavedCompReport } from './store'
 import { compHtml, compTitle, consolidatedHtml } from './html'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
 import { addCompetitor, useFilling } from './addCompetitor'
+import { DiagPanel } from './DiagPanel'
 import { withCurrentStatus } from './reportStatus'
 import { recreateReport, useRecreating } from './runAnalysis'
+import { budget, setPlanOff, usePlanOff } from './plan'
 import { pickQueries, researchCompetitor, researchOnWeb, researchSocial, similarQueries } from './websearch'
 import { byNet, isSocialNet, metricsTxt, postKey, SOCIAL_TXT, SOCIAL_V, uniquePosts } from './social'
 import { fmtFollowers } from './influencers'
@@ -132,6 +134,7 @@ function CompetitorDialog({ c, onClose }: { c: Competitor | null; onClose: () =>
         <Button variant="text" onClick={onClose}>Cancelar</Button><Button disabled={!!busy} onClick={save}>Guardar</Button>
       </>}>
       <p className="mb-3 text-sm text-text-2">{f.source === 'detectado' ? `Creada por la IA${f.detectedAt ? ' el ' + new Date(f.detectedAt).toLocaleDateString('es') : ''} a partir de ${f.mentions || 0} comentario${f.mentions === 1 ? '' : 's'}${f.page ? ' (incluye su propia página)' : ''}. ` : ''}Corrige lo que no sea exacto: lo que cambies ya no lo sobrescribe la detección automática. Si cambias el nombre o los otros nombres, pulsa «Buscar de nuevo en Internet» para completar la ficha con ellos.{f.manual?.length ? ` Corregido: ${f.manual.length} campo${f.manual.length === 1 ? '' : 's'}.` : ''}</p>
+      {c && <DiagPanel id={c.id} onDone={(x) => { setF(x); setBase(x); setRefText((x.refUrls || []).join('\n')); setCatText((x.catalogUrls || []).join('\n')) }} />}
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <Field label="Nombre *"><Input autoFocus maxLength={80} value={f.name} onChange={(e) => up({ name: e.target.value })} placeholder="Ej.: Fagales Market" /></Field>
         <Field label="Otros nombres" hint="Separados por comas: cómo lo escribe la gente."><Input value={f.aliases.join(', ')} onChange={(e) => up({ aliases: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} placeholder="Fagales, Fagales Mkt" /></Field>
@@ -184,18 +187,21 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   const unmeasured = canMeasure && ((!st.brand.site && !!st.brand.urls?.length) || st.competitors.some((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || '') && !c.site))
   // quedan búsquedas de tiendas parecidas a la marca sin hacer: la búsqueda sigue ampliándose
   const morePending = pickQueries(similarQueries(prefs.client || prefs.terms.split(',')[0]?.trim() || 'tu marca', st.brand, st.provinces), st.webQueries || {}, 0).pending > 0
-  if (opts.maxAgeMs && !unmeasured && !morePending && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
+  // (en modo pruebas nunca se reutiliza: se busca de nuevo)
+  if (opts.maxAgeMs && !usePlanOff.getState().off && !unmeasured && !morePending && st.lastWeb && st.lastWeb.key === key && Date.now() - st.lastWeb.at < opts.maxAgeMs) {
     // la búsqueda en Google se reutiliza, pero las redes sociales tienen su propia frecuencia
     // (y se vuelven a leer si cambió la forma de leerlas, aunque fuera hace poco)
     if (Date.now() - (st.socialPosts?.at || 0) > opts.maxAgeMs || st.socialPosts?.v !== SOCIAL_V) await runSocialResearch(onStep).catch(() => {})
     return { brandProfile: st.brand, brandFound: [], competitors: st.competitors, found: [], refreshed: [], blocked: false, error: '', brand: prefs.client || 'tu marca', reused: true }
   }
   const brand = prefs.client || prefs.terms.split(',')[0]?.trim() || 'tu marca'
+  // tiempo máximo de la actualización (25 min): si se acaba, las lecturas opcionales quedan para la siguiente
+  const B = budget(25 * 60_000)
   const more = st.adLibrary || st.telegram
   // Google ocupa la primera parte; luego la Biblioteca de anuncios y Telegram y, al final, las redes sociales
-  const r = await researchOnWeb({ provinces: st.provinces, brand, brandKeys: brandKeys(), brandProfile: st.brand, competitors: st.competitors, ignored: st.ignored, onStep: (x, p) => onStep?.(x, p == null ? undefined : p * (more ? 0.6 : 0.8)) })
+  const r = await researchOnWeb({ provinces: st.provinces, brand, brandKeys: brandKeys(), brandProfile: st.brand, competitors: st.competitors, ignored: st.ignored, budget: B, onStep: (x, p) => onStep?.(x, p == null ? undefined : p * (more ? 0.6 : 0.8)) })
   let competitors = r.competitors, found = r.found, extra = { ads: 0, channels: 0, needsUpdate: false, error: '' }
-  if (more) {
+  if (more && !B.over(8 * 60_000)) {
     try {
       const m = await researchMoreSources({ provinces: st.provinces, brandKeys: brandKeys(), competitors, ignored: st.ignored, adLibrary: st.adLibrary, telegram: st.telegram, onStep: (x, p) => onStep?.(x || 'Anuncios y Telegram…', p == null ? undefined : 60 + p * 0.2) })
       competitors = m.competitors; found = [...found, ...m.found]; extra = { ads: m.ads, channels: m.channels, needsUpdate: m.needsUpdate, error: m.error }
@@ -215,9 +221,9 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
  * Redes sociales de la competencia: sus cuentas y sus reels y publicaciones con más impacto (con tus sesiones abiertas
  * en el navegador). Se acumulan las del último año (hasta 1000), sin repetir y con la actividad más reciente.
  */
-export async function runSocialResearch(onStep?: (s: string, pct?: number) => void) {
+export async function runSocialResearch(onStep?: (s: string, pct?: number) => void, only?: string[]) {
   const base = useCompetition.getState().competitors
-  const so = await researchSocial({ competitors: base, onStep })
+  const so = await researchSocial({ competitors: base, onStep, only })
   commitCompetitors(so.competitors, base)
   // (sin repetir: la misma publicación con otra dirección cuenta una vez; la leída ahora sustituye a la anterior)
   const now = new Set(so.posts.map((p) => postKey(p.url)))
@@ -225,7 +231,8 @@ export async function runSocialResearch(onStep?: (s: string, pct?: number) => vo
   // (lo leído con versiones anteriores de la lectura se descarta)
   const prev = useCompetition.getState().socialPosts
   const keep2 = prev?.v === SOCIAL_V ? keep : []
-  setComp({ socialPosts: { at: Date.now(), v: SOCIAL_V, error: so.error || '', posts: uniquePosts([...so.posts, ...keep2]).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 1000) } })
+  // (leer un solo competidor no cuenta como revisión de las redes de todos)
+  setComp({ socialPosts: { at: only ? prev?.at || 0 : Date.now(), v: SOCIAL_V, error: so.error || '', posts: uniquePosts([...so.posts, ...keep2]).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 1000) } })
   return so
 }
 
@@ -239,6 +246,7 @@ export function WebResearch({ compact, part, className }: { compact?: boolean; /
   // el porcentaje solo avanza (los avisos sin porcentaje conservan el último)
   const setBusy = (v: string | null, p?: number) => setRun((st) => ({ research: v, researchPct: v == null ? 0 : p == null ? st.researchPct : Math.max(st.researchPct, Math.round(p)) }))
   const generating = useCompRun((s) => !!s.step)
+  const planOff = usePlanOff((s) => s.off)
   const go = async () => {
     if (useCompRun.getState().research || useCompRun.getState().step) return
     setBusy('Buscando…')
@@ -252,6 +260,7 @@ export function WebResearch({ compact, part, className }: { compact?: boolean; /
   const status = [!ext ? 'Necesita la extensión de Chrome.' : '', socialAt && !busy ? `Redes de la competencia revisadas: ${new Date(socialAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ${socialN} publicaciones` : '',
     b.analyzedAt && !busy ? `Última búsqueda: ${new Date(b.analyzedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean)
   if (part === 'button') return button
+  if (part === 'status' && planOff) return <div className="flex flex-wrap items-center gap-2 text-xs"><span className="inline-flex items-center gap-1 rounded-md bg-warn/15 px-1.5 py-0.5 text-text"><Icon name="science" className="!text-[14px] text-warn" />Modo pruebas: cada búsqueda lee todo de nuevo</span><button type="button" className="text-primary underline" onClick={() => setPlanOff(false)}>Desactivar</button>{status.length > 0 && <span className={cn(ext ? 'text-text-2' : 'text-warn')}>{status.join(' · ')}</span>}</div>
   if (part === 'status') return status.length ? <p className={cn('text-xs', ext ? 'text-text-2' : 'text-warn')}>{status.join(' · ')}</p> : null
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -276,16 +285,23 @@ function CompLogo({ c, icon, shared }: { c: Competitor; icon: string; shared?: S
 /** Perfiles del competidor en redes sociales (para estudiar sus dinámicas) y cuántas publicaciones suyas se leyeron. */
 function SocialRow({ c }: { c: Competitor }) {
   const posts = useCompetition((s) => s.socialPosts?.posts)
-  const mine = (posts || []).filter((p) => p.source === 'perfil' && p.who === c.name)
+  const rejected = new Set(c.socialsRejected || [])
+  const mine = (posts || []).filter((p) => p.source === 'perfil' && p.who === c.name && !(p.account && rejected.has(p.account)))
   const socials = (c.socials || []).filter((p) => isSocialNet(p.network)).sort(byNet)
   const combos = c.combos?.length ? <span className="text-text-2">· {c.combos.length} combo{c.combos.length === 1 ? ' leído' : 's leídos'}</span> : null
   if (!socials.length) return <div className="mt-1 text-[11px] text-text-3">Sin perfiles de Facebook, Instagram ni TikTok · se buscan solos en cada búsqueda en Internet; también puedes añadirlos en su ficha (direcciones de referencia) {combos}</div>
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
       {socials.map((p) => (
-        <a key={p.url} href={p.url} target="_blank" rel="noopener" title={`Perfil en ${SOCIAL_TXT[p.network]}${p.at ? ` · leído el ${new Date(p.at).toLocaleDateString('es')}` : ''}`} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-text no-underline hover:bg-text/8">
-          <BrandIcon brand={p.network} size={12} />{/^\d+$/.test(p.handle) ? 'Página de Facebook' : '@' + p.handle.replace(/^@/, '')}{p.followers != null && <span className="text-text-2">· {fmtFollowers(p.followers)}</span>}
-        </a>
+        <span key={p.url} className={cn('inline-flex items-center rounded-md', p.confirmed === false ? 'border border-dashed border-warn' : 'bg-surface-2')}>
+          <a href={p.url} target="_blank" rel="noopener" title={`Perfil en ${SOCIAL_TXT[p.network]}${p.confirmed === false ? ' · encontrado en Google: confirma si es suyo' : p.source === 'sitio' ? ' · enlazado desde su sitio' : ''}${p.at ? ` · leído el ${new Date(p.at).toLocaleDateString('es')}` : ''}`} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-text no-underline hover:bg-text/8">
+            <BrandIcon brand={p.network} size={12} />{/^\d+$/.test(p.handle) ? 'Página de Facebook' : '@' + p.handle.replace(/^@/, '')}{p.followers != null && <span className="text-text-2">· {fmtFollowers(p.followers)}</span>}{p.confirmed === false && <span className="text-warn">· por confirmar</span>}
+          </a>
+          {p.confirmed === false && <>
+            <button type="button" className="grid size-6 place-items-center rounded-md text-success hover:bg-text/8" title="Sí, es su cuenta" aria-label={`Confirmar la cuenta de ${SOCIAL_TXT[p.network]} @${p.handle}`} onClick={() => confirmSocial(c.id, p.url)}><Icon name="check" className="!text-[16px]" /></button>
+            <button type="button" className="grid size-6 place-items-center rounded-md text-error hover:bg-text/8" title="No es su cuenta: no se vuelve a asociar y sus publicaciones dejan de contar" aria-label={`Descartar la cuenta de ${SOCIAL_TXT[p.network]} @${p.handle}`} onClick={() => rejectSocial(c.id, p.url)}><Icon name="close" className="!text-[16px]" /></button>
+          </>}
+        </span>
       ))}
       {combos}
       {mine.length > 0 && <span className="text-text-2">· {mine.length} publicaci{mine.length === 1 ? 'ón leída' : 'ones leídas'}{(() => { const b = [...mine].sort((a, z) => z.reach - a.reach)[0]; return b ? <> · la de más impacto: <a href={b.url} target="_blank" rel="noopener">{metricsTxt(b) || 'ver'}</a></> : null })()}</span>}
