@@ -10,7 +10,9 @@ import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
 import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, confirmSocial, rejectSocial, type Competitor, type PriceRef, type SavedCompReport } from './store'
-import { compHtml, compTitle, consolidatedHtml } from './html'
+import { compHtml, compParts, compTitle, consolidatedHtml } from './html'
+import { ReportPartsDialog } from './ReportPartsDialog'
+import { countSections, loadOmit } from './reportParts'
 import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
 import { addCompetitor, useFilling } from './addCompetitor'
@@ -39,8 +41,14 @@ export const stamp = (t: number | string) => { const d = new Date(t), p = (n: nu
 export const compFileName = (brand: string, generatedAt: number | string) => `Informe de la competencia y redes sociales - ${brand}-${stamp(generatedAt)}`
 
 /** Vista del informe con copiar y exportar (Word, PDF, HTML). */
-export function CompReportView({ html, file, back, dashboard, rid }: { html: string; title?: string; file: string; back?: { label: string; onClick: () => void }; dashboard?: ReactNode; /** informe guardado: se recrea al abrirlo con las fichas y los datos actuales */ rid?: string }) {
+export function CompReportView({ html: full, file, back, dashboard, rid, model }: { html: string; title?: string; file: string; /** con el modelo se pueden elegir las secciones que se exportan */ model?: CompModel; back?: { label: string; onClick: () => void }; dashboard?: ReactNode; /** informe guardado: se recrea al abrirlo con las fichas y los datos actuales */ rid?: string }) {
   const [view, setView] = useState<'panel' | 'report'>(dashboard ? 'panel' : 'report')
+  // secciones elegidas: lo que se ve en «Informe para exportar» es lo que se exporta (y se copia)
+  const [omit, setOmit] = useState<string[]>(loadOmit)
+  const [picking, setPicking] = useState(false)
+  const html = useMemo(() => (model && omit.length ? compHtml(model, omit) : full), [model, omit, full])
+  const present = useMemo(() => (picking && model ? compParts(model) : null), [picking, model])
+  const cnt = countSections(omit)
   // al abrir un informe guardado se recrea (rápido, sin Internet) con las fichas actuales, si cambiaron desde la
   // última vez; mientras tanto se ve el guardado. El nuevo sustituye al guardado y la vista lo sigue sola
   const recreating = useRecreating((s) => (rid ? !!s[rid] : false))
@@ -74,11 +82,17 @@ export function CompReportView({ html, file, back, dashboard, rid }: { html: str
               <MenuItem icon="description" onClick={() => { close(); downloadWord(file, file, html) }}>Word (.doc)</MenuItem>
               <MenuItem icon="picture_as_pdf" onClick={() => { close(); printPdf(file, html) }}>PDF (imprimir)</MenuItem>
               <MenuItem icon="html" onClick={() => { close(); downloadHtml(file, file, html) }}>Página web (.html)</MenuItem>
+              {model && <MenuItem icon="checklist" onClick={() => { close(); setPicking(true) }}>Elegir secciones…</MenuItem>}
             </>}
           </Popover>
         </div>
       </div>
+      {model && omit.length > 0 && (!dashboard || view === 'report') && (
+        <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-text-2"><Icon name="checklist" className="!text-[16px]" />Se exportan {cnt.kept} de {cnt.total} secciones.
+          <Button size="sm" variant="text" onClick={() => setPicking(true)}>Cambiar</Button><Button size="sm" variant="text" onClick={() => setOmit([])}>Todo</Button></p>
+      )}
       {dashboard && view === 'panel' ? dashboard : <ReportArticle html={html} />}
+      {model && <ReportPartsDialog open={picking} omit={omit} present={present} onClose={() => setPicking(false)} onApply={setOmit} />}
     </div>
   )
 }

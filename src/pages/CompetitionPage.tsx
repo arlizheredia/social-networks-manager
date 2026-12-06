@@ -72,7 +72,7 @@ function Analyses({ brand }: { brand: string }) {
     setView(evolutionView(a.id, a.provinces, await fullReports(runsOf(hist.list, a))))
   }
 
-  if (model) return <CompReportView rid={hist.list.find((x) => x.model === run0.model)?.id} html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />
+  if (model) return <CompReportView rid={hist.list.find((x) => x.model === run0.model)?.id} model={model} html={compHtml(model)} title={compTitle(model)} file={compFileName(model.brand, model.generatedAt)} dashboard={<CompDashboard m={model} />} back={{ label: 'Volver a los análisis', onClick: () => setRun({ model: null }) }} />
   if (view) return <CompReportView {...view} dashboard={view.model ? <CompDashboard m={view.model} /> : undefined} back={{ label: 'Volver a los análisis', onClick: () => setView(null) }} />
   return (
     <div className="space-y-4">

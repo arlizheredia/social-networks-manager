@@ -27,6 +27,44 @@ const postLink = (url: string) => `<a href="${esc(url)}">${esc(url.replace(/^htt
 const dropped = (x: string) => /botones de compra/i.test(x)
 const ulHtml = (a: string[]) => (a.length ? '<ul>' + a.map((x) => `<li>${x}</li>`).join('') + '</ul>' : '')
 
+/**
+ * Secciones y apartados del informe que se pueden elegir al exportar (por grupos). Las fijas van siempre: portada,
+ * resumen y, desde las propuestas de contenido, el final (contenidos, conclusiones, anexos y referencias). Los anexos
+ * de una sección quitada tampoco van.
+ */
+export interface ReportPart { id: string; title: string; fixed?: boolean; children?: { id: string; title: string }[] }
+export const REPORT_PARTS: ReportPart[] = [
+  { id: 'portada', title: 'Portada e indicadores', fixed: true },
+  { id: 'resumen', title: 'Resumen ejecutivo', fixed: true },
+  { id: 'panorama', title: 'Panorama competitivo', children: [{ id: 'panorama.principales', title: 'Competidores principales' }, { id: 'panorama.otros', title: 'Otros competidores' }, { id: 'panorama.comparativa', title: 'Comparativa con la competencia' }] },
+  { id: 'oferta', title: 'Oferta y precios', children: [{ id: 'oferta.combos', title: 'Combos de comida' }, { id: 'oferta.precios', title: 'Rango de precios publicados' }, { id: 'oferta.contenido', title: 'Qué llevan los combos y qué se pide' }] },
+  { id: 'digital', title: 'Presencia digital', children: [{ id: 'digital.sitio', title: 'Sitio oficial frente a la competencia' }, { id: 'digital.anuncios', title: 'Publicidad y canales de Telegram' }, { id: 'digital.dinamicas', title: 'Dinámicas en redes sociales con más alcance' }, { id: 'digital.competidores', title: 'Contenidos, ofertas y comunidad de cada competidor' }, { id: 'digital.influencers', title: 'Influencers y competencia' }, { id: 'digital.diaspora', title: 'Tu sitio para la diáspora' }] },
+  { id: 'provincias', title: 'Consolidación por provincia' },
+  { id: 'voz', title: 'La voz del cliente', children: [{ id: 'voz.competencia', title: 'Referencias a la competencia' }, { id: 'voz.gusta', title: 'Lo que les gusta de la marca' }, { id: 'voz.amenazas', title: 'Amenazas para la marca' }] },
+  { id: 'oportunidades', title: 'Oportunidades y recomendaciones', children: [{ id: 'oportunidades.priorizadas', title: 'Oportunidades priorizadas' }, { id: 'oportunidades.recomendaciones', title: 'Recomendaciones y próximos pasos' }] },
+  { id: 'contenidos', title: 'Propuestas de contenido', fixed: true },
+  { id: 'conclusiones', title: 'Conclusiones', fixed: true },
+  { id: 'anexos', title: 'Anexos (los de las secciones elegidas)', fixed: true },
+  { id: 'referencias', title: 'Referencias y firma', fixed: true },
+]
+/** Lo que se puede quitar: los apartados de cada grupo, o el grupo si no tiene apartados. */
+export const optionalIds = () => REPORT_PARTS.filter((p) => !p.fixed).flatMap((p) => (p.children ? p.children.map((c) => c.id) : [p.id]))
+/** Anexos y los apartados de los que dependen: el anexo va si queda alguno de ellos. */
+const ANNEX_OF: Record<string, string[]> = {
+  'Precios detectados': ['oferta.combos', 'oferta.precios', 'oferta.contenido'],
+  'Comparativo en terreno y digital': ['oportunidades.priorizadas'],
+  'Sitios: estilo y productos': ['digital.sitio'],
+  'Consultas de cobertura en los comentarios': ['voz.competencia', 'voz.gusta', 'voz.amenazas'],
+}
+/* apartados con contenido en el informe que se está generando (para no ofrecer los que no saldrían) */
+let PRESENT: Set<string> | null = null
+
+/** Apartados con contenido en un informe (los demás se muestran atenuados al elegir qué exportar). */
+export function compParts(m: CompModel): Set<string> {
+  PRESENT = new Set()
+  try { compHtml(m); return PRESENT } finally { PRESENT = null }
+}
+
 /** Título de todos los informes de competencia: «Informe de la competencia y redes sociales - <cliente/marca>». */
 export const compTitle = (m: Pick<CompModel, 'brand'>) => `Informe de la competencia y redes sociales - ${m.brand}`
 const join = (a: string[]) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1])
@@ -405,19 +443,27 @@ const threat = (t: Threat, i: number) => `<p class="lead"><b>${i + 1}. ${esc(t.n
  * recomendaciones y contenidos) → conclusiones. Los detalles (listas completas, tablas por competidor, notas sobre
  * los datos) van en los anexos para que el cuerpo se lea rápido.
  */
-export function compHtml(m: CompModel) {
+export function compHtml(m: CompModel, omit: readonly string[] = []) {
   R = refRegistry(); RM = m
+  const off = new Set(omit.filter((x) => optionalIds().includes(x)))
   const H: string[] = []
   let sec = 0, sub = 0
   const h2 = (t: string) => { sec++; sub = 0; return `<h2>${sec}. ${esc(t)}</h2>` }
   const h3 = (t: string) => `<h3>${sec}.${++sub} ${esc(t)}</h3>`
   const h4 = (t: string) => `<h4>${esc(t)}</h4>`
-  /** Sección con sus apartados: solo los que tienen contenido. */
-  const section = (title: string, parts: [string, string][], intro = '') => {
-    const ok = parts.filter(([, body]) => body)
-    if (!ok.length && !intro) return
-    H.push(h2(title)); if (intro) H.push(intro)
-    ok.forEach(([t, body]) => H.push(h3(t), body))
+  /**
+   * Sección con sus apartados: solo los elegidos y con contenido. Cada apartado se escribe solo si va (así sus fuentes
+   * no entran en las referencias); si se quitan todos, la sección no va.
+   */
+  const section = (title: string, parts: [string, string, () => string][], intro: string | (() => string) = '') => {
+    const kept = parts.filter(([id]) => !off.has(id))
+    if (!kept.length) return
+    const ok = kept.map(([id, t, body]) => [id, t, body()] as const).filter(([, , b]) => b)
+    ok.forEach(([id]) => PRESENT?.add(id))
+    const iv = typeof intro === 'function' ? intro() : intro
+    if (!ok.length && !iv) return
+    H.push(h2(title)); if (iv) H.push(iv)
+    ok.forEach(([, t, body]) => H.push(h3(t), body))
   }
 
   H.push(cover(compTitle(m), [`${m.period} · ${join(m.provinces)} · ${m.network}${m.author ? ` · ${m.author}` : ''}`,
@@ -432,29 +478,31 @@ export function compHtml(m: CompModel) {
   const alta = m.threats.filter((t) => t.tier === 'alta'), media = m.threats.filter((t) => t.tier === 'media'), ref = m.threats.filter((t) => t.tier === 'referencia')
   const others = [media.length ? `<p><b>Segundo anillo</b></p>${ulHtml(media.map(threatLine))}` : '', ref.length ? `<p><b>Referencias de modelo</b></p>${ulHtml(ref.map(threatLine))}` : ''].join('')
   section('Panorama competitivo', [
-    ['Competidores principales', alta.length ? `<p class="muted">Por nivel de amenaza en ${esc(join(m.provinces))}: presencia, pago, rapidez, confianza, reputación y menciones en los comentarios.</p>` + alta.map(threat).join('') : ''],
-    ['Otros competidores', others],
-    ['Comparativa con la competencia', comparisonBody(m)],
+    ['panorama.principales', 'Competidores principales', () => alta.length ? `<p class="muted">Por nivel de amenaza en ${esc(join(m.provinces))}: presencia, pago, rapidez, confianza, reputación y menciones en los comentarios.</p>` + alta.map(threat).join('') : ''],
+    ['panorama.otros', 'Otros competidores', () => others],
+    ['panorama.comparativa', 'Comparativa con la competencia', () => comparisonBody(m)],
   ], m.threats.length ? '' : '<p>No hay competidores con presencia identificada en alguna provincia. Créalos o complétalos en Competencia › Competidores.</p>')
 
   // 3. qué venden y a qué precio
   section('Oferta y precios', [
-    ['Combos de comida', combosBody(m)],
-    ['Rango de precios publicados', pricesBody(m)],
-    ['Qué llevan los combos y qué se pide', contentBody(m)],
+    ['oferta.combos', 'Combos de comida', () => combosBody(m)],
+    ['oferta.precios', 'Rango de precios publicados', () => pricesBody(m)],
+    ['oferta.contenido', 'Qué llevan los combos y qué se pide', () => contentBody(m)],
   ])
 
   // 4. cómo venden y comunican
   section('Presencia digital', [
-    ['Sitio oficial frente a la competencia', sitesBody(m)],
-    ['Publicidad y canales de Telegram', adsBody(m)],
-    ['Dinámicas en redes sociales con más alcance', dynamicsBody(m)],
-    ['Contenidos, ofertas y comunidad de cada competidor', byCompetitorBody(m)],
-    ['Influencers y competencia', collabsBody(m)],
-    ['Tu sitio para la diáspora', diasporaBody(m)],
+    ['digital.sitio', 'Sitio oficial frente a la competencia', () => sitesBody(m)],
+    ['digital.anuncios', 'Publicidad y canales de Telegram', () => adsBody(m)],
+    ['digital.dinamicas', 'Dinámicas en redes sociales con más alcance', () => dynamicsBody(m)],
+    ['digital.competidores', 'Contenidos, ofertas y comunidad de cada competidor', () => byCompetitorBody(m)],
+    ['digital.influencers', 'Influencers y competencia', () => collabsBody(m)],
+    ['digital.diaspora', 'Tu sitio para la diáspora', () => diasporaBody(m)],
   ])
 
   // 5. dónde
+  if (!off.has('provincias')) {
+  PRESENT?.add('provincias')
   H.push(h2('Consolidación por provincia'))
   if (brandSummary(m.brandSite?.summary)) H.push(`<p><b>${esc(m.brand)} según su sitio:</b> ${esc(m.brandSite!.summary)}${citeBrand(3)}</p>`)
   H.push(table(['', ...m.provinceRows.map((r) => r.name)], [
@@ -464,6 +512,7 @@ export function compHtml(m: CompModel) {
     ['Debilidad frente a la competencia', ...m.provinceRows.map((r) => r.weakness)],
     ['Oportunidad concreta', ...m.provinceRows.map((r) => r.opportunity)],
   ]))
+  }
 
   // 6. qué dicen los clientes (solo con comentarios analizados): la competencia, lo que gusta y lo que amenaza a la marca
   if (m.social.total > 0 || m.coverageQs.length > 0) {
@@ -471,16 +520,16 @@ export function compHtml(m: CompModel) {
     // cada cita se muestra una sola vez en el apartado
     const shown = new Set<string>()
     const quotes = (qs: { author: string; text: string }[]) => qs.filter((x) => !shown.has(x.text) && !!shown.add(x.text)).map((x) => `<blockquote>«${esc(x.text)}» — ${esc(x.author)}</blockquote>`).join('')
-    const base = `<p>Base: ${m.sources.tracks.length ? esc(m.sources.tracks.map((t) => `«${t.name}»`).join(', ')) + ` (${m.social.total} comentarios en publicaciones de ${esc(m.brand)})` + R.citeAll(m.webRefs?.posts) : 'sin seguimientos en el periodo'}.${m.social.reading[0] ? ' ' + esc(m.social.reading[0]) : ''}</p>`
+    const base = () => `<p>Base: ${m.sources.tracks.length ? esc(m.sources.tracks.map((t) => `«${t.name}»`).join(', ')) + ` (${m.social.total} comentarios en publicaciones de ${esc(m.brand)})` + R.citeAll(m.webRefs?.posts) : 'sin seguimientos en el periodo'}.${m.social.reading[0] ? ' ' + esc(m.social.reading[0]) : ''}</p>`
     section(`La voz del cliente en ${m.network}`, [
-      ['Referencias a la competencia', V?.rivals.length ? table(['Competidor', 'Menciones', 'La prefieren', 'Lo que dicen'], V.rivals.map((r) => [
+      ['voz.competencia', 'Referencias a la competencia', () => V?.rivals.length ? table(['Competidor', 'Menciones', 'La prefieren', 'Lo que dicen'], V.rivals.map((r) => [
         { html: esc(r.name) + pendTag(r.pending) + citeComp(r.name) }, String(r.n), r.favor ? String(r.favor) : '—', { html: r.quotes.map((x) => (shown.add(x.text), `«${esc(x.text)}» — ${esc(x.author)}`)).join('<br>') || '—' }]))
         : V ? `<p>Los clientes no mencionan a la competencia en los comentarios del periodo.</p>` : ''],
-      [`Lo que les gusta de ${m.brand}`, V?.likes.length ? V.likes.map((l) => callout(`<p><b>${esc(l.topic)}</b> · ${l.n} comentario${l.n === 1 ? '' : 's'} a favor</p>${quotes(l.quotes)}`, 'good')).join('') : ''],
-      [`Amenazas para ${m.brand}`, V?.threats.length ? V.threats.map((t) => callout(`<p><b>${esc(t.topic)}.</b> ${esc(t.detail)}</p>${quotes(t.quotes)}`, 'bad')).join('')
+      ['voz.gusta', `Lo que les gusta de ${m.brand}`, () => V?.likes.length ? V.likes.map((l) => callout(`<p><b>${esc(l.topic)}</b> · ${l.n} comentario${l.n === 1 ? '' : 's'} a favor</p>${quotes(l.quotes)}`, 'good')).join('') : ''],
+      ['voz.amenazas', `Amenazas para ${m.brand}`, () => V?.threats.length ? V.threats.map((t) => callout(`<p><b>${esc(t.topic)}.</b> ${esc(t.detail)}</p>${quotes(t.quotes)}`, 'bad')).join('')
         : V ? `<p>No se detectan amenazas en los comentarios del periodo: nadie prefiere a la competencia ni hay puntos débiles marcados.</p>` : ''],
       // informes guardados antes de este apartado
-      ['Temas recurrentes', V ? '' : ul(m.social.themes)],
+      ['voz.gusta', 'Temas recurrentes', () => (V ? '' : ul(m.social.themes))],
     ], base)
   }
 
@@ -488,8 +537,8 @@ export function compHtml(m: CompModel) {
   const opps = m.fieldDigital && m.fieldDigital.rows.length >= 2 ? m.fieldDigital.opportunities : []
   const recs = m.recommendations.filter((r) => !dropped(r))
   section('Oportunidades y recomendaciones', [
-    ['Oportunidades priorizadas', opps.length ? '<p class="muted">Del comparativo en terreno y digital con la competencia (detalle en los anexos).</p>' + table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], opps.map((o) => [{ html: o.prioridad === 'alta' ? badge('Alta', 'bad') : badge('Media', 'warn') }, `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])) : ''],
-    ['Recomendaciones y próximos pasos', recs.length ? '<ol>' + recs.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>' : ''],
+    ['oportunidades.priorizadas', 'Oportunidades priorizadas', () => opps.length ? '<p class="muted">Del comparativo en terreno y digital con la competencia (detalle en los anexos).</p>' + table(['Prioridad', 'Ámbito', 'Oportunidad', 'Acción propuesta'], opps.map((o) => [{ html: o.prioridad === 'alta' ? badge('Alta', 'bad') : badge('Media', 'warn') }, `${o.area} · ${o.canal.toLowerCase()}`, o.hallazgo, o.accion])) : ''],
+    ['oportunidades.recomendaciones', 'Recomendaciones y próximos pasos', () => recs.length ? '<ol>' + recs.map((r) => `<li>${esc(r)}</li>`).join('') + '</ol>' : ''],
   ])
 
   // 8. contenidos
@@ -501,12 +550,12 @@ export function compHtml(m: CompModel) {
   // anexos: el detalle
   const priceRow = (p: CompModel['prices'][number]): Cell[] => [/comentario/i.test(p.note) ? { html: esc(p.competitor) + R.citeAll(m.webRefs?.posts.slice(0, 1)) } : nameCell(p.competitor), p.product, p.price, p.note]
   const annexes = ([
-    ['Precios detectados', m.prices.length ? table(['Competidor', 'Producto / combo', 'Precio', 'Observación'], m.prices.map(priceRow)) : ''],
-    ['Comparativo en terreno y digital', fieldDigitalAnnex(m)],
-    ['Sitios: estilo y productos', sitesAnnex(m)],
-    ['Consultas de cobertura en los comentarios', m.coverageQs.length ? table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])) : ''],
-    ['Notas sobre los datos', dataNotes(m)],
-  ] as const).filter(([, b]) => b)
+    ['Precios detectados', () => m.prices.length ? table(['Competidor', 'Producto / combo', 'Precio', 'Observación'], m.prices.map(priceRow)) : ''],
+    ['Comparativo en terreno y digital', () => fieldDigitalAnnex(m)],
+    ['Sitios: estilo y productos', () => sitesAnnex(m)],
+    ['Consultas de cobertura en los comentarios', () => m.coverageQs.length ? table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])) : ''],
+    ['Notas sobre los datos', () => dataNotes(m)],
+  ] as const).filter(([t]) => !ANNEX_OF[t] || ANNEX_OF[t].some((id) => !off.has(id))).map(([t, b]) => [t, b()] as const).filter(([, b]) => b)
   if (annexes.length) H.push(h2('Anexos'), ...annexes.flatMap(([t, b], i) => [`<h3>Anexo ${String.fromCharCode(65 + i)}. ${esc(t)}</h3>`, b]))
   // las fuentes guardadas que no se citaron en el texto (p. ej. páginas de la marca) también se listan
   // (solo las fuentes citadas en el texto: antes se añadían también todas las guardadas)
