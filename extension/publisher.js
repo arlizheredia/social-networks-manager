@@ -555,17 +555,31 @@ function readAi() {
   const own = (host) => /(^|\.)(google\.[a-z.]+|gstatic\.com|googleusercontent\.com|googleadservices\.com|doubleclick\.net|googlesyndication\.com|withgoogle\.com|blog\.google)$/.test(host);
   const skip = (el) => !!el.closest('header, footer, [role="navigation"], [role="banner"], #searchform, #gb, form');
   const root = document.querySelector('[data-subtree="aimc"]') || document.querySelector('[data-container-id="main-col"]') || document.querySelector('[role="main"]') || document.querySelector('#rcnt') || document.body;
-  const answer = String((root && root.innerText) || '').replace(/\n{3,}/g, '\n\n').trim();
-  const out = [], seen = new Set();
+  // el texto de la respuesta, sin las marcas y botones de la página («[Inicio del resaltado]», «+4», «Mostrar todo») ni la
+  // lista de fuentes repetida al final (empieza en «Probar sin personalización» o «Mostrar todo»)
+  const lines = String((root && root.innerText) || '').replace(/\[(inicio|fin) del resaltado\]|\[(start|end) of highlight\]/gi, '').split('\n').map((l) => l.trim());
+  const end = lines.findIndex((l) => /^(probar sin personalizaci[oó]n|mostrar todo|show all|try without personali[sz]ation)$/i.test(l));
+  const answer = (end > 0 ? lines.slice(0, end) : lines)
+    .filter((l) => l && !/^\[(inicio|fin) del resaltado\]$|^\[(start|end) of highlight\]$|^\+\d+$|^·|^(instagram|facebook|tiktok|youtube|telegram|whatsapp)$|^respuesta del modo ia para |^ai mode response for /i.test(l))
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const out = [];
   const add = (el, href) => {
     if (skip(el)) return;
     let u; try { u = new URL(real(href), location.href); } catch { return; }
     if (!/^https?:$/.test(u.protocol) || own(u.hostname.replace(/^www\./, ''))) return;
-    u.hash = ''; const url = u.href;
-    if (seen.has(url)) return; seen.add(url);
+    // (sin el seguimiento de Google ni de campañas: la misma fuente no se repite)
+    u.hash = ''; ['srsltid', 'gclid', 'fbclid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'].forEach((k) => u.searchParams.delete(k));
+    const url = u.href;
+    const dup = out.find((x) => x.url === url);
+    if (dup && /^[^:]{3,40}:\s/.test(dup.snippet)) return;
     const label = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
     const box = el.closest('li, p, td, tr, [role="listitem"], [role="article"]') || el.parentElement;
-    const ctx = box ? String(box.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    const txt = (n) => (n ? String(n.innerText || '').replace(/\s+/g, ' ').trim() : '');
+    let ctx = txt(box);
+    // un enlace suelto que cita una frase («Instagram · usuario» tras «Torres Nexus: Ofrece combos…»): el párrafo de antes
+    for (let n = box, k = 0; ctx.replace(label, '').trim().length < 40 && n && k < 4; k++) { const prev = n.previousElementSibling; if (prev && txt(prev).length >= 40) { ctx = txt(prev) + ' ' + ctx; break; } n = n.parentElement; }
+    // la misma fuente citada otra vez: se queda con la frase que la nombra («Torres Nexus: Ofrece…»), si la primera no lo hacía
+    if (dup) { if (/(^|\s)[A-ZÁÉÍÓÚÑ0-9][^\s:]*( [^\s:]+){0,3}:\s/.test(ctx)) dup.snippet = ctx.slice(0, 300); return; }
     out.push({title: (label || u.hostname.replace(/^www\./, '')).slice(0, 200), url, snippet: ctx.slice(0, 300)});
   };
   document.querySelectorAll('a[href]').forEach((a) => add(a, a.getAttribute('href') || a.href));
@@ -593,6 +607,13 @@ function readBing() {
   const empty = !!document.querySelector('.b_no') || /no hay resultados|there are no results/i.test(txt);
   return {challenge, results: out.slice(0, 20), empty};
 }
+/* Resultados sin el seguimiento de Google ni de campañas (srsltid, utm_*…) y sin repetir la misma dirección en una
+   consulta (también los guardados antes de esta versión). */
+function cleanHits(list) {
+  const seen = new Set();
+  return list.map((r) => { try { const u = new URL(r.url); ['srsltid', 'gclid', 'fbclid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'].forEach((k) => u.searchParams.delete(k)); return {...r, url: u.href}; } catch { return r; } })
+    .filter((r) => { const k = r.query + '|' + r.url; if (seen.has(k)) return false; seen.add(k); return true; });
+}
 async function webSearch(job) {
   // `pages`: páginas de resultados por consulta (1–3); `max`: consultas como máximo (16 por defecto, hasta 48)
   // `cacheDays`: días que se reutilizan los resultados de una misma consulta (7 por defecto; 0 = no reutilizar)
@@ -616,7 +637,7 @@ async function webSearch(job) {
   all.filter(fresh).forEach((x) => { if (cache[ckey(x)].answer) answers[x.q] = cache[ckey(x)].answer; });
   const queries = all.filter((x) => !fresh(x));
   if (cachedResults.length) progress(`Reutilizando ${all.length - queries.length} búsqueda${all.length - queries.length === 1 ? '' : 's'} de los últimos ${cacheDays} días…`);
-  if (!queries.length) return {ok: true, blocked: false, results: cachedResults, engine: 'google', cached: all.length, answers, ai: {state: 'cache'}};
+  if (!queries.length) return {ok: true, blocked: false, results: cleanHits(cachedResults), engine: 'google', cached: all.length, answers, ai: {state: 'cache'}};
   let ai = await aiState(); const fallbacks = []; let aiUsed = 0, sample = null;
   // Google, de una en una y con pausas como las de una persona (8–15 s, y 30–60 s cada 5 búsquedas) para no provocar
   // la verificación; si aun así aparece, la pestaña se pone al frente y se avisa: el usuario la resuelve y la búsqueda sigue
@@ -673,7 +694,7 @@ async function webSearch(job) {
         await sleep(500);
       }
       if (got && got.challenge) return null;
-      if (job && job.debug && !sample) { try { const [h] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({url: location.href, html: document.documentElement.outerHTML.slice(0, 400000)})}); sample = {...(h && h.result), text: got && got.answer, results: got && got.results}; } catch {} }
+      if (job && job.debug && !sample) { try { const [h] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => { const r = document.querySelector('[data-subtree="aimc"]') || document.querySelector('[data-container-id="main-col"]') || document.querySelector('[role="main"]') || document.body; const clean = (el) => { const c = el.cloneNode(true); c.querySelectorAll('style, script, svg, img, noscript').forEach((x) => x.remove()); return c.outerHTML; }; return {url: location.href, html: clean(r).slice(0, 600000), body: String(document.body.innerText || '').slice(0, 20000)}; }}); sample = {...(h && h.result), text: got && got.answer, results: got && got.results}; } catch {} }
       if (!got) return {fail: 'error'};
       if (!got.results.length) return {fail: got.len > 200 ? 'nosources' : 'timeout'};
       return {ok: true, answer: got.answer, results: got.results};
@@ -721,7 +742,7 @@ async function webSearch(job) {
     const keep = Object.entries(cache).filter(([, v]) => v && Date.now() - v.at < 30 * 864e5).sort((a, b) => b[1].at - a[1].at).slice(0, 600);
     await chrome.storage.local.set({searchCache: Object.fromEntries(keep)});
   } catch {}
-  const outAll = [...cachedResults, ...results];
+  const outAll = cleanHits([...cachedResults, ...results]);
   return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : '', answers,
     ai: {state: ai.offUntil > Date.now() ? 'off' : 'ok', reason: ai.reason || '', offUntil: ai.offUntil || 0, used: aiUsed, fallbacks}, ...(sample ? {sample} : {})};
 }

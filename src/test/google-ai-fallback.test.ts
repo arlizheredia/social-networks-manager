@@ -22,7 +22,7 @@ function harness(ai: (q: string) => AiOut | 'normal-only', store: Record<string,
       return [{ result: { challenge: false, empty: false, results: Array.from({ length: 5 }, (_, i) => ({ title: `R${i}`, url: `https://normal${i}.com/`, snippet: '' })) } }]
     } },
   }
-  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', `const sleep = () => Promise.resolve();\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('async function webSearch', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null) as (job: unknown) => Promise<{ ok: boolean; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
+  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', `const sleep = () => Promise.resolve();\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('function cleanHits', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null) as (job: unknown) => Promise<{ ok: boolean; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
   return { webSearch, store }
 }
 const answer = (n = 2): AiOut => ({ challenge: false, unavailable: false, answer: 'x'.repeat(400), len: 400, results: Array.from({ length: n }, (_, i) => ({ title: `F${i}`, url: `https://fuente${i}.com/`, snippet: 'contexto' })) })
@@ -53,6 +53,12 @@ describe('Modo IA con respaldo a la búsqueda normal', () => {
     const off = (store.aiMode as { offUntil: number }).offUntil
     expect(off).toBeGreaterThan(Date.now() + 5 * 3600e3)
     expect(off).toBeLessThan(Date.now() + 7 * 3600e3)
+  })
+  it('sin el seguimiento de Google (srsltid) ni la misma dirección repetida, también en lo guardado', async () => {
+    const store = { searchCache: { 'ai|¿a?|0': { at: Date.now(), results: [{ query: '¿A?', pos: 0, title: 'C', url: 'https://c.com/x?srsltid=1', snippet: '', mode: 'ai' }, { query: '¿A?', pos: 1, title: 'C', url: 'https://c.com/x', snippet: '', mode: 'ai' }] } } }
+    const { webSearch } = harness(() => answer(), store)
+    const r = await webSearch({ queries: [{ q: '¿A?', mode: 'ai' }] })
+    expect(r.results.map((x) => x.url)).toEqual(['https://c.com/x'])
   })
   it('con el modo IA desactivado en la app, todo en normal', async () => {
     const { webSearch } = harness(() => answer())

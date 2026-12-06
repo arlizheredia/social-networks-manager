@@ -218,6 +218,32 @@ async function probeComboPages(list: Competitor[], step: (s: string, pct?: numbe
   return found
 }
 
+/**
+ * Tiendas que solo están en redes (Instagram, Facebook, TikTok) citadas por el modo IA de Google: su nombre sale de la
+ * frase que las cita («Torres Nexus: Ofrece combos de alimentos… en Holguín») y su cuenta del enlace. Solo si la frase
+ * habla del negocio y no son la marca, un competidor que ya existe (por nombre o por su cuenta) ni uno descartado.
+ */
+export function socialShopsFromAi(hits: (SearchHit & { mode?: string })[], o: { brandKeys: string[]; ignored: string[]; known: Competitor[] }): Competitor[] {
+  const out: Competitor[] = []
+  const flat = (x: string) => normL(x).replace(/[^a-z0-9]/g, '')
+  const bk = o.brandKeys.map(flat).filter((k) => k.length >= 4)
+  const ign = new Set(o.ignored.map(keyOf))
+  hits.filter((h) => h.mode === 'ai').forEach((h) => {
+    const acc = profileLink(h.url)
+    if (!acc || !isSocialNet(acc.network)) return
+    const m = String(h.snippet || '').match(/(?:^|\s)([A-ZÁÉÍÓÚÑ0-9][^\s:]*(?: [^\s:]+){0,3}):\s+(.{20,})/)
+    if (!m || !/(combo|envi|entrega|tienda|aliment|domicilio|mercado)/i.test(normL(m[2]))) return
+    const name = m[1].trim()
+    if (bk.some((k) => flat(name).includes(k) || flat(acc.handle).includes(k)) || ign.has(keyOf(name))) return
+    const all = [...o.known, ...out]
+    if (all.some((c) => isSameCompetitor(c, name, '') || (c.socials || []).some((p) => p.network === acc.network && flat(p.handle) === flat(acc.handle)))) return
+    out.push(newCompetitor(name, { source: 'web', status: 'pendiente', detectedAt: Date.now(), lastSeen: Date.now(), mentions: 0, url: acc.url,
+      socials: profilesFrom([acc.url]).map((p) => ({ ...p, source: 'google' as const, confirmed: false })), model: m[2].slice(0, 200),
+      web: { query: h.query, snippet: h.snippet, evidence: {} } }))
+  })
+  return out
+}
+
 /** Extensión que lee el mapa del sitio (sitemap.xml). */
 export const SITEMAP_EXT_VERSION = '2.7.1'
 type SitesOut = { key: string; pages: SitePage[] }[]
@@ -702,6 +728,9 @@ export async function researchOnWeb(opts: {
     }))
     found.push(v.name)
   }
+  // tiendas que solo están en redes y que cita el modo IA de Google («Torres Nexus: Ofrece combos…» con su Instagram):
+  // quedan por confirmar, con su cuenta (sin sitio web no aparecían como candidatas)
+  socialShopsFromAi(hits.filter((h) => cq.includes(h.query) || bq.includes(h.query)), { brandKeys: opts.brandKeys, ignored: opts.ignored, known: next }).forEach((c) => { next.push(c); found.push(c.name) })
   withSite.forEach((c) => {
     const ps = pages.get('id:' + c.id)
     const i = next.findIndex((x) => x.id === c.id)
