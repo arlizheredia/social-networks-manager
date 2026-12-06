@@ -12,6 +12,8 @@
 import { create } from 'zustand'
 import { publisherCommand, setSearchHook, useExtension, type PublisherResult } from '@/features/extension/bridge'
 import { versionAtLeast } from './siteAudit'
+import { useCompetition } from './store'
+import { topicOf } from './faqParse'
 
 /** Extensión que sabe leer el modo IA. */
 export const AI_EXT_VERSION = '2.7.5'
@@ -45,6 +47,7 @@ export function recordSearch(r: PublisherResult) {
   const res = ((r.results as { query: string; url: string; mode?: string }[]) || [])
   const ai = r.ai as { state?: string; reason?: string; offUntil?: number; used?: number; fallbacks?: { q: string; reason: string }[] } | undefined
   if (ai && ai.state !== 'cache') useGoogleAi.setState({ status: { state: ai.state === 'off' ? 'off' : 'ok', reason: ai.reason || '', offUntil: ai.offUntil || 0, at: Date.now() } })
+  recordAsked(r.questions as Record<string, string[]> | undefined)
   if (!res.length && !ai?.fallbacks?.length) return
   const s = structuredClone(useGoogleAi.getState().stats)
   ;(['ai', 'normal'] as const).forEach((m) => {
@@ -55,6 +58,20 @@ export function recordSearch(r: PublisherResult) {
   })
   ;(ai?.fallbacks || []).forEach((f) => { s.fallbacks[f.reason] = (s.fallbacks[f.reason] || 0) + 1 })
   saveStats(s)
+}
+/**
+ * «Más preguntas» de Google en las búsquedas del sector (lo que la gente pregunta): las de un tema de compra o envío
+ * (cobertura, plazos, pagos…) se guardan para proponer las preguntas frecuentes del sitio de la marca.
+ */
+export function recordAsked(qs: Record<string, string[]> | undefined) {
+  const list = Object.values(qs || {}).flat().map((q) => String(q || '').trim()).filter((q) => q.length > 8 && topicOf(q) !== 'otros')
+  if (!list.length) return
+  const now = Date.now()
+  useCompetition.setState((s) => {
+    const old = s.askedQuestions || []
+    const add = [...new Set(list)].filter((q) => !old.some((x) => x.q.toLowerCase() === q.toLowerCase())).map((q) => ({ q, source: 'google' as const, at: now }))
+    return add.length ? { askedQuestions: [...old, ...add].slice(-120) } : {}
+  })
 }
 /** Sitios nuevos (candidatos a competidor) que aportó cada modo en una búsqueda. */
 export function recordNewSites(byMode: { ai: number; normal: number }) {

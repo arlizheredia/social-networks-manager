@@ -24,7 +24,7 @@ export function setPlanOff(off: boolean) {
 const planOff = () => usePlanOff.getState().off
 
 /** Lecturas que se planifican por competidor. */
-export type ReadKind = 'site' | 'deep' | 'siteSearch' | 'social' | 'ads' | 'telegram'
+export type ReadKind = 'site' | 'deep' | 'siteSearch' | 'social' | 'ads' | 'telegram' | 'faq'
 /** Pasos del diagnóstico. */
 export type DiagKey = 'site' | 'catalog' | 'combos' | 'faq' | 'deep' | 'siteSearch' | 'socialSite' | 'socialGoogle' | 'feeds' | 'posts' | 'ads' | 'telegram' | 'sitemap' | 'detail'
 export type DiagStatus = 'ok' | 'vacio' | 'error' | 'bloqueado' | 'noexiste' | 'omitido'
@@ -47,6 +47,8 @@ export const CADENCE: Record<ReadKind, { gap: number; full: number }> = {
   // anuncios: cambian a menudo, pero no hace falta leerlos en cada actualización; Telegram, una vez por semana
   ads: { gap: 4 * DAY, full: 4 * DAY },
   telegram: { gap: 7 * DAY, full: 7 * DAY },
+  // preguntas frecuentes: cambian poco; sin encontrarlas aún, se buscan cada semana
+  faq: { gap: 7 * DAY, full: 30 * DAY },
 }
 
 export type GapKey = 'url' | 'combos' | 'payments' | 'provinces' | 'deliveryHours' | 'prices' | 'facebook' | 'instagram' | 'tiktok' | 'posts'
@@ -62,6 +64,7 @@ const GAPS_OF: Record<ReadKind, GapKey[]> = {
   social: ['facebook', 'instagram', 'tiktok', 'posts'],
   ads: [],
   telegram: [],
+  faq: [],
 }
 
 /** Datos que le faltan a la ficha (lo corregido a mano cuenta como completo). `posts`: publicaciones leídas suyas. */
@@ -85,7 +88,7 @@ export const lastRead = (c: Competitor, kind: ReadKind) => c.reads?.[kind] || (k
 export function isDue(c: Competitor, kind: ReadKind, now = Date.now()) {
   if (planOff()) return true
   const gaps = gapsOf(c).filter((g) => GAPS_OF[kind].includes(g))
-  let every = gaps.length ? CADENCE[kind].gap : CADENCE[kind].full
+  let every = gaps.length || (kind === 'faq' && !c.faq?.items.length) ? CADENCE[kind].gap : CADENCE[kind].full
   // su sitio no cambió en la última lectura: se espera el doble (releerlo igual no da datos nuevos)
   if (kind === 'site' && (c.siteSame || 0) >= 1) every *= 2
   return now - lastRead(c, kind) >= every
@@ -108,7 +111,7 @@ export function planFor(list: Competitor[], kind: ReadKind, max: number, now = D
  * Versión de la lectura de los sitios (combos, pagos, plazos…): si cambia, la huella de las páginas cambia y todo se
  * procesa de nuevo aunque el sitio sea el mismo. Súbela cuando cambie lo que se saca de las páginas.
  */
-export const EXTRACT_V = 2
+export const EXTRACT_V = 3
 /** Huella de lo leído de un sitio (direcciones, textos y catálogo): igual = el sitio no cambió desde la última lectura. */
 export function pagesSig(ps: { url: string; title?: string; text: string; products?: unknown[]; ld?: unknown[] }[]) {
   const str = EXTRACT_V + '|' + ps.map((p) => `${p.url.split('#')[0]}\n${p.title || ''}\n${p.text}\n${JSON.stringify(p.products || [])}${JSON.stringify(p.ld || [])}`).sort().join('\u0001')

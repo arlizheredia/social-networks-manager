@@ -4,6 +4,7 @@ import { esc } from '@/lib/util'
 import type { CompModel, Threat } from './analyze'
 import type { SavedCompReport } from './store'
 import { brandSummary } from './brandsite'
+import { TOPIC_LABEL } from './faqParse'
 import { SITE_DIMS } from './siteAudit'
 import { checkAI } from '@/features/ai/guard'
 import { refRegistry } from '@/lib/refs'
@@ -38,7 +39,7 @@ export const REPORT_PARTS: ReportPart[] = [
   { id: 'resumen', title: 'Resumen ejecutivo', fixed: true },
   { id: 'panorama', title: 'Panorama competitivo', children: [{ id: 'panorama.principales', title: 'Competidores principales' }, { id: 'panorama.otros', title: 'Otros competidores' }, { id: 'panorama.comparativa', title: 'Comparativa con la competencia' }] },
   { id: 'oferta', title: 'Oferta y precios', children: [{ id: 'oferta.combos', title: 'Combos de comida' }, { id: 'oferta.precios', title: 'Rango de precios publicados' }, { id: 'oferta.contenido', title: 'Qué llevan los combos y qué se pide' }] },
-  { id: 'digital', title: 'Presencia digital', children: [{ id: 'digital.sitio', title: 'Sitio oficial frente a la competencia' }, { id: 'digital.anuncios', title: 'Publicidad y canales de Telegram' }, { id: 'digital.dinamicas', title: 'Dinámicas en redes sociales con más alcance' }, { id: 'digital.competidores', title: 'Contenidos, ofertas y comunidad de cada competidor' }, { id: 'digital.influencers', title: 'Influencers y competencia' }, { id: 'digital.diaspora', title: 'Tu sitio para la diáspora' }] },
+  { id: 'digital', title: 'Presencia digital', children: [{ id: 'digital.sitio', title: 'Sitio oficial frente a la competencia' }, { id: 'digital.anuncios', title: 'Publicidad y canales de Telegram' }, { id: 'digital.dinamicas', title: 'Dinámicas en redes sociales con más alcance' }, { id: 'digital.competidores', title: 'Contenidos, ofertas y comunidad de cada competidor' }, { id: 'digital.influencers', title: 'Influencers y competencia' }, { id: 'digital.diaspora', title: 'Tu sitio para la diáspora' }, { id: 'digital.faq', title: 'Preguntas frecuentes frente a la competencia' }] },
   { id: 'provincias', title: 'Consolidación por provincia' },
   { id: 'voz', title: 'La voz del cliente', children: [{ id: 'voz.competencia', title: 'Referencias a la competencia' }, { id: 'voz.gusta', title: 'Lo que les gusta de la marca' }, { id: 'voz.amenazas', title: 'Amenazas para la marca' }] },
   { id: 'oportunidades', title: 'Oportunidades y recomendaciones', children: [{ id: 'oportunidades.priorizadas', title: 'Oportunidades priorizadas' }, { id: 'oportunidades.recomendaciones', title: 'Recomendaciones y próximos pasos' }] },
@@ -54,6 +55,7 @@ const ANNEX_OF: Record<string, string[]> = {
   'Precios detectados': ['oferta.combos', 'oferta.precios', 'oferta.contenido'],
   'Comparativo en terreno y digital': ['oportunidades.priorizadas'],
   'Sitios: estilo y productos': ['digital.sitio'],
+  'Preguntas frecuentes para tu sitio (código FAQPage)': ['digital.faq'],
   'Consultas de cobertura en los comentarios': ['voz.competencia', 'voz.gusta', 'voz.amenazas'],
 }
 /* apartados con contenido en el informe que se está generando (para no ofrecer los que no saldrían) */
@@ -353,6 +355,27 @@ function regionalBody(m: CompModel, h4: (t: string) => string) {
   return H.join('\n')
 }
 /** El sitio de la marca visto por la diáspora: de dónde compran, qué le falta al sitio, textos, Google y Google Analytics. */
+/** Preguntas frecuentes frente a la competencia: temas que responde cada uno, sus políticas, lo que preguntan los clientes y las que se proponen. */
+function faqBody(m: CompModel) {
+  const F = m.faq
+  if (!F) return ''
+  const H: string[] = []
+  const b = F.rows[0], others = F.rows.slice(1)
+  const link = (r: { url: string; name: string }) => (r.url ? R.cite(r.url, `Preguntas frecuentes de ${r.name}`) : '')
+  H.push(`<p>${b.n ? `El sitio de ${esc(m.brand)} responde ${b.n} preguntas frecuentes${link(b)}.` : `No se encontró una página de preguntas frecuentes en el sitio de ${esc(m.brand)}.`} ${others.length ? `Se leyeron las de ${others.length} competidor${others.length === 1 ? '' : 'es'}.` : 'Aún no se han leído las de la competencia.'}</p>`)
+  if (F.topics.length && others.length) {
+    const cols = F.rows.slice(0, 7)
+    H.push('<p class="muted">Temas que responde cada sitio en sus preguntas frecuentes (✓) y temas que no responde (—).</p>' + table(['Tema', ...cols.map((r) => r.name)], F.topics.map((t) => [TOPIC_LABEL[t], ...cols.map((r) => (r.topics[t] ? '✓' : '—'))]), (i) => !b.topics[F.topics[i]] && cols.slice(1).some((r) => r.topics[F.topics[i]])))
+  }
+  if (F.missing.length) H.push(`<p><b>Lo que la competencia responde y tu sitio no:</b></p>` + ul(F.missing.map((x) => `${TOPIC_LABEL[x.topic]}: ${x.by.join(', ')}`)))
+  const pol = others.filter((r) => r.facts.length)
+  if (pol.length) H.push('<p><b>Lo que dicen sus respuestas</b> (datos y políticas):</p>' + ulHtml(pol.map((r) => `<b>${esc(r.name)}</b>${link(r)}: ${esc(r.facts.slice(0, 6).join(' · '))}`)))
+  if (F.demand.length) H.push('<p><b>Lo que preguntan los clientes</b> (comentarios con pregunta y «Más preguntas» de Google):</p>' + table(['Tema', 'Comentarios', 'Google', 'Ejemplo'], F.demand.slice(0, 8).map((d) => [TOPIC_LABEL[d.topic], String(d.comments || '—'), String(d.google || '—'), d.examples[0] ? `«${d.examples[0]}»` : '—'])))
+  if (F.recommended.length) H.push(`<p><b>Preguntas frecuentes que se proponen para tu sitio</b> (las que preguntan los clientes o responde la competencia y tu sitio no; «[Completar]» si falta el dato):</p><ol>` + F.recommended.map((r) => `<li><b>${esc(r.q)}</b> ${esc(r.a)} <span class="muted">(${esc(r.why)})</span></li>`).join('') + '</ol>')
+  if (F.jsonLd) H.push(`<p class="muted">El código FAQPage para que Google y su IA entiendan tus preguntas frecuentes está en los anexos.</p>`)
+  return H.join('')
+}
+
 function diasporaBody(m: CompModel) {
   const D = m.diaspora
   if (!D) return ''
@@ -498,6 +521,7 @@ export function compHtml(m: CompModel, omit: readonly string[] = []) {
     ['digital.competidores', 'Contenidos, ofertas y comunidad de cada competidor', () => byCompetitorBody(m)],
     ['digital.influencers', 'Influencers y competencia', () => collabsBody(m)],
     ['digital.diaspora', 'Tu sitio para la diáspora', () => diasporaBody(m)],
+    ['digital.faq', 'Preguntas frecuentes frente a la competencia', () => faqBody(m)],
   ])
 
   // 5. dónde
@@ -554,6 +578,7 @@ export function compHtml(m: CompModel, omit: readonly string[] = []) {
     ['Comparativo en terreno y digital', () => fieldDigitalAnnex(m)],
     ['Sitios: estilo y productos', () => sitesAnnex(m)],
     ['Consultas de cobertura en los comentarios', () => m.coverageQs.length ? table(['Lugar', 'Provincia', 'Quién', 'Respondida'], m.coverageQs.map((c) => [c.place, c.province, c.author, c.answered ? 'Sí' : 'No'])) : ''],
+    ['Preguntas frecuentes para tu sitio (código FAQPage)', () => (m.faq?.jsonLd ? '<p class="muted">Tus preguntas frecuentes actuales y las propuestas que ya tienen respuesta. Pégalo en tu página de preguntas frecuentes, dentro de &lt;script type="application/ld+json"&gt;; las propuestas «[Completar]» se añaden cuando tengan respuesta.</p><pre>' + esc(m.faq.jsonLd) + '</pre>' : '')],
     ['Notas sobre los datos', () => dataNotes(m)],
   ] as const).filter(([t]) => !ANNEX_OF[t] || ANNEX_OF[t].some((id) => !off.has(id))).map(([t, b]) => [t, b()] as const).filter(([, b]) => b)
   if (annexes.length) H.push(h2('Anexos'), ...annexes.flatMap(([t, b], i) => [`<h3>Anexo ${String.fromCharCode(65 + i)}. ${esc(t)}</h3>`, b]))

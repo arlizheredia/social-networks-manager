@@ -70,6 +70,8 @@ export interface Competitor {
   combosProbedAt?: number
   /** Páginas de su sitio con preguntas frecuentes o formas de pago (pagos, monedas, envíos): se leen siempre. */
   infoUrls?: string[]
+  /** Sus preguntas frecuentes (leídas de su sitio): preguntas, respuestas, tema y lo que sale de ellas. */
+  faq?: import('./faq').FaqInfo
   /** Cuándo se hizo cada lectura del plan (sitio, búsqueda por su nombre, búsqueda dentro de su sitio, redes). */
   reads?: Partial<Record<ReadKind, number>>
   /** Huella de las páginas leídas de su sitio en la última lectura y cuántas lecturas seguidas salió igual (sin cambios). */
@@ -124,6 +126,10 @@ export interface BrandProfile {
   sig?: string
   /** Precios de combos publicados en su sitio. */
   prices?: PriceRef[]
+  /** Sus preguntas frecuentes (leídas de su sitio, sin indicar la página). */
+  faq?: import('./faq').FaqInfo
+  /** Cuándo se buscó su página de preguntas frecuentes (direcciones habituales) sin encontrarla. */
+  faqTriedAt?: number
   /** Logo de la marca: el icono de su sitio (apple-touch-icon o favicon). */
   logo?: string
   /** Combos de comida de su sitio. */
@@ -151,7 +157,7 @@ export const setAnalysisEvery = (id: string, every: Every) => setComp((s) => ({ 
 export const provKey = (ps: readonly string[]) => PROVINCES.filter((p) => ps.includes(p)).join('|')
 export const analysisName = (ps: readonly string[]) => (ps.length === PROVINCES.length ? 'Todo el oriente' : PROVINCES.filter((p) => ps.includes(p)).join(', '))
 
-interface CompState { /** Diáspora: mejoras del sitio y su seguimiento, visibilidad en Google e informes de Google Analytics importados. */ siteTasks?: import('./diaspora').SiteTask[]; diaSerp?: { at: number; rows: import('./diaspora').SerpRow[] } | null; diaAi?: { at: number; rows: import('./diaspora').AiRow[] } | null; analytics?: import('./diaspora').GaImport[]; /** Propuestas de contenido de los informes y su seguimiento (publicada, descartada; enlace a la publicación). */ proposals?: import('./contentPlan').ProposalRec[]; /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Papelera: fichas eliminadas, descartadas o limpiadas solas (no se pierden: se pueden restaurar en Ajustes › Datos). */ trash?: { item: Competitor; at: number; why: string }[]; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
+interface CompState { /** Preguntas de Google («Más preguntas») sobre las búsquedas del sector: lo que la gente pregunta. */ askedQuestions?: import('./faq').AskedQuestion[]; /** Diáspora: mejoras del sitio y su seguimiento, visibilidad en Google e informes de Google Analytics importados. */ siteTasks?: import('./diaspora').SiteTask[]; diaSerp?: { at: number; rows: import('./diaspora').SerpRow[] } | null; diaAi?: { at: number; rows: import('./diaspora').AiRow[] } | null; analytics?: import('./diaspora').GaImport[]; /** Propuestas de contenido de los informes y su seguimiento (publicada, descartada; enlace a la publicación). */ proposals?: import('./contentPlan').ProposalRec[]; /** Competidores que el usuario confirmó (nombres, otros nombres y sitio): si se borran y vuelven a detectarse, aparecen ya confirmados. */ confirmed: string[]; /** Publicaciones del sector con su alcance (búsqueda de dinámicas en redes sociales). */ socialPosts?: { at: number; posts: SocialPost[]; v?: number; error?: string } | null; /** Buscar en la Biblioteca de anuncios y en Telegram al actualizar. */ adLibrary: boolean; telegram: boolean; analyses: Analysis[]; competitors: Competitor[]; brand: BrandProfile; provinces: Province[]; /** Buscar competidores nuevos en Internet al generar. */ webSearch: boolean; /** Última búsqueda en Internet completa (para no repetirla en el mismo día). */ lastWeb?: { at: number; key: string } | null; /** Detectados que el usuario descartó (no se vuelven a crear). */ ignored: string[]; /** Búsquedas de tiendas parecidas ya hechas (y cuándo): cada actualización hace unas pocas nuevas. */ webQueries?: Record<string, number>; /** Papelera: fichas eliminadas, descartadas o limpiadas solas (no se pierden: se pueden restaurar en Ajustes › Datos). */ trash?: { item: Competitor; at: number; why: string }[]; /** Referentes del sector: negocios parecidos que solo están en redes (para el estudio de dinámicas; no son competidores con ficha). */ socialRefs?: { network: SocialNet; url: string; handle: string; name: string; at: number }[] }
 export const useCompetition = create<CompState>()(persist(() => ({
   analyses: [] as Analysis[],
   competitors: [] as Competitor[],

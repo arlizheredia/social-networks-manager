@@ -10,10 +10,13 @@ import { normL } from '@/features/comments/text'
 import { deliveryHoursIn, MUNICIPALITIES, paymentsIn, pricesIn, PROVINCE_ALIASES, PROVINCES, type Province } from './data'
 import type { BrandProfile } from './store'
 import type { SiteAudit } from './siteAudit'
+import { isNegative, parseFaq } from './faqParse'
 
 export interface SitePage { url: string; title: string; text: string; /** señales de la portada (extensión 2.3.7+) */ audit?: SiteAudit; /** enlaces a perfiles de redes sociales que hay en la página */ social?: string[]
   /** productos de sus datos estructurados (JSON-LD, extensión 2.7.0+) y, en la primera página, los de su catálogo (WooCommerce o Shopify) */
-  ld?: StoreProduct[]; products?: StoreProduct[] }
+  ld?: StoreProduct[]; products?: StoreProduct[]
+  /** página de preguntas frecuentes: su texto con los títulos y las preguntas marcados (extensión 2.7.7+) */
+  faq?: string }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const has = (t: string, w: string) => new RegExp('(^|[^a-z])' + esc(normL(w)) + '($|[^a-z])').test(t)
@@ -82,7 +85,10 @@ export function profileFromSite(pages: SitePage[]): Omit<BrandProfile, 'urls' | 
     else if (named || listed.has(p)) coverage[p] = PROVINCE_ALIASES[p].some((a) => has(dt, a)) ? 'Entregas en la provincia' : 'Mencionada en el sitio'
   })
   if (Object.keys(coverage).length) evidence.coverage = snippet(sentences, (n) => PROVINCES.some((p) => PROVINCE_ALIASES[p].some((a) => has(n, a)) || MUNICIPALITIES[p].some((m) => has(n, m))))
-  const payments = paymentsIn(all)
+  // (sin lo que una pregunta frecuente niega: «¿Puedo pagar en pesos (CUP)? No.»)
+  const negLines = new Set(pages.flatMap((p) => parseFaq(p.faq || p.text).filter(isNegative).flatMap((x) => [x.q, ...x.a.split('\n')])).map((l) => l.replace(/\s+/g, ' ').trim()))
+  const payText = negLines.size ? all.split('\n').filter((l) => !negLines.has(l.replace(/\s+/g, ' ').trim())).join('\n') : all
+  const payments = paymentsIn(payText)
   if (payments.length) evidence.payments = snippet(sentences, (n) => paymentsIn(n).length > 0)
   // (no las promociones de recargas o datos: «Internet ilimitado 24H por 10 días»; las entregas exprés solo si no hay otras)
   const NOT_DELIV = /(internet|saldo|recarga|megas|\bgb\b|datos moviles|nauta|cubacel|ilimitad|validez|vigencia|cash ?back)/

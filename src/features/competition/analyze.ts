@@ -21,6 +21,7 @@ import { buildSocialStudy, isOnTopic, ownPosts, engagementOf, engagementTxt, DYN
 import { useInfluencers } from './influencers'
 import { buildInfluence, type InfluenceInfo } from './influence'
 import { buildDiaspora, DIA_ITEMS, trackSiteTasks, type DiasporaInfo } from './diaspora'
+import { buildFaqCompare, type FaqCompare } from './faq'
 import { advantagesOf, bestTimes, brandBaseline, monthContext, proposalResults, readyPosts, trackProposals, whatWorks, type Advantage, type BestTime, type DynRank, type Fix, type MonthContext, type ProposalResult } from './contentPlan'
 import { autoFillCompetitors, mentionsShort, shortNames } from './discover'
 import { brandSummary } from './brandsite'
@@ -97,6 +98,8 @@ export interface CompModel {
   proposals: { title: string; text: string; goal: string; network?: string; when?: string; basis?: string }[]
   /** El sitio de la marca visto por la diáspora (fases 1 a 3). */
   diaspora?: DiasporaInfo
+  /** Preguntas frecuentes: qué responde cada uno, qué preguntan los clientes y las que se proponen para el sitio. */
+  faq?: FaqCompare | null
   /** Plan de contenidos: contexto del mes, ventajas y lo que corregir, qué funciona, mejor momento, la marca en redes y cómo funcionaron las propuestas. */
   contentPlan?: { month: MonthContext; advantages: Advantage[]; fixes: Fix[]; works: DynRank[]; formats: { format: 'reel' | 'publicacion'; posts: number; lift: number }[]; times: BestTime[]
     baseline: ReturnType<typeof brandBaseline>; results: ProposalResult[] }
@@ -619,6 +622,8 @@ export async function buildCompetitionModel(opts: {
     useCompetition.setState({ siteTasks: tasks })
     diaspora.tasks = { done: tasks.filter((t) => t.status === 'hecha' && t.doneAt && t.doneAt >= Date.now() - 90 * 864e5), pending: tasks.filter((t) => t.status === 'pendiente').length }
   }
+  /* ---- preguntas frecuentes frente a la competencia ---- */
+  const faq = buildFaqCompare({ brand, brandProfile: bp, competitors: comps, comments: people.map((c) => c.text), asked: stD.askedQuestions || [] })
   const contentPlan = { month, advantages: advP.advantages, fixes: advP.fixes, works: works.dynamics.slice(0, 6), formats: works.formats, times, baseline, results: proposalResults(recs, allPosts, isB) }
   // (la propuesta de contenidos lleva ideas propias para la marca; ya no copia reels de la competencia como ejemplo)
   const model: CompModel = {
@@ -633,7 +638,7 @@ export async function buildCompetitionModel(opts: {
     payEco: { zelle, byCompetitor: threats.filter((t) => t.payments.length).map((t) => ({ name: t.name, payments: t.payments })), brandHasZelle: bp.payments.includes('Zelle') },
     prices, provinceRows,
     social: { total: s.total, pos: s.pos, neg: s.neg, neu: s.neu, posPct: pct(s.pos), negPct: pct(s.neg), authors, themes, strong: strongM, improve, reading },
-    coverageQs, evidence, voice, diaspora, proposals: ready.map((r) => ({ title: r.title, text: r.text, goal: r.goal, network: r.network, when: r.when, basis: r.basis })), contentPlan, recommendations: R, pending, conclusions: C,
+    coverageQs, evidence, voice, diaspora, faq, proposals: ready.map((r) => ({ title: r.title, text: r.text, goal: r.goal, network: r.network, when: r.when, basis: r.basis })), contentPlan, recommendations: R, pending, conclusions: C,
     annexes: [...(bp.urls?.length ? [`Ficha de ${brand} detectada de su sitio online (${bp.urls.join(', ')})${bp.analyzedAt ? `, leído el ${new Date(bp.analyzedAt).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}.`] : []),
       ...tracks.map((t) => `Seguimiento «${t.name}» (actualizado el ${longDay(new Date(trackTs(t)).toISOString().slice(0, 10))}).`),
       ...(auto.created.length ? [`Fichas creadas por la IA en este informe: ${list(auto.created)}.`] : []),

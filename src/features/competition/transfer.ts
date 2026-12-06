@@ -17,7 +17,7 @@ export async function collectCompetition() {
   return {
     app: 'social-networks-manager', kind: KIND, version: 1, exportedAt: new Date().toISOString(),
     competition: { competitors: c.competitors, brand: c.brand, provinces: c.provinces, analyses: c.analyses, ignored: c.ignored, confirmed: c.confirmed, trash: c.trash || [],
-      socialPosts: c.socialPosts || null, webQueries: c.webQueries || {}, socialRefs: c.socialRefs || [], adLibrary: c.adLibrary, telegram: c.telegram, webSearch: c.webSearch, proposals: c.proposals || [], siteTasks: c.siteTasks || [], diaSerp: c.diaSerp || null, analytics: c.analytics || [] },
+      socialPosts: c.socialPosts || null, webQueries: c.webQueries || {}, socialRefs: c.socialRefs || [], adLibrary: c.adLibrary, telegram: c.telegram, webSearch: c.webSearch, proposals: c.proposals || [], siteTasks: c.siteTasks || [], diaSerp: c.diaSerp || null, analytics: c.analytics || [], askedQuestions: c.askedQuestions || [] },
     reports: await allCompReports(),
     influencers: { list: i.list, gone: i.gone, notSame: i.notSame, trash: i.trash || [], rejected: i.rejected || [], lastSearch: i.lastSearch || null },
   }
@@ -63,6 +63,7 @@ export async function importCompetition(j: Any) {
       siteTasks: [...(s.siteTasks || []), ...((comp.siteTasks || []) as NonNullable<typeof s.siteTasks>).filter((x) => x?.id && !(s.siteTasks || []).some((y) => y.id === x.id))],
       analytics: [...(s.analytics || []), ...((comp.analytics || []) as NonNullable<typeof s.analytics>).filter((x) => x?.at && !(s.analytics || []).some((y) => y.at === x.at))].sort((a, b) => a.at - b.at).slice(-12),
       diaSerp: s.diaSerp || comp.diaSerp || null,
+      askedQuestions: [...(s.askedQuestions || []), ...((comp.askedQuestions || []) as NonNullable<typeof s.askedQuestions>).filter((x) => x?.q && !(s.askedQuestions || []).some((y) => y.q === x.q))].slice(-120),
       proposals: [...(s.proposals || []), ...((comp.proposals || []) as NonNullable<typeof s.proposals>).filter((x) => x?.id && !(s.proposals || []).some((y) => y.id === x.id))],
       ...(posts.length ? { socialPosts: { at: Math.max(s.socialPosts?.at || 0, comp.socialPosts?.at || 0), v: s.socialPosts?.v ?? comp.socialPosts?.v, error: s.socialPosts?.error || '', posts: posts.filter((p) => !seenP.has(postKey(p.url)) && !!seenP.add(postKey(p.url))).slice(0, 1000) } } : {}),
       ...(brandEmpty && comp.brand ? { brand: comp.brand } : {}),

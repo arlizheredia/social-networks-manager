@@ -9,7 +9,7 @@ export const PRESETS: { id: string; label: string; keep: string[] | null }[] = [
   { id: 'completo', label: 'Completo', keep: null },
   { id: 'ejecutivo', label: 'Ejecutivo', keep: ['panorama.principales', 'oportunidades.priorizadas', 'oportunidades.recomendaciones'] },
   { id: 'comercial', label: 'Comercial', keep: ['oferta.combos', 'oferta.precios', 'oferta.contenido', 'provincias'] },
-  { id: 'marketing', label: 'Marketing', keep: ['digital.sitio', 'digital.anuncios', 'digital.dinamicas', 'digital.competidores', 'digital.influencers', 'digital.diaspora', 'voz.competencia', 'voz.gusta', 'voz.amenazas'] },
+  { id: 'marketing', label: 'Marketing', keep: ['digital.sitio', 'digital.anuncios', 'digital.dinamicas', 'digital.competidores', 'digital.influencers', 'digital.diaspora', 'digital.faq', 'voz.competencia', 'voz.gusta', 'voz.amenazas'] },
 ]
 /** Lo que se quita con una selección rápida. */
 export const presetOmit = (id: string) => { const p = PRESETS.find((x) => x.id === id); return p?.keep ? optionalIds().filter((x) => !p.keep!.includes(x)) : [] }

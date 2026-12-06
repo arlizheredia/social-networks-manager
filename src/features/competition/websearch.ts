@@ -11,8 +11,9 @@ import { normL } from '@/features/comments/text'
 import { pricedItems, PROVINCES, ratingIn, type Province } from './data'
 import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePage } from './brandsite'
 import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, MAX_COMBOS, provOfCombo, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
-import { markRead, pagesSig, planFor, usePlanOff, withDiag, type DiagStep } from './plan'
+import { isDue, markRead, pagesSig, planFor, usePlanOff, withDiag, type DiagStep } from './plan'
 import { diaSignals } from './diaspora'
+import { applyFaq, faqFromPages, FAQ_PATHS, FAQ_URL_RE, TOPIC_LABEL, type FaqInfo } from './faq'
 import { aiReady, recordNewSites } from './googleMode'
 import { applyDetails, readComboPage, detailTargets, fromSitemap, logCombos, rememberPages, SITEMAP_PATHS, urlKey } from './comboDetail'
 import { isSameCompetitor, keyOf } from './discover'
@@ -343,6 +344,51 @@ export const resultPages = (x?: SiteResult | null): SitePage[] => {
 }
 const resultsOf = (rs: { ok?: boolean; sites?: unknown } | null | undefined) => new Map(((rs?.ok ? (rs.sites as SiteResult[]) : []) || []).map((x) => [x.key, x]))
 const FAQ_URL = /pregunta|faq|frecuente|formas?-de-pago|metodos?-de-pago|pagos?|como-comprar|como-pagar|envios?|entregas?|ayuda|help|shipping/i
+/** «Leída /en/preguntas-frecuentes · 15 preguntas (cobertura, plazos, pagos…)». */
+export const faqNote = (f: FaqInfo) => `Leída ${(() => { try { return new URL(f.urls[0]).pathname } catch { return f.urls[0] } })()} · ${f.items.length} preguntas (${[...new Set(f.items.map((x) => x.topic).filter((t) => t !== 'otros'))].slice(0, 5).map((t) => TOPIC_LABEL[t].split(' (')[0].toLowerCase()).join(', ')}).`
+
+/**
+ * Preguntas frecuentes de la marca y de la competencia, sin indicar la página: primero las de las páginas leídas en
+ * esta actualización (el sitio enlaza su página de preguntas frecuentes); si no estaban y les toca (cada semana sin
+ * encontrarlas, cada mes si ya se tienen), su página guardada o, si no hay, las direcciones habituales
+ * (/preguntas-frecuentes, /faq, /ayuda…).
+ */
+export async function readFaqs(o: { brand?: { url: string; profile: BrandProfile; pages: SitePage[] }; competitors: Competitor[]; pagesOf: (id: string) => SitePage[]; max?: number }, step: (s: string, pct?: number) => void) {
+  const now = Date.now()
+  const res = { brand: null as null | { info: FaqInfo | null; pages: SitePage[]; tried: boolean }, comps: new Map<string, { info: FaqInfo | null; tried: boolean }>() }
+  type T = { id: string; origin: string; urls: string[] }
+  const todo: T[] = []
+  const originOf = (u: string) => { try { return new URL(u).origin } catch { return '' } }
+  if (o.brand && /^https?:/.test(o.brand.url)) {
+    const b = o.brand, info = faqFromPages(b.pages, now)
+    if (info) res.brand = { info, pages: [], tried: true }
+    else if (now - Math.max(b.profile.faq?.at || 0, b.profile.faqTriedAt || 0) >= 7 * 864e5 || usePlanOff.getState().off) todo.push({ id: 'brand', origin: originOf(b.url), urls: (b.profile.faq?.urls || []).filter((u) => FAQ_URL_RE.test(u)) })
+  }
+  let n = 0
+  o.competitors.filter((c) => /^https?:/.test(c.url || '') && c.status !== 'pendiente').forEach((c) => {
+    const info = faqFromPages(o.pagesOf(c.id), now)
+    if (info) { res.comps.set(c.id, { info, tried: true }); return }
+    if (isDue(c, 'faq', now) && n < (o.max ?? 8)) { n++; todo.push({ id: c.id, origin: originOf(c.url!), urls: [...new Set([...(c.faq?.urls || []), ...(c.infoUrls || [])])].filter((u) => FAQ_URL_RE.test(u)).slice(0, 3) }) }
+  })
+  if (todo.length) {
+    step(`Leyendo las preguntas frecuentes de ${todo.length} sitio${todo.length === 1 ? '' : 's'}…`, 80)
+    // su página guardada (si la hay) o una por dirección habitual
+    const sites = todo.flatMap((t) => (t.urls.length ? [{ key: `f:${t.id}:0`, urls: t.urls, per: t.urls.length }] : FAQ_PATHS.map((p, i) => ({ key: `f:${t.id}:${i}`, urls: [t.origin + p], per: 1 }))))
+    const got: { key: string; pages: SitePage[] }[] = []
+    for (let i = 0; i < sites.length; i += 24) {
+      const rs = await publisherCommandRetry('sites', { sites: sites.slice(i, i + 24), perSite: 1 }, 6 * 60_000, (msg) => step(msg)).catch(() => null)
+      got.push(...((rs?.ok ? (rs.sites as { key: string; pages: SitePage[] }[]) : []) || []))
+    }
+    todo.forEach((t) => {
+      const ps = got.filter((x) => x.key.startsWith(`f:${t.id}:`)).flatMap((x) => x.pages || [])
+      const info = faqFromPages(ps, now)
+      if (t.id === 'brand') res.brand = { info, pages: info ? ps.filter((p) => info.urls.includes(p.url)) : [], tried: true }
+      else res.comps.set(t.id, { info, tried: true })
+    })
+  }
+  return res
+}
+
 /**
  * Diagnóstico de la lectura de su sitio: si se pudo leer, el catálogo de la tienda, los combos y la página de preguntas
  * frecuentes o pagos.
@@ -357,8 +403,10 @@ export function siteDiag(c: Competitor, x: SiteResult | undefined, tried: boolea
   if (x?.store) { const n = structuredCombos(x.products || []).length; out.push({ key: 'catalog', status: n ? 'ok' : 'vacio', note: `Tienda ${x.store === 'shopify' ? 'Shopify' : 'WooCommerce'}: ${x.products?.length || 0} productos, ${n} combo${n === 1 ? '' : 's'}.` }) }
   const combos = combosOf(ps)
   if (ps.some((p) => p.text) || x?.store) out.push(combos.length ? { key: 'combos', status: 'ok', note: `${combos.length} combo${combos.length === 1 ? '' : 's'} con precio.` } : { key: 'combos', status: 'vacio', note: 'Ninguna página leída tiene combos con precio.' })
-  const faq = ps.find((p) => FAQ_URL.test(p.url))
-  if (faq) out.push({ key: 'faq', status: 'ok', note: `Leída ${(() => { try { return new URL(faq.url).pathname } catch { return faq.url } })()}${c.payments.length ? ` · Pagos: ${c.payments.slice(0, 4).join(', ')}` : ''}.` })
+  const fi = faqFromPages(ps)
+  const faq = fi ? ps.find((p) => p.url === fi.urls[0]) : ps.find((p) => FAQ_URL.test(p.url))
+  if (fi && faq) out.push({ key: 'faq', status: 'ok', note: faqNote(fi) })
+  else if (faq) out.push({ key: 'faq', status: 'ok', note: `Leída ${(() => { try { return new URL(faq.url).pathname } catch { return faq.url } })()}${c.payments.length ? ` · Pagos: ${c.payments.slice(0, 4).join(', ')}` : ''}.` })
   else if (ps.some((p) => p.text) && !(c.infoUrls || []).length) out.push({ key: 'faq', status: 'vacio', note: 'No se encontró su página de preguntas frecuentes o formas de pago.' })
   return out
 }
@@ -543,6 +591,13 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   step('Actualizando la ficha…', 90)
   const site = siteAuditOf(ps, [url])
   let competitor = hs.length || ps.length ? { ...mergeFound({ ...c, url, catalogUrls, combosProbedAt: catalogUrls !== c.catalogUrls ? Date.now() : c.combosProbedAt }, hs, ps), ...(site ? { site } : {}) } : { ...c, url }
+  // sus preguntas frecuentes: de lo leído o, si no estaban, de su página guardada o las direcciones habituales
+  if (url) {
+    const fr = await readFaqs({ competitors: [{ ...competitor, status: 'confirmado', reads: { ...(competitor.reads || {}), faq: 0 } }], pagesOf: () => ps }, step).catch(() => null)
+    const f = fr?.comps.get(c.id)
+    if (f?.info) competitor = withDiag(markRead(applyFaq(competitor, f.info), ['faq']), [{ key: 'faq', status: 'ok', note: faqNote(f.info) }])
+    else if (f) competitor = markRead(competitor, ['faq'])
+  }
   // diagnóstico: búsqueda por su nombre y lectura de su sitio
   competitor = withDiag(markRead(competitor, url ? ['deep', 'site'] : ['deep']), [
     r.ok ? { key: 'deep', status: hs.length ? 'ok' : 'vacio', note: hs.length ? `${hs.length} resultado${hs.length === 1 ? '' : 's'} en Google con su nombre.` : 'Google no devolvió resultados con su nombre.' } : { key: 'deep', status: r.blocked ? 'bloqueado' : 'error', note: String(r.error || 'No se pudo buscar en Google.').slice(0, 140) },
@@ -688,6 +743,14 @@ export async function researchOnWeb(opts: {
     raw = resultsOf(rs)
     pages = new Map([...raw.values()].map((x) => [x.key, resultPages(x)]))
   }
+  /* ---- preguntas frecuentes de la marca y de la competencia (sin indicar la página) ---- */
+  let faqs: Awaited<ReturnType<typeof readFaqs>> | null = null
+  if (!r.blocked && !opts.budget?.over(8 * 60_000)) {
+    const bUrl = brandOrigins[0] || opts.brandProfile.urls?.[0] || ''
+    faqs = await readFaqs({ brand: bUrl ? { url: bUrl, profile: opts.brandProfile, pages: pages.get('brand') || [] } : undefined, competitors: opts.competitors, pagesOf: (id) => pages.get('id:' + id) || [] }, step).catch(() => null)
+    // su página de preguntas frecuentes entra en la ficha de la marca (cobertura por municipios, plazos, pagos…)
+    if (faqs?.brand?.pages.length) pages.set('brand', [...(pages.get('brand') || []), ...faqs.brand.pages])
+  }
   /* ---- ficha de la marca ---- */
   let brandProfile = opts.brandProfile, brandFound: string[] = []
   const bPages = pages.get('brand') || []
@@ -711,6 +774,8 @@ export async function researchOnWeb(opts: {
       socials: siteProfiles({ name: opts.brand, aliases: [], url: brandOrigins[0] || opts.brandProfile.urls?.[0] || '', socials: opts.brandProfile.socials || [] }, bPages.flatMap((p) => p.social || [])), evidence, analyzedAt: Date.now(), ...((({ logo }) => (logo ? { logo } : {}))(siteLogo({}, bPages) as { logo?: string })),
       pages: [...bPages.map((p) => ({ url: p.url, title: p.title, chars: p.text.length })), ...mentions.slice(0, 6).map((h) => ({ url: h.url, title: `${h.title} (mención)`, chars: h.snippet.length }))] }
   }
+  // (si esta vez no se encontraron, se conservan las de antes)
+  if (faqs?.brand) brandProfile = { ...brandProfile, ...(faqs.brand.info ? { faq: faqs.brand.info } : { faqTriedAt: Date.now() }) }
   /* ---- competidores ---- */
   let next = [...opts.competitors]; const found: string[] = [], refreshed: string[] = []
   const verdicts = await classifyAll(fresh.map((c) => ({ c, pages: pages.get(c.domain) || [] })), opts.brand, step)
@@ -752,6 +817,13 @@ export async function researchOnWeb(opts: {
     next[i] = { ...next[i], dia: diaSignals(ps, next[i].site, next[i].payments, (next[i].combos || []).length) }
     next[i] = withDiag(markRead(next[i], ['site']), siteDiag(next[i], raw.get('id:' + c.id), true))
     refreshed.push(c.name)
+  })
+  // sus preguntas frecuentes: cobertura, pagos y plazo salen de ellas (lo corregido a mano se respeta)
+  faqs?.comps.forEach((f, id) => {
+    const i = next.findIndex((x) => x.id === id)
+    if (i < 0) return
+    next[i] = f.info ? withDiag(markRead(applyFaq(next[i], f.info), ['faq']), [{ key: 'faq', status: 'ok', note: faqNote(f.info) }])
+      : withDiag(markRead(next[i], ['faq']), [{ key: 'faq', status: 'vacio', note: next[i].faq ? 'Esta vez no se pudo leer su página de preguntas frecuentes: se conservan las de antes.' : 'No se encontró su página de preguntas frecuentes (ni enlazada desde su sitio ni en las direcciones habituales).' }])
   })
   /* ---- catálogo completo: mapa del sitio y página de cada combo (contenido y peso que el listado no trae) ---- */
   if (!r.blocked && !opts.budget?.over(7 * 60_000)) {

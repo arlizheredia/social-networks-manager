@@ -102,6 +102,29 @@ function pageText(html) {
   // hasta 80 000 caracteres: en tiendas con muchos productos los combos del final quedaban fuera
   return {title, text: ((desc ? desc + '\n' : '') + text).slice(0, 80000)};
 }
+/* Preguntas frecuentes de una página: su texto con los títulos marcados («§H§Envíos y entregas») y, si las publica como
+   datos estructurados (FAQPage), cada pregunta marcada («§Q§¿…?») con su respuesta. Se lee del HTML, así que también
+   entran las respuestas de los acordeones cerrados. Solo si la página tiene al menos 3 preguntas. */
+function faqText(html) {
+  const out = [];
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let d; try { d = JSON.parse(m[1].trim()); } catch { continue; }
+    const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(walk);
+      const t = [].concat(x['@type'] || []);
+      if (t.includes('Question') && x.name) { const a = x.acceptedAnswer && (Array.isArray(x.acceptedAnswer) ? x.acceptedAnswer[0] : x.acceptedAnswer); const at = a && a.text ? ent(String(a.text).replace(/<br\s*\/?>|<\/(p|li|div)>/gi, '\n').replace(/<[^>]+>/g, ' ')) : ''; if (at) out.push('§Q§' + ent(String(x.name)).trim(), at.trim()); }
+      Object.values(x).forEach(walk); };
+    walk(d);
+  }
+  if (out.length >= 6) return out.join('\n').slice(0, 40000);
+  // el contenido principal (sin cabecera ni pie, si la página los marca)
+  const main = (html.match(/<main[\s\S]*?<\/main>/i) || [html])[0];
+  const body = main.replace(/<(script|style|noscript|svg|template|title|header|footer|nav)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(h[1-6]|summary|dt)\b[^>]*>/gi, '\n§H§').replace(/<\/(h[1-6]|summary|dt)>/gi, '\n')
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|section|article|dd|a|button)>/gi, '\n').replace(/<[^>]+>/g, ' ');
+  const text = ent(body).replace(/[ \t\u00a0\u200b]+/g, ' ').replace(/§H§\s*\n\s*/g, '§H§').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').replace(/^§H§$/gm, '').trim();
+  const qs = text.split('\n').filter((l) => /^(§H§)?\s*¿.{6,200}\?\s*$/.test(l)).length;
+  return qs >= 3 ? text.slice(0, 40000) : '';
+}
 /* Señales de diseño, confianza y venta de la portada de un sitio (para comparar el sitio de la marca con los de la
    competencia): se calculan del HTML, sin datos personales. */
 function auditHtml(html, url, ms) {
@@ -441,15 +464,18 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
     }
     let ld = [];
     if (html) { try { ld = ldProducts(html, finalUrl); } catch {} }
+    let faq = '';
+    if (html) { try { faq = faqText(html); } catch {} }
     // páginas de búsqueda de cuentas (TikTok, Facebook, Instagram): los perfiles encontrados con su tarjeta
     const profiles = (links || []).filter((l) => l.ctx).filter((l, i, a) => a.findIndex((y) => y.url === l.url) === i).slice(0, 60).map((l) => ({url: l.url, label: String(l.label || '').trim().slice(0, 120), ctx: l.ctx}));
-    if (text) pages.push({url, title: title.slice(0, 200), text, ...(profiles.length ? {profiles} : {}), ...(ld.length ? {ld} : {}), ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
+    if (text) pages.push({url, title: title.slice(0, 200), text, ...(profiles.length ? {profiles} : {}), ...(ld.length ? {ld} : {}), ...(faq ? {faq} : {}), ...(audit ? {audit} : {}), ...(pmeta && !pages.length ? {meta: pmeta} : {}), ...(social.length ? {social} : {}), ...(posts.length ? {posts} : {}), ...(stats ? {stats} : {})});
     // primero los combos y las ofertas (donde están los precios), luego el catálogo y por último lo demás
     // primero combos y ofertas; luego preguntas frecuentes, envíos y cobertura (provincias, plazos, pagos); luego el catálogo
     const rank = (l) => { const t = (l.url + ' ' + l.label).toLowerCase(); return /combo|oferta|precio|jaba|canasta|paquete/.test(t) ? 0 : /pregunta|faq|frecuente|envio|envío|entrega|cobertura|shipping|delivery|ayuda|help/.test(t) ? 1 : /categor|category|catalog|shop|tienda|product|coleccion|collection|mas-vendidos|best/.test(t) ? 2 : 3; };
     links.filter((l) => { try { return allowed.has(new URL(l.url).origin) && SITE_KEYS.test(l.url + ' ' + l.label); } catch { return false; } })
-      .filter((l) => !seen.has(l.url) && !seen.has(pkey(l.url)) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(l.url)).slice(0, 40)
-      .sort((a, b) => rank(a) - rank(b)).slice(0, 12).forEach((l) => { if (!queue.includes(l.url) && !queue.some((q) => pkey(q) === pkey(l.url))) queue.push(l.url); });
+      .filter((l) => !seen.has(l.url) && !seen.has(pkey(l.url)) && !/\.(jpe?g|png|gif|webp|pdf|zip|mp4)(\?|$)/i.test(l.url))
+      // por interés antes de recortar: con menús de cientos de categorías, las preguntas frecuentes (al pie) quedaban fuera
+      .sort((a, b) => rank(a) - rank(b)).filter((l, i, a) => a.findIndex((y) => pkey(y.url) === pkey(l.url)) === i).slice(0, 12).forEach((l) => { if (!queue.includes(l.url) && !queue.some((q) => pkey(q) === pkey(l.url))) queue.push(l.url); });
     // las direcciones indicadas, en su orden (la portada primero: es la que se mide); después lo encontrado, por interés
     const ord = (u) => (seeds.includes(u) ? seeds.indexOf(u) : 100 + rank({url: u, label: ''}));
     queue.sort((a, b) => ord(a) - ord(b));
@@ -540,7 +566,9 @@ function readResults() {
     out.push({title: h3.textContent.trim(), url, snippet: sn ? (sn.innerText || sn.textContent || '') : ''});
   });
   const empty = /no se han encontrado resultados|did not match any documents|no ha obtenido ningún resultado/i.test(txt);
-  return {challenge, results: out.slice(0, 20), empty};
+  // «Más preguntas» (lo que la gente pregunta en Google sobre la búsqueda)
+  const questions = [...new Set([...document.querySelectorAll('[data-q]')].map((e) => String(e.getAttribute('data-q') || '').replace(/\s+/g, ' ').trim()).filter((x) => x.length > 8 && x.length < 200))].slice(0, 10);
+  return {challenge, results: out.slice(0, 20), empty, questions};
 }
 /* Respuesta del modo IA de Google (pestaña «Modo IA», udm=50): el texto de la respuesta y las fuentes que cita (los
    enlaces externos de la respuesta y de su panel de fuentes, en su orden). El texto es solo contexto: los datos salen
@@ -633,11 +661,11 @@ async function webSearch(job) {
   try { cache = (await chrome.storage.local.get('searchCache')).searchCache || {}; } catch {}
   const fresh = (x) => cacheDays > 0 && cache[ckey(x)] && Date.now() - cache[ckey(x)].at < cacheDays * 864e5;
   const cachedResults = all.filter(fresh).flatMap((x) => cache[ckey(x)].results);
-  const answers = {};
-  all.filter(fresh).forEach((x) => { if (cache[ckey(x)].answer) answers[x.q] = cache[ckey(x)].answer; });
+  const answers = {}, questions = {};
+  all.filter(fresh).forEach((x) => { if (cache[ckey(x)].answer) answers[x.q] = cache[ckey(x)].answer; if (cache[ckey(x)].questions) questions[x.q] = cache[ckey(x)].questions; });
   const queries = all.filter((x) => !fresh(x));
   if (cachedResults.length) progress(`Reutilizando ${all.length - queries.length} búsqueda${all.length - queries.length === 1 ? '' : 's'} de los últimos ${cacheDays} días…`);
-  if (!queries.length) return {ok: true, blocked: false, results: cleanHits(cachedResults), engine: 'google', cached: all.length, answers, ai: {state: 'cache'}};
+  if (!queries.length) return {ok: true, blocked: false, results: cleanHits(cachedResults), engine: 'google', cached: all.length, answers, questions, ai: {state: 'cache'}};
   let ai = await aiState(); const fallbacks = []; let aiUsed = 0, sample = null;
   // Google, de una en una y con pausas como las de una persona (8–15 s, y 30–60 s cada 5 búsquedas) para no provocar
   // la verificación; si aun así aparece, la pestaña se pone al frente y se avisa: el usuario la resuelve y la búsqueda sigue
@@ -724,11 +752,12 @@ async function webSearch(job) {
           progress(`Buscando en Google (${done + 1} de ${queries.length}): «${q}»${start ? ` (página ${start / 10 + 1})` : ''}…`);
           got = await runOne(q, start);
           if (!got) { blocked = true; break; }
+          if (got.questions && got.questions.length) questions[q] = got.questions;
           found = (got.results || []).map((r, pos) => ({query: q, pos: start + pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300), mode: 'normal'}));
         }
         results.push(...found);
         // a la memoria de búsquedas (si dio resultados o dijo que no los hay); la del modo IA, con su respuesta
-        if (found.length || (got && got.empty)) cache[ckey({q, start, mode: found[0] && found[0].mode === 'ai' ? 'ai' : 'normal'})] = {at: Date.now(), results: found, ...(answer ? {answer: answer.slice(0, 4000)} : {})};
+        if (found.length || (got && got.empty)) cache[ckey({q, start, mode: found[0] && found[0].mode === 'ai' ? 'ai' : 'normal'})] = {at: Date.now(), results: found, ...(answer ? {answer: answer.slice(0, 4000)} : {}), ...(questions[q] && !answer ? {questions: questions[q]} : {})};
         done++;
         // pausa entre búsquedas: 8–15 s (más larga cada 5 y el doble tras una verificación)
         if (next < queries.length) await sleep(((done % 5 === 0 ? 30000 + Math.random() * 30000 : 0) + Math.max(dMin, 8000) + Math.random() * Math.max(0, Math.max(dMax, 15000) - Math.max(dMin, 8000))) * slow);
@@ -743,7 +772,7 @@ async function webSearch(job) {
     await chrome.storage.local.set({searchCache: Object.fromEntries(keep)});
   } catch {}
   const outAll = cleanHits([...cachedResults, ...results]);
-  return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : '', answers,
+  return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : '', answers, questions,
     ai: {state: ai.offUntil > Date.now() ? 'off' : 'ok', reason: ai.reason || '', offUntil: ai.offUntil || 0, used: aiUsed, fallbacks}, ...(sample ? {sample} : {})};
 }
 
