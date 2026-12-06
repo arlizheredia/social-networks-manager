@@ -13,6 +13,7 @@ import { brandSummary, mergeBrand, profileFromSite, summarizeBrand, type SitePag
 import { badComboName, combosOutsideEast, extractCombos, isArticleUrl, MAX_COMBOS, provOfCombo, validCombo, isFoodCombo, structuredCombos, topProducts, type Combo, type StoreProduct } from './combos'
 import { markRead, pagesSig, planFor, usePlanOff, withDiag, type DiagStep } from './plan'
 import { diaSignals } from './diaspora'
+import { aiReady, recordNewSites } from './googleMode'
 import { applyDetails, readComboPage, detailTargets, fromSitemap, logCombos, rememberPages, SITEMAP_PATHS, urlKey } from './comboDetail'
 import { isSameCompetitor, keyOf } from './discover'
 import { versionAtLeast } from './siteAudit'
@@ -45,6 +46,8 @@ export function similarQueries(brand: string, bp: Pick<BrandProfile, 'combos' | 
   const q = [
     ...buildQueries(ps),
     `tiendas online como ${brand} combos Cuba`,
+    // preguntas abiertas: van en el modo IA de Google (si está disponible) y sus fuentes se leen como siempre
+    ...(aiReady() ? [...target.slice(0, 3).map((p) => `¿Qué tiendas online envían combos de comida a domicilio a ${p}, Cuba?`), `¿Qué tiendas online parecidas a ${brand} venden combos de comida para enviar a Cuba?`] : []),
     ...target.map((p) => `tienda online combos de comida a domicilio ${p} Cuba`),
     `${brand} alternativas tienda online envíos a Cuba`,
     ...prods.slice(0, 3).map((x, i) => `comprar ${x} online con entrega a domicilio en ${target[i % target.length]} Cuba`),
@@ -472,7 +475,7 @@ export async function researchCompetitor(c: Competitor, onStep?: (s: string, pct
   const step = onStep || (() => {})
   if (!useExtension.getState().publisher) return { competitor: c, hits: 0, pages: 0, error: 'La búsqueda en Internet necesita la extensión de Chrome.' }
   const names = [...new Set([c.name, ...c.aliases].map((x) => x.trim()).filter((x) => x.length >= 3))].slice(0, 3)
-  const queries = names.map((n, i) => (i === 0 ? `"${n}" combos precios contenido libras Zelle opiniones` : `"${n}" combos Cuba`))
+  const queries = names.map((n, i) => (i === 0 ? (aiReady() ? `¿Qué combos de comida vende ${n} para enviar a Cuba, a qué precio, con qué formas de pago y plazo de entrega, y qué opinan sus clientes?` : `"${n}" combos precios contenido libras Zelle opiniones`) : `"${n}" combos Cuba`))
   step(`Buscando «${c.name}» en Internet…`, 5)
   const offP = onPublisherProgress((t) => { const m = t.match(/\((\d+) de (\d+)\)/); if (t) step(t, m ? 5 + (45 * (+m[1] - 1)) / +m[2] : undefined) })
   let r: Awaited<ReturnType<typeof publisherCommand>>
@@ -538,7 +541,8 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
   // más tiempo que no se busca (cada 7 días si le faltan datos, cada 30 si no)
   const targets = planFor(list.filter((c) => c.status !== 'pendiente' || c.source === 'web'), 'deep', 5)
   if (!targets.length) return { list, deepened: [] }
-  const qOf = (c: Competitor) => `"${c.name}" combos precios contenido libras Zelle opiniones`
+  // (una pregunta al modo IA de Google: junta precios, pagos, plazos y opiniones; si no responde, va como búsqueda normal)
+  const qOf = (c: Competitor) => (aiReady() ? `¿Qué combos de comida vende ${c.name} para enviar a Cuba, a qué precio, con qué formas de pago y plazo de entrega, y qué opinan sus clientes?` : `"${c.name}" combos precios contenido libras Zelle opiniones`)
   step(`Buscando en Internet datos de ${targets.length} competidor${targets.length === 1 ? '' : 'es'}…`, 92)
   const r = await publisherCommandRetry('search', { queries: targets.map(qOf), parallel: 1, delay: [2500, 5000] }, 8 * 60_000, (msg) => step(msg))
   const hits = ((r.results as SearchHit[]) || [])
@@ -575,7 +579,7 @@ async function deepen(list: Competitor[], step: (s: string, pct?: number) => voi
 }
 
 /** Consultas sobre la propia marca: su sitio, pagos, envíos y opiniones. */
-export const buildBrandQueries = (brand: string, _provinces: readonly Province[]) => [`${brand} combos a domicilio`, `${brand} opiniones`]
+export const buildBrandQueries = (brand: string, _provinces: readonly Province[]) => [`${brand} combos a domicilio`, `${brand} opiniones`, ...(aiReady() ? [`¿Qué opinan los clientes de ${brand}? Opiniones, reseñas y quejas`] : [])]
 
 /**
  * Investigación en Internet con Google (por medio de la extensión), sin que el usuario indique direcciones:
@@ -620,6 +624,9 @@ export async function researchOnWeb(opts: {
   // las más parecidas a la marca primero: aparecen en más búsquedas y sus resultados hablan de lo que ella vende
   const terms = ['combo', 'domicilio', 'cuba', ...topProducts((opts.brandProfile.combos || []).filter((c) => isFoodCombo(c)), 8).map((x) => normL(x.product))]
   const cands = candidatesFrom(hits.filter((h) => cq.includes(h.query)), { brandDomains, brandKeys: opts.brandKeys, ignored: opts.ignored, terms })
+  // qué modo aportó cada sitio nuevo (para comparar el modo IA con la búsqueda normal)
+  { const modeOf = (d: string) => { const ms = new Set(hits.filter((h) => rootDomain(host(h.url)) === d).map((h) => (h as SearchHit & { mode?: string }).mode || 'normal')); return ms.has('normal') ? 'normal' : 'ai' }
+    const fresh = cands.filter((c) => !known.has(c.domain)); recordNewSites({ ai: fresh.filter((c) => modeOf(c.domain) === 'ai').length, normal: fresh.filter((c) => modeOf(c.domain) === 'normal').length }) }
   // un sitio de un competidor que ya existe (aunque con otro nombre: «La Bodega del Chago» ↔ labodegadelchago.com) no
   // crea otra ficha por confirmar: si a su ficha le faltaba el sitio, se le pone
   const owner = (c: WebCandidate) => opts.competitors.find((x) => (host(x.url) && rootDomain(host(x.url)) === c.domain) || isSameCompetitor(x, c.name, c.domain))

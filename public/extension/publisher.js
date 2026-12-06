@@ -58,6 +58,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
     send({ok: true}); return;
   }
   if (msg.cmd === 'search') { webSearch(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'aistatus') { aiState().then((st) => send({ok: true, ...st, state: st.offUntil > Date.now() ? 'off' : 'ok'}), () => send({ok: false})); return true; }
   if (msg.cmd === 'sites') { readSites(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'site') { readSite(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'preview') { preview(msg.job && msg.job.url).then(send, () => send({ok: false})); return true; }
@@ -146,6 +147,8 @@ function auditHtml(html, url, ms) {
       tel: [...new Set(hrefs.filter((h) => /^(tel:|https:\/\/wa\.me\/|https:\/\/api\.whatsapp\.com\/send\?phone=)/.test(h)).map((h) => (decodeURIComponent(h).replace(/[^\d+]/g, '').match(/^\+?(1|34|52|53|593|57|58|51|39|49|33|44)/) || [])[1]).filter(Boolean))],
       guest: /(comprar como invitado|compra como invitado|sin registr|guest checkout|checkout as guest)/.test(text),
       login: hrefs.some((h) => /\/(web\/)?login|\/mi-cuenta|\/my-account|\/account\/login|\/signin|\/registro/.test(h)),
+      // datos estructurados (schema.org): ayudan a que la IA de Google entienda el sitio y lo cite
+      ld: [...new Set([...html.matchAll(/"@type"\s*:\s*\[?\s*"([A-Za-z]+)"/g)].map((m) => m[1]).filter((t) => /^(Product|Offer|AggregateOffer|FAQPage|Organization|LocalBusiness|OnlineStore|Store|WebSite|Review|AggregateRating|BreadcrumbList|ItemList)$/.test(t)))],
     },
   };
 }
@@ -539,6 +542,39 @@ function readResults() {
   const empty = /no se han encontrado resultados|did not match any documents|no ha obtenido ningún resultado/i.test(txt);
   return {challenge, results: out.slice(0, 20), empty};
 }
+/* Respuesta del modo IA de Google (pestaña «Modo IA», udm=50): el texto de la respuesta y las fuentes que cita (los
+   enlaces externos de la respuesta y de su panel de fuentes, en su orden). El texto es solo contexto: los datos salen
+   de las fuentes, que la app abre y lee. «unavailable»: no está disponible (país, idioma o cuenta) o Google mandó a los
+   resultados normales. */
+function readAi() {
+  const txt = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+  const challenge = location.pathname.startsWith('/sorry') || /^consent\./.test(location.hostname) || !!document.querySelector('#captcha-form, form[action*="sorry"], iframe[src*="recaptcha"]') || /tráfico inusual|unusual traffic|no soy un robot|not a robot/i.test(txt);
+  const notAvail = /(modo ia no est[aá] disponible|ai mode (is )?(not|isn.t) available|no est[aá] disponible en tu (pa[ií]s|regi[oó]n|idioma)|inicia sesi[oó]n para (usar|probar) el modo ia|sign in to (use|try) ai mode)/i.test(txt);
+  const organic = !!document.querySelector('#rso a h3') && !/[?&]udm=50\b/.test(location.search);
+  const real = (h) => { try { const u = new URL(h, location.href); if (u.pathname === '/url' && (/google\./.test(u.hostname) || u.origin === location.origin)) return u.searchParams.get('q') || u.searchParams.get('url') || h; return u.href; } catch { return h; } };
+  const own = (host) => /(^|\.)(google\.[a-z.]+|gstatic\.com|googleusercontent\.com|googleadservices\.com|doubleclick\.net|googlesyndication\.com|withgoogle\.com|blog\.google)$/.test(host);
+  const skip = (el) => !!el.closest('header, footer, [role="navigation"], [role="banner"], #searchform, #gb, form');
+  const root = document.querySelector('[data-subtree="aimc"]') || document.querySelector('[data-container-id="main-col"]') || document.querySelector('[role="main"]') || document.querySelector('#rcnt') || document.body;
+  const answer = String((root && root.innerText) || '').replace(/\n{3,}/g, '\n\n').trim();
+  const out = [], seen = new Set();
+  const add = (el, href) => {
+    if (skip(el)) return;
+    let u; try { u = new URL(real(href), location.href); } catch { return; }
+    if (!/^https?:$/.test(u.protocol) || own(u.hostname.replace(/^www\./, ''))) return;
+    u.hash = ''; const url = u.href;
+    if (seen.has(url)) return; seen.add(url);
+    const label = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+    const box = el.closest('li, p, td, tr, [role="listitem"], [role="article"]') || el.parentElement;
+    const ctx = box ? String(box.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    out.push({title: (label || u.hostname.replace(/^www\./, '')).slice(0, 200), url, snippet: ctx.slice(0, 300)});
+  };
+  document.querySelectorAll('a[href]').forEach((a) => add(a, a.getAttribute('href') || a.href));
+  document.querySelectorAll('[data-url], [data-href]').forEach((el) => add(el, el.getAttribute('data-url') || el.getAttribute('data-href')));
+  return {challenge, unavailable: notAvail || organic, answer: answer.slice(0, 8000), len: answer.length, results: out.slice(0, 30)};
+}
+/* Estado del modo IA (para decidir solo): fallos seguidos, hasta cuándo se deja de usar y por qué. */
+const aiState = async () => { try { return (await chrome.storage.local.get('aiMode')).aiMode || {fails: 0, offUntil: 0, reason: '', ok: 0}; } catch { return {fails: 0, offUntil: 0, reason: '', ok: 0}; } };
+const aiSave = async (st) => { try { await chrome.storage.local.set({aiMode: st}); } catch {} };
 /* Resultados de Bing (alternativa cuando Google pide verificar que no eres un robot). */
 function readBing() {
   const txt = document.body ? (document.body.innerText || '') : '';
@@ -563,19 +599,25 @@ async function webSearch(job) {
   const pages = Math.max(1, Math.min(3, +(job && job.pages) || 1));
   // sin consultas repetidas (mismo texto, sin distinguir mayúsculas ni espacios)
   const seenQ = new Set();
-  const base = ((job && job.queries) || []).map((q) => String(q).trim().replace(/\s+/g, ' ')).filter((q) => q && !seenQ.has(q.toLowerCase()) && seenQ.add(q.toLowerCase())).slice(0, Math.max(1, Math.min(48, +(job && job.max) || 16)));
-  const all = base.flatMap((q) => Array.from({length: pages}, (_, i) => ({q, start: i * 10})));
+  // cada consulta en modo normal o en modo IA ({q, mode: 'ai'}); con job.ai === false, todas en modo normal
+  const useAi = !(job && job.ai === false);
+  const base = ((job && job.queries) || []).map((x) => (x && typeof x === 'object' ? {q: String(x.q || ''), mode: x.mode === 'ai' && useAi ? 'ai' : 'normal'} : {q: String(x), mode: 'normal'}))
+    .map((x) => ({...x, q: x.q.trim().replace(/\s+/g, ' ')})).filter((x) => x.q && !seenQ.has(x.mode + '|' + x.q.toLowerCase()) && seenQ.add(x.mode + '|' + x.q.toLowerCase())).slice(0, Math.max(1, Math.min(48, +(job && job.max) || 16)));
+  const all = base.flatMap(({q, mode}) => Array.from({length: mode === 'ai' ? 1 : pages}, (_, i) => ({q, start: i * 10, mode})));
   if (!all.length) return {ok: true, results: []};
   // memoria de búsquedas: una consulta hecha en los últimos días no se repite (menos búsquedas = menos verificaciones)
   const cacheDays = job && job.cacheDays != null ? Math.max(0, +job.cacheDays) : 7;
-  const ckey = (x) => x.q.toLowerCase() + '|' + x.start;
+  const ckey = (x) => (x.mode === 'ai' ? 'ai|' : '') + x.q.toLowerCase() + '|' + x.start;
   let cache = {};
   try { cache = (await chrome.storage.local.get('searchCache')).searchCache || {}; } catch {}
   const fresh = (x) => cacheDays > 0 && cache[ckey(x)] && Date.now() - cache[ckey(x)].at < cacheDays * 864e5;
   const cachedResults = all.filter(fresh).flatMap((x) => cache[ckey(x)].results);
+  const answers = {};
+  all.filter(fresh).forEach((x) => { if (cache[ckey(x)].answer) answers[x.q] = cache[ckey(x)].answer; });
   const queries = all.filter((x) => !fresh(x));
   if (cachedResults.length) progress(`Reutilizando ${all.length - queries.length} búsqueda${all.length - queries.length === 1 ? '' : 's'} de los últimos ${cacheDays} días…`);
-  if (!queries.length) return {ok: true, blocked: false, results: cachedResults, engine: 'google', cached: all.length};
+  if (!queries.length) return {ok: true, blocked: false, results: cachedResults, engine: 'google', cached: all.length, answers, ai: {state: 'cache'}};
+  let ai = await aiState(); const fallbacks = []; let aiUsed = 0, sample = null;
   // Google, de una en una y con pausas como las de una persona (8–15 s, y 30–60 s cada 5 búsquedas) para no provocar
   // la verificación; si aun así aparece, la pestaña se pone al frente y se avisa: el usuario la resuelve y la búsqueda sigue
   const parallel = 1;
@@ -607,16 +649,65 @@ async function webSearch(job) {
       }
       return got && got.challenge ? null : got;
     };
+    // una pregunta al modo IA: espera a que la respuesta termine (el texto deja de cambiar) y lee sus fuentes;
+    // null si pide verificación y no se resolvió; {fail} si no está disponible, no termina o no cita fuentes
+    const runAi = async (q) => {
+      const url = 'https://www.google.com/search?hl=es&udm=50&q=' + encodeURIComponent(q);
+      if (!tab) { tab = await chrome.tabs.create({url, active: false}); tabs.push(tab.id); } else await chrome.tabs.update(tab.id, {url});
+      await sleep(1500);
+      let got = null, shown = false, last = -1, stable = 0;
+      for (let k = 0; k < 600; k++) {
+        try { const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: readAi}); got = r && r.result; } catch { got = null; }
+        if (got && got.challenge) {
+          if (!shown) {
+            shown = true; shownOnce = true; slow = 2;
+            await chrome.tabs.update(tab.id, {active: true}); const w = await chrome.tabs.get(tab.id); chrome.windows.update(w.windowId, {focused: true}).catch(() => {});
+            osNotify({title: 'Google pide verificar que eres una persona', message: 'Marca la casilla «No soy un robot» en la pestaña de Google que se ha abierto. La búsqueda seguirá sola.', requireInteraction: true});
+          }
+          progress('Google pide una verificación: resuélvela en la pestaña abierta (casilla «No soy un robot») y la búsqueda seguirá sola.');
+          await sleep(1000); continue;
+        }
+        if (got && got.unavailable) return {fail: 'unavailable'};
+        if (got && got.len > 200) { stable = got.len === last ? stable + 1 : 0; last = got.len; if (stable >= 4 && got.results.length) break; }
+        if (k > 90) break; // ~45 s
+        await sleep(500);
+      }
+      if (got && got.challenge) return null;
+      if (job && job.debug && !sample) { try { const [h] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: () => ({url: location.href, html: document.documentElement.outerHTML.slice(0, 400000)})}); sample = {...(h && h.result), text: got && got.answer, results: got && got.results}; } catch {} }
+      if (!got) return {fail: 'error'};
+      if (!got.results.length) return {fail: got.len > 200 ? 'nosources' : 'timeout'};
+      return {ok: true, answer: got.answer, results: got.results};
+    };
     try {
       while (next < queries.length && !blocked) {
-        const qi = next++, {q, start} = queries[qi];
-        progress(`Buscando en Google (${done + 1} de ${queries.length}): «${q}»${start ? ` (página ${start / 10 + 1})` : ''}…`);
-        const got = await runOne(q, start);
-        if (!got) { blocked = true; break; }
-        const found = (got.results || []).map((r, pos) => ({query: q, pos: start + pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300)}));
+        const qi = next++, {q, start, mode} = queries[qi];
+        let found = null, got = null, answer = '';
+        // modo IA si toca y está disponible; si falla, la misma consulta en modo normal
+        if (mode === 'ai' && !(ai.offUntil > Date.now())) {
+          progress(`Preguntando al modo IA de Google (${done + 1} de ${queries.length}): «${q}»…`);
+          const a = await runAi(q);
+          if (a === null) { blocked = true; break; }
+          if (a.ok) {
+            aiUsed++; answer = a.answer; ai = {...ai, fails: 0, ok: Date.now(), reason: ''};
+            found = a.results.map((r, pos) => ({query: q, pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300), mode: 'ai'}));
+            answers[q] = answer.slice(0, 4000);
+          } else {
+            // no disponible: un día sin probar; otros fallos: tras 3 seguidos, 6 horas
+            const fails = a.fail === 'unavailable' ? 0 : (ai.fails || 0) + 1;
+            ai = {...ai, fails: fails >= 3 ? 0 : fails, reason: a.fail, offUntil: a.fail === 'unavailable' ? Date.now() + 864e5 : fails >= 3 ? Date.now() + 6 * 3600e3 : ai.offUntil || 0};
+            fallbacks.push({q, reason: a.fail});
+          }
+          await aiSave(ai);
+        }
+        if (!found) {
+          progress(`Buscando en Google (${done + 1} de ${queries.length}): «${q}»${start ? ` (página ${start / 10 + 1})` : ''}…`);
+          got = await runOne(q, start);
+          if (!got) { blocked = true; break; }
+          found = (got.results || []).map((r, pos) => ({query: q, pos: start + pos, title: r.title.slice(0, 200), url: r.url, snippet: r.snippet.replace(/\s+/g, ' ').trim().slice(0, 300), mode: 'normal'}));
+        }
         results.push(...found);
-        // a la memoria de búsquedas (si dio resultados o dijo que no los hay)
-        if (found.length || got.empty) cache[ckey({q, start})] = {at: Date.now(), results: found};
+        // a la memoria de búsquedas (si dio resultados o dijo que no los hay); la del modo IA, con su respuesta
+        if (found.length || (got && got.empty)) cache[ckey({q, start, mode: found[0] && found[0].mode === 'ai' ? 'ai' : 'normal'})] = {at: Date.now(), results: found, ...(answer ? {answer: answer.slice(0, 4000)} : {})};
         done++;
         // pausa entre búsquedas: 8–15 s (más larga cada 5 y el doble tras una verificación)
         if (next < queries.length) await sleep(((done % 5 === 0 ? 30000 + Math.random() * 30000 : 0) + Math.max(dMin, 8000) + Math.random() * Math.max(0, Math.max(dMax, 15000) - Math.max(dMin, 8000))) * slow);
@@ -631,7 +722,8 @@ async function webSearch(job) {
     await chrome.storage.local.set({searchCache: Object.fromEntries(keep)});
   } catch {}
   const outAll = [...cachedResults, ...results];
-  return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : ''};
+  return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : '', answers,
+    ai: {state: ai.offUntil > Date.now() ? 'off' : 'ok', reason: ai.reason || '', offUntil: ai.offUntil || 0, used: aiUsed, fallbacks}, ...(sample ? {sample} : {})};
 }
 
 async function preview(url) {

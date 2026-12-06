@@ -33,6 +33,7 @@ import { getPrefs } from '@/features/comments/prefs'
 import { useCompetition } from './store'
 import { cadenceOf, dateFromLink, engagementOf, feedLinksOf, feedUrls, mentionsIn, pickFromFeed, postFromPage, type PostStats } from './social'
 import { brandSummary } from './brandsite'
+import { aiReady } from './googleMode'
 
 export type Net = 'instagram' | 'tiktok' | 'facebook' | 'telegram'
 export type InfStatus = 'revisar' | 'contactado' | 'colaborando' | 'descartado'
@@ -554,6 +555,8 @@ export function influencerQueries(provs: readonly Province[], o = objective()) {
       { p, q: `(site:instagram.com OR site:tiktok.com) "${p}" Cuba ${topic}` },
       { p, q: `site:facebook.com "${p}" Cuba ("creador de contenido" OR "creadora de contenido" OR "creador digital" OR vlog)` },
       { p, q: `("${d1}" OR "${d2}") (influencer OR tiktoker OR "creadora de contenido") ${topic}` },
+      // pregunta abierta: va en el modo IA de Google (si está disponible); sus fuentes traen listas y perfiles
+      ...(aiReady() ? [{ p, q: `¿Qué creadores de contenido o influencers de ${p}, Cuba, son conocidos en TikTok, Instagram o Facebook?` }] : []),
     ]
   })
 }

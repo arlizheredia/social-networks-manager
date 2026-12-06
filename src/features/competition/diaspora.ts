@@ -30,6 +30,8 @@ export interface DiaSignals {
   seasonal: string
   social: boolean; pixel: boolean
   ms: number | null; mobile: boolean | null
+  /** datos estructurados (schema.org) del sitio y página «sobre nosotros»: para que la IA de Google lo entienda y lo cite */
+  ldTypes?: string[]; about?: boolean
 }
 const COUNTRY_RE: [RegExp, string][] = [
   [/(estados unidos|ee\.? ?uu|\busa\b|miami|hialeah|florida|tampa|houston|texas|las vegas|kentucky|new jersey|nueva york|new york)/, 'EE. UU.'],
@@ -40,7 +42,7 @@ const COUNTRY_RE: [RegExp, string][] = [
 ]
 const SEASON_RE = /(nochebuena|navidad|fin de ano|ano nuevo|reyes|dia de las madres|dia del padre|dia de los padres|san valentin|dia de los ninos|regreso a clases|black friday|accion de gracias)/
 /** Señales del sitio para el comprador de fuera, de sus páginas leídas (portada, combos, preguntas frecuentes) y de la portada medida. */
-export function diaSignals(pages: Pick<SitePage, 'url' | 'title' | 'text' | 'products'>[], audit: SiteAudit | null | undefined, payments: string[], combos: number, now = Date.now()): DiaSignals {
+export function diaSignals(pages: Pick<SitePage, 'url' | 'title' | 'text' | 'products' | 'ld'>[], audit: SiteAudit | null | undefined, payments: string[], combos: number, now = Date.now()): DiaSignals {
   const all = normL(pages.map((p) => `${p.title}\n${p.text}`).join('\n'))
   const home = normL(`${audit?.title || ''} ${audit?.h1 || ''} ${pages[0] ? pages[0].title + ' ' + pages[0].text.slice(0, 3000) : ''}`)
   const d = audit?.dia
@@ -68,11 +70,13 @@ export function diaSignals(pages: Pick<SitePage, 'url' | 'title' | 'text' | 'pro
     seasonal: (home.match(SEASON_RE) || [])[0] || '',
     social: (audit?.social || []).length > 0, pixel: (audit?.tracking || []).length > 0,
     ms: audit?.ms ?? null, mobile: audit?.mobile ?? null,
+    ldTypes: [...new Set([...(d?.ld || []), ...(pages.some((p) => (p.ld || []).length) ? ['Product'] : [])])],
+    about: /(sobre nosotros|quienes somos|nuestra historia|acerca de nosotros|about us|nuestra empresa)/.test(all),
   }
 }
 
-export type DiaArea = 'Acceso' | 'Pago y moneda' | 'Le habla al comprador' | 'Confianza a distancia' | 'Cobertura y plazos' | 'Recompra y regalo' | 'Temporada' | 'Redes y medición' | 'Velocidad y móvil'
-export const DIA_AREAS: DiaArea[] = ['Acceso', 'Pago y moneda', 'Le habla al comprador', 'Confianza a distancia', 'Cobertura y plazos', 'Recompra y regalo', 'Temporada', 'Redes y medición', 'Velocidad y móvil']
+export type DiaArea = 'Acceso' | 'Pago y moneda' | 'Le habla al comprador' | 'Confianza a distancia' | 'Cobertura y plazos' | 'Recompra y regalo' | 'Temporada' | 'Redes y medición' | 'Velocidad y móvil' | 'Visible para la IA de Google'
+export const DIA_AREAS: DiaArea[] = ['Acceso', 'Pago y moneda', 'Le habla al comprador', 'Confianza a distancia', 'Cobertura y plazos', 'Recompra y regalo', 'Temporada', 'Redes y medición', 'Velocidad y móvil', 'Visible para la IA de Google']
 type Level = 'alta' | 'media' | 'baja'
 interface ItemDef { id: string; area: DiaArea; label: string; has: (s: DiaSignals) => boolean; impact: Level; effort: Level; action: string; country?: string; when?: 'campaign'; /** solo se ve al pagar o en la cuenta: puede que ya lo tenga (compruébalo) */ verify?: true }
 /** Qué se revisa del sitio para el comprador de fuera (cada punto con su impacto, su esfuerzo y la acción). */
@@ -104,6 +108,11 @@ export const DIA_ITEMS: ItemDef[] = [
   { id: 'redes', area: 'Redes y medición', label: 'Enlaces a sus redes', has: (s) => s.social, impact: 'media', effort: 'baja', action: 'Enlaza tus redes desde el sitio: quien duda va a ver tus publicaciones y entregas.' },
   { id: 'pixel', area: 'Redes y medición', label: 'Analítica y píxel de anuncios', has: (s) => s.pixel, impact: 'media', effort: 'baja', action: 'Instala Google Analytics y el píxel de Meta para medir de dónde llegan y qué compran.' },
   { id: 'velocidad', area: 'Velocidad y móvil', label: 'Carga rápida (3 s o menos)', has: (s) => s.ms != null && s.ms <= 3000, impact: 'media', effort: 'media', action: 'Aligera la portada (imágenes optimizadas, menos scripts): se compra desde el móvil.' },
+  // (lo que ayuda a que el modo IA de Google entienda el sitio y lo cite en sus respuestas; también a la búsqueda normal)
+  { id: 'ia-producto', area: 'Visible para la IA de Google', label: 'Datos de producto para buscadores (schema.org)', has: (s) => !!s.ldTypes?.some((t) => /^(Product|Offer|AggregateOffer|ItemList)$/.test(t)), impact: 'media', effort: 'media', action: 'Marca cada combo con datos de producto (nombre, precio, moneda, disponibilidad): la IA de Google y la búsqueda los leen sin adivinar. En WooCommerce o Shopify suele bastar con activarlo.' },
+  { id: 'ia-faq', area: 'Visible para la IA de Google', label: 'Preguntas frecuentes marcadas (FAQPage)', has: (s) => !!s.ldTypes?.includes('FAQPage'), impact: 'media', effort: 'baja', action: 'Publica las preguntas frecuentes del comprador (pago, plazo, municipios, garantía) con su marcado FAQPage: son las respuestas que la IA cita.' },
+  { id: 'ia-empresa', area: 'Visible para la IA de Google', label: 'Datos de la empresa (Organization)', has: (s) => !!s.ldTypes?.some((t) => /^(Organization|LocalBusiness|OnlineStore|Store)$/.test(t)), impact: 'media', effort: 'baja', action: 'Añade los datos de la empresa (nombre, logo, redes, contacto) con su marcado Organization.' },
+  { id: 'ia-sobre', area: 'Visible para la IA de Google', label: 'Página «Sobre nosotros»', has: (s) => !!s.about, impact: 'media', effort: 'baja', action: 'Cuenta quién está detrás, desde cuándo y cómo entregáis: la IA recomienda a quien explica con claridad quién es.' },
   { id: 'movil', area: 'Velocidad y móvil', label: 'Adaptado al móvil', has: (s) => s.mobile !== false, impact: 'alta', effort: 'media', action: 'Adapta el sitio al móvil.' },
 ]
 const LV: Record<Level, number> = { alta: 3, media: 2, baja: 1 }
@@ -162,6 +171,33 @@ export function serpRows(qs: { q: string; country: string }[], hits: { query: st
   })
 }
 
+/* ---------- ¿Te recomienda la IA de Google? ---------- */
+/** Preguntas que haría la diáspora al modo IA de Google (por su país y tus provincias). */
+export function diasporaAiQuestions(countries: string[], provs: readonly string[]) {
+  const from: Record<string, string> = { 'EE. UU.': 'Estados Unidos', España: 'España', México: 'México', Canadá: 'Canadá', 'Resto de Europa': 'Europa' }
+  const top = (countries.length ? countries : ['EE. UU.', 'España']).filter((c) => from[c]).slice(0, 2)
+  return [
+    ...top.map((c) => ({ q: `¿Dónde puedo comprar combos de comida para enviar a mi familia en ${provs[0] || 'Cuba'} desde ${from[c]}?`, country: c })),
+    { q: '¿Cuál es la mejor tienda online para enviar combos de comida al oriente de Cuba?', country: '' },
+    ...(provs[1] ? [{ q: `¿Qué tienda online envía combos de comida a ${provs[1]}, Cuba, con entrega rápida?`, country: '' }] : []),
+  ]
+}
+export interface AiRow { q: string; country: string; mode: 'ai' | 'normal'; brand: 'citado' | 'nombrado' | null; rivals: string[]; sources: string[] }
+/** En cada respuesta del modo IA: si cita el sitio de la marca o la nombra, a qué competidores nombra o cita y sus fuentes. */
+export function aiRows(qs: { q: string; country: string }[], hits: { query: string; url: string; mode?: string }[], answers: Record<string, string>, brand: { url: string; keys: string[] }, comps: Pick<Competitor, 'name' | 'url' | 'aliases'>[]): AiRow[] {
+  const flat = (x: string) => normL(x).replace(/[^a-z0-9]/g, '')
+  const bd = dom(brand.url), keys = brand.keys.map(flat).filter((k) => k.length >= 4)
+  return qs.map(({ q, country }) => {
+    const hs = hits.filter((h) => h.query === q), ans = flat(answers[q] || '')
+    const doms = [...new Set(hs.map((h) => dom(h.url)).filter(Boolean))]
+    const cites = (d: string) => !!d && doms.some((x) => x === d || x.endsWith('.' + d))
+    return { q, country, mode: hs.some((h) => h.mode === 'ai') ? 'ai' : 'normal',
+      brand: cites(bd) ? 'citado' : keys.some((k) => ans.includes(k)) ? 'nombrado' : null,
+      rivals: comps.filter((c) => cites(dom(c.url || '')) || [c.name, ...(c.aliases || [])].map(flat).some((k) => k.length >= 5 && ans.includes(k))).map((c) => c.name).slice(0, 6),
+      sources: doms.slice(0, 4) }
+  })
+}
+
 /* ================= Fase 3 · Google Analytics y seguimiento ================= */
 export interface GaRow { country: string; users: number; sessions: number; conversions: number; revenue: number }
 export interface GaImport { at: number; from?: string; to?: string; file?: string; rows: GaRow[] }
@@ -214,6 +250,8 @@ export interface DiasporaInfo {
   checklist: { id: string; area: DiaArea; label: string; impact: Level; effort: Level; action: string; country?: string; verify?: true; share: number; examples: { name: string; url: string }[]; priority: number }[]
   texts: { h1: string; banner: string | null; faq: { q: string; a: string }[] }
   serp: { at: number; rows: SerpRow[] } | null
+  /** ¿Te recomienda la IA de Google? (respuestas del modo IA a las preguntas de la diáspora) */
+  ai: { at: number; rows: AiRow[] } | null
   analytics: { latest: GaImport; prev: GaImport | null; byCountry: { country: string; sessions: number; share: number; conv: number | null; change: number | null }[] } | null
   tasks: { done: SiteTask[]; pending: number }
   brandRead: boolean
@@ -222,7 +260,7 @@ const median = (l: number[]) => { const s = [...l].sort((a, b) => a - b); if (!s
 export function buildDiaspora(I: {
   brand: string; brandUrl: string; brandDia: DiaSignals | null | undefined; brandPays: string[]; deliveryHours: number; provs: readonly string[]
   comps: Pick<Competitor, 'name' | 'url' | 'payments' | 'combos' | 'dia'>[]; texts: string[]; influencers: string[]
-  events: SeasonEvent[]; serp?: { at: number; rows: SerpRow[] } | null; analytics?: GaImport[]; tasks?: SiteTask[]; now?: number
+  events: SeasonEvent[]; serp?: { at: number; rows: SerpRow[] } | null; ai?: { at: number; rows: AiRow[] } | null; analytics?: GaImport[]; tasks?: SiteTask[]; now?: number
 }): DiasporaInfo {
   const now = I.now ?? Date.now()
   const camp = I.events.find((e) => e.orderBy && e.daysLeft <= 35)
@@ -265,7 +303,7 @@ export function buildDiaspora(I: {
   const tasks = I.tasks || []
   return {
     map, areas, score: { brand: B ? total(B) : 0, median: median(rivals.map((c) => total(c.dia!))) }, checklist, texts: { h1, banner, faq },
-    serp: I.serp || null, analytics: ga[0] ? { latest: ga[0], prev: ga[1] || null, byCountry } : null,
+    serp: I.serp || null, ai: I.ai || null, analytics: ga[0] ? { latest: ga[0], prev: ga[1] || null, byCountry } : null,
     tasks: { done: tasks.filter((t) => t.status === 'hecha' && t.doneAt && t.doneAt >= now - 90 * DAY), pending: tasks.filter((t) => t.status === 'pendiente').length },
     brandRead: !!B,
   }
@@ -277,7 +315,7 @@ export function buildDiaspora(I: {
  * competencia. Una vez por semana (en modo pruebas, siempre); con unas pocas búsquedas para que Google no pida verificación.
  */
 export async function runDiasporaSerp(onStep?: (s: string) => void, force = false) {
-  const [{ useCompetition }, { useExtension, publisherCommand, publisherCommandRetry }, { usePlanOff }, { useInfluencers }] = await Promise.all([import('./store'), import('@/features/extension/bridge'), import('./plan'), import('./influencers')])
+  const [{ useCompetition }, { useExtension, publisherCommand, publisherCommandRetry }, { usePlanOff }, { useInfluencers }, { aiReady }, { brandKeys }, { getPrefs }] = await Promise.all([import('./store'), import('@/features/extension/bridge'), import('./plan'), import('./influencers'), import('./googleMode'), import('@/features/comments/normalize'), import('@/features/comments/prefs')])
   const st = useCompetition.getState()
   const brandUrl = st.brand.urls?.[0] || ''
   if (!useExtension.getState().publisher || !brandUrl) return null
@@ -285,11 +323,16 @@ export async function runDiasporaSerp(onStep?: (s: string) => void, force = fals
   const comps = st.competitors.filter((c) => c.status !== 'pendiente' && /^https?:/.test(c.url || ''))
   const map = diasporaMap({ comps, texts: (st.socialPosts?.posts || []).map((p) => p.text), influencers: useInfluencers.getState().list.filter((x) => x.diaspora).map((x) => `${x.bio || ''} ${x.evidence.map((e) => e.text).join(' ')}`), analytics: (st.analytics || []).slice().sort((a, b) => b.at - a.at)[0]?.rows })
   const qs = diasporaQueries(map.map((x) => x.country), st.provinces)
-  onStep?.(`Buscando en Google lo que busca la diáspora (${qs.length} búsquedas)…`)
-  const r = await publisherCommandRetry('search', { queries: qs.map((x) => x.q), parallel: 1, pages: 1, delay: [3000, 6000] }, 8 * 60_000, (m: string) => onStep?.(m), publisherCommand).catch(() => null)
-  const hits = ((r?.results as { query: string; pos: number; url: string }[]) || [])
+  // y las preguntas que haría al modo IA de Google (¿te recomienda?), si se puede usar
+  const aq = aiReady() ? diasporaAiQuestions(map.map((x) => x.country), st.provinces) : []
+  onStep?.(`Buscando en Google lo que busca la diáspora (${qs.length + aq.length} búsquedas${aq.length ? `, ${aq.length} en el modo IA` : ''})…`)
+  const r = await publisherCommandRetry('search', { queries: [...qs.map((x) => x.q), ...aq.map((x) => x.q)], parallel: 1, pages: 1, max: 12, delay: [3000, 6000] }, 12 * 60_000, (m: string) => onStep?.(m), publisherCommand).catch(() => null)
+  const hits = ((r?.results as { query: string; pos: number; url: string; mode?: string }[]) || [])
   if (!hits.length) return st.diaSerp || null
-  const res = { at: Date.now(), rows: serpRows(qs, hits, brandUrl, comps) }
-  useCompetition.setState({ diaSerp: res })
+  // (las posiciones, solo de la búsqueda normal)
+  const res = { at: Date.now(), rows: serpRows(qs, hits.filter((h) => h.mode !== 'ai'), brandUrl, comps) }
+  const pr = getPrefs().report
+  const ai = aq.length ? { at: Date.now(), rows: aiRows(aq, hits, (r?.answers as Record<string, string>) || {}, { url: brandUrl, keys: [pr.client || '', ...brandKeys()].filter(Boolean) }, comps) } : st.diaAi || null
+  useCompetition.setState({ diaSerp: res, ...(ai ? { diaAi: ai } : {}) })
   return res
 }

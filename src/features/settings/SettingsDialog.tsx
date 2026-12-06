@@ -13,6 +13,10 @@ import { restoreTracking, useTR } from '@/features/comments/tracking'
 import { restoreCompetitor, useCompetition } from '@/features/competition/store'
 import { restoreInfluencer, useInfluencers } from '@/features/competition/influencers'
 import { setPlanOff, usePlanOff } from '@/features/competition/plan'
+import { AI_EXT_VERSION, aiSample, REASON_TXT, refreshAiStatus, resetGoogleStats, setGoogleAi, useGoogleAi, type ModeStats } from '@/features/competition/googleMode'
+import { versionAtLeast } from '@/features/competition/siteAudit'
+import { useExtension } from '@/features/extension/bridge'
+import { download } from '@/lib/util'
 
 type Tab = 'general' | 'ia' | 'extension' | 'publicar' | 'comentarios' | 'datos'
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -146,6 +150,10 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
                 <Toggle label="Notificaciones del sistema" checked={st.sysNotify} onChange={(v) => { updateSettings({ sysNotify: v }); if (v && 'Notification' in window) Notification.requestPermission() }} />
               </Row>
               <Row title="Sonido al terminar la pausa"><Toggle label="Sonido al terminar la pausa" checked={st.sound} onChange={(v) => updateSettings({ sound: v })} /></Row>
+              <Row title="Modo IA de Google" sub="Automático: las preguntas abiertas (descubrir competidores, su búsqueda en profundidad, opiniones, influencers por provincia, si la IA recomienda tu marca) se hacen en el modo IA de Google y se leen sus fuentes; si no está disponible o no responde, esa búsqueda se hace normal. Las búsquedas de perfiles, dentro de un sitio y de posiciones van siempre en modo normal.">
+                <GoogleAiToggle />
+              </Row>
+              <GoogleAiStatus />
               <Row title="Modo pruebas en Competencia" sub="Cada búsqueda en Internet vuelve a leer todo de todos los competidores, sin esperar a que les toque y sin tiempo máximo. Para probar cambios seguidos; tarda más. Solo en este equipo.">
                 <PlanOffToggle />
               </Row>
@@ -241,6 +249,38 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** Interruptor del modo IA de Google (se guarda en este navegador). */
+function GoogleAiToggle() {
+  const on = useGoogleAi((s) => s.on)
+  return <Toggle label="Modo IA de Google" checked={on} onChange={setGoogleAi} />
+}
+/** Estado del modo IA, lo que aporta cada modo y una respuesta real guardada para mejorar el lector. */
+function GoogleAiStatus() {
+  const { on, status, stats } = useGoogleAi()
+  const ext = useExtension((s) => s.publisher)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (on) void refreshAiStatus() }, [on, ext])
+  if (!on) return null
+  const ready = versionAtLeast(ext, AI_EXT_VERSION)
+  const per = (m: ModeStats) => (m.queries ? `${m.queries} consulta${m.queries === 1 ? '' : 's'} · ${Math.round((m.hits / m.queries) * 10) / 10} fuentes y ${Math.round((m.domains / m.queries) * 10) / 10} sitios distintos por consulta` : 'sin consultas aún')
+  const fb = Object.entries(stats.fallbacks)
+  return (
+    <div className="mb-3 rounded-xl border border-outline-2 p-3 text-xs text-text-2">
+      <p className="m-0">{!ready ? `Necesita la extensión ${AI_EXT_VERSION} o superior (tienes ${ext || 'ninguna'}): mientras tanto, todo va en búsqueda normal.`
+        : status?.state === 'off' ? `En pausa hasta ${new Date(status.offUntil).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}: ${REASON_TXT[status.reason] || status.reason}. Mientras tanto, búsqueda normal.`
+          : status?.reason ? `Disponible (la última vez ${REASON_TXT[status.reason] || status.reason}).` : 'Disponible: se usa en las preguntas abiertas.'}</p>
+      <p className="m-0 mt-1">Desde el {new Date(stats.since).toLocaleDateString('es')} · modo IA: {per(stats.ai)} · normal: {per(stats.normal)} · sitios nuevos encontrados: {stats.newSites.ai} con el modo IA y {stats.newSites.normal} con la normal{fb.length ? ` · pasaron a normal: ${fb.map(([k, v]) => `${v} (${REASON_TXT[k] || k})`).join(', ')}` : ''}.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="text" icon={busy ? 'progress_activity' : 'download'} disabled={!ready || busy} title="Hace una pregunta de prueba al modo IA y guarda la página y lo leído (para mejorar el lector si Google cambia la página)" onClick={async () => {
+          setBusy(true)
+          try { const r = await aiSample(); if (!r) toast('No se pudo preguntar al modo IA'); else { download(`modo-ia-${r.at.slice(0, 10)}.json`, JSON.stringify(r, null, 1), 'application/json'); toast(`Respuesta guardada: ${(r.results as unknown[] | undefined)?.length || 0} fuentes leídas`) } } finally { setBusy(false) }
+        }}>Guardar una respuesta del modo IA</Button>
+        <Button variant="text" icon="restart_alt" onClick={resetGoogleStats}>Reiniciar la comparación</Button>
+      </div>
+    </div>
   )
 }
 

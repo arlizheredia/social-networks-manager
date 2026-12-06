@@ -56,14 +56,24 @@ export function pingExtension() {
   window.postMessage({ source: 'sca-app', type: 'ping' }, '*')
 }
 
+/**
+ * Gancho de las búsquedas en Google: prepara cada búsqueda (qué consultas van en modo IA) y recibe su resultado
+ * (modo usado, pasos a la búsqueda normal) para el estado y la comparación de rendimiento. Lo registra googleMode.
+ */
+type SearchHook = { prepare: (job: Record<string, unknown>) => Record<string, unknown>; done: (res: PublisherResult) => void }
+let searchHook: SearchHook | null = null
+export const setSearchHook = (h: SearchHook | null) => { searchHook = h }
+
 /** Envía una orden al canal de publicación y espera la respuesta. */
 export function publisherCommand(cmd: string, job?: unknown, timeoutMs = 10 * 60_000): Promise<PublisherResult> {
   const id = Math.random().toString(36).slice(2)
+  const hook = cmd === 'search' ? searchHook : null
   return new Promise((resolve) => {
     const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, step: 'ext', error: 'La extensión no respondió a tiempo.' }) }, timeoutMs)
-    pending.set(id, (res) => { clearTimeout(t); resolve(res ?? { ok: false, error: 'Sin respuesta de la extensión' }) })
+    pending.set(id, (res) => { clearTimeout(t); const r = res ?? { ok: false, error: 'Sin respuesta de la extensión' }; try { hook?.done(r) } catch { /* sin estadísticas */ } resolve(r) })
     // en modo ligero, la extensión abre las pestañas y hace las búsquedas de una en una
-    const j = job && typeof job === 'object' && !Array.isArray(job) ? { ...(job as object), lite: isLite() } : job
+    let j = job && typeof job === 'object' && !Array.isArray(job) ? { ...(job as object), lite: isLite() } : job
+    if (hook && j && typeof j === 'object') { try { j = hook.prepare(j as Record<string, unknown>) } catch { /* tal cual */ } }
     window.postMessage({ src: 'fbp-app', cmd, id, job: j }, location.origin === 'null' ? '*' : location.origin)
   })
 }

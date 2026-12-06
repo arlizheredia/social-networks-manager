@@ -335,6 +335,14 @@ function diasporaBody(m: CompModel) {
     '<p>Preguntas frecuentes para el comprador:</p>' + ulHtml(D.texts.faq.map((f) => `<b>${esc(f.q)}</b> ${esc(f.a)}`)))
   if (D.serp?.rows.length) H.push(`<p><b>¿Te encuentra en Google?</b> <span class="muted">(búsquedas de la diáspora, ${new Date(D.serp.at).toLocaleDateString('es')})</span></p>`, table(['Búsqueda', m.brand, 'Competencia', 'Primeros resultados'], D.serp.rows.map((r) => [
     `«${r.q}»`, r.brand ? `${r.brand}.º` : { html: '<span class="neg">no aparece</span>' }, r.rivals.length ? r.rivals.map((x) => `${x.name} (${x.pos}.º)`).join(', ') : '—', r.top.join(', ')])))
+  // ¿te recomienda el modo IA de Google? (cada vez más compradores preguntan a la IA en vez de buscar)
+  const AI = D.ai?.rows.filter((r) => r.mode === 'ai') || []
+  if (AI.length) {
+    const cited = AI.filter((r) => r.brand).length
+    H.push(`<p><b>¿Te recomienda la IA de Google?</b> <span class="muted">(modo IA, ${new Date(D.ai!.at).toLocaleDateString('es')})</span> ${esc(m.brand)} aparece en ${cited} de ${AI.length} respuesta${AI.length === 1 ? '' : 's'}.</p>`, table(['Pregunta', m.brand, 'Competencia que nombra o cita', 'Fuentes'], AI.map((r) => [
+      `«${r.q}»`, r.brand === 'citado' ? 'citado (su sitio)' : r.brand === 'nombrado' ? 'nombrado' : { html: '<span class="neg">no aparece</span>' }, r.rivals.length ? r.rivals.join(', ') : '—', r.sources.join(', ') || '—'])))
+    if (cited < AI.length) H.push('<p class="muted">Para que la IA te cite: datos de producto y preguntas frecuentes marcadas en el sitio, precios y plazos en texto, una página «Sobre nosotros» y reseñas en sitios externos (ver «Visible para la IA de Google» en las mejoras).</p>')
+  }
   if (D.analytics) {
     const A = D.analytics
     H.push(`<p><b>Visitas de tu sitio por país (Google Analytics${A.latest.from ? `, ${A.latest.from} a ${A.latest.to}` : ''})</b></p>`, table(['País', 'Sesiones', '% del total', 'Conversión', A.prev ? 'Cambio frente a la importación anterior' : ''].filter(Boolean), A.byCountry.map((r) => [

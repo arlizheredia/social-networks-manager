@@ -611,7 +611,7 @@ export async function buildCompetitionModel(opts: {
     brand, brandUrl: bp.urls?.[0] || '', brandDia: bp.dia, brandPays: bp.payments, deliveryHours: bp.deliveryHours, provs,
     comps: [...comps, ...pendingWeb], texts: [...allPosts.map((p) => p.text), ...people.map((c) => c.text)],
     influencers: useInfluencers.getState().list.filter((x) => x.diaspora).map((x) => `${x.bio || ''} ${x.evidence.map((e) => e.text).join(' ')}`),
-    events, serp: stD.diaSerp, analytics: stD.analytics, tasks: stD.siteTasks,
+    events, serp: stD.diaSerp, ai: stD.diaAi, analytics: stD.analytics, tasks: stD.siteTasks,
   })
   // seguimiento: las mejoras que faltan quedan como tareas; las que el sitio ya cumple se marcan como hechas
   if (!opts.quick && bp.dia) {
