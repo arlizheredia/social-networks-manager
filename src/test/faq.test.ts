@@ -127,7 +127,7 @@ describe('Recorrido del sitio (extensión)', () => {
       const body = u.replace(/\/$/, '') === 'https://www.kanasta24.com' ? home : /preguntas-frecuentes/.test(u) ? html : '<html><body><main><h1>Categoría</h1><p>' + 'Productos de la categoría. '.repeat(10) + '</p></main></body></html>'
       return { ok: true, url: u, headers: { get: () => 'text/html; charset=utf-8' }, text: async () => body }
     }
-    const crawl = new Function('fetch', 'progress', 'sleep', 'chrome', `${grab('const NAMED', '/* ---------- Búsqueda en Google')}\nreturn crawl`)(fetchMock, () => {}, async () => {}, {}) as (seeds: string[], allowed: Set<string>, limit: number, label: string, render: boolean) => Promise<{ url: string; faq?: string }[]>
+    const crawl = new Function('fetch', 'progress', 'sleep', 'chrome', `const stopped = () => false;\n${grab('const NAMED', '/* ---------- Búsqueda en Google')}\nreturn crawl`)(fetchMock, () => {}, async () => {}, {}) as (seeds: string[], allowed: Set<string>, limit: number, label: string, render: boolean) => Promise<{ url: string; faq?: string }[]>
     const pages = await crawl(['https://www.kanasta24.com/'], new Set(['https://www.kanasta24.com']), 4, 'brand', false)
     const faqPage = pages.find((p) => /preguntas-frecuentes/.test(p.url))
     expect(faqPage).toBeTruthy()

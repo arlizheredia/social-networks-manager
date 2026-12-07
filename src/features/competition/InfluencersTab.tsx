@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { endJob, requestStop, startJob, stopRequested, useStop } from '@/lib/stop'
 import { BrandIcon, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Select, Textarea, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { collapseRows } from '@/lib/motion'
@@ -49,6 +50,7 @@ function RejectedList() {
 /** Pestaña Influencers: candidatos por provincia, su estado, código y la medición de cada colaboración. */
 export function InfluencersTab() {
   const { list, busy, pct, lastSearch } = useInfluencers()
+  const stopping = useStop((s) => s.stopping.includes('influencers'))
   const competitors = useCompetition((s) => s.competitors)
   const analyses = useCompetition((s) => s.analyses)
   const ext = useExtension((s) => s.publisher)
@@ -81,11 +83,13 @@ export function InfluencersTab() {
   const go = async () => {
     if (useInfluencers.getState().busy) return
     useInfluencers.setState({ busy: 'Preparando…', pct: 0 })
+    startJob('influencers')
     try {
       // cada búsqueda vuelve a leer los perfiles (sin caché); la lista de candidatos se conserva
       const r = await searchInfluencers({ provinces, brand: brandName(), rivals: competitors.map((c) => c.name), fresh: true })
+      if (stopRequested('influencers')) { toast(`Búsqueda de influencers detenida: se conservan los candidatos encontrados (${r.found}).`, 'stop_circle'); return }
       toast([`${countTxt(r.found, 'candidato encontrado', 'candidatos encontrados')}`, r.blocked ? 'Google pidió una verificación: repite la búsqueda más tarde' : r.error].filter(Boolean).join(' · '), 'campaign')
-    } catch (e) { toast('No se pudo buscar: ' + (e as Error).message) } finally { useInfluencers.setState({ busy: null, pct: 0 }) }
+    } catch (e) { toast(stopRequested('influencers') ? 'Búsqueda de influencers detenida: se conservan los candidatos encontrados.' : 'No se pudo buscar: ' + (e as Error).message) } finally { endJob('influencers'); useInfluencers.setState({ busy: null, pct: 0 }) }
   }
   const counts = Object.fromEntries(STATUSES.map((s) => [s, list.filter((x) => x.status === s).length])) as Record<InfStatus, number>
   return (
@@ -99,6 +103,7 @@ export function InfluencersTab() {
         <p className="mb-2 text-xs text-text-2">{!ext ? 'Sin la extensión de Chrome solo se usan los comentarios. ' : ''}{lastSearch ? `Última búsqueda: ${new Date(lastSearch.at).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ` : ''}Se repite sola cada 14 días al actualizar un análisis.</p>
         <div className="flex flex-wrap items-center gap-2">
           <Button icon={busy ? 'progress_activity' : 'person_search'} disabled={!!busy} onClick={go}>{busy ? `${busy} ${pct} %` : 'Buscar influencers'}</Button>
+          {busy && <Button variant="tonal" icon="stop_circle" disabled={stopping} onClick={() => requestStop('influencers')} title="Detiene la búsqueda; los candidatos encontrados se conservan">{stopping ? 'Deteniendo…' : 'Detener'}</Button>}
           {list.length > 0 && <Button variant="text" icon="delete_sweep" className="!text-error" disabled={!!busy} onClick={async () => {
             const collab = list.filter((x) => x.status === 'colaborando' || x.status === 'contactado').length
             if (await confirmBox('¿Borrar todos los influencers?', `Se borrarán los ${list.length} perfiles de la lista${collab ? `, incluidos ${collab} contactados o colaborando (con su código y notas)` : ''}. Los seguimientos de las colaboraciones se conservan. La próxima búsqueda empezará de cero.`, 'Borrar todos', true)) { clearInfluencers(); toast('Lista de influencers borrada') }

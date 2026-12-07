@@ -22,6 +22,8 @@
     if (m && m.to === 'bridge' && m.type === 'progress') window.postMessage({src: 'fbp-ext', type: 'progress', step: String(m.step || '')}, target);
   });
 
+  // página recién cargada (o recargada): las búsquedas que pidió antes esta pestaña ya no tienen quién las reciba
+  try { chrome.runtime.sendMessage({from: 'bridge', cmd: 'pageLoad'}, () => void chrome.runtime.lastError); } catch {}
   hello();
   document.addEventListener('DOMContentLoaded', hello);
 })();

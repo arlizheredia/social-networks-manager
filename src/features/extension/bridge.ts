@@ -24,8 +24,12 @@ const scaListeners = new Set<ScaListener>()
 type ProgressListener = (step: string) => void
 const progressListeners = new Set<ProgressListener>()
 const pending = new Map<string, (res: PublisherResult) => void>()
+/** Orden de cada espera (para poder cortar las búsquedas y lecturas al detener un proceso). */
+const pendingCmd = new Map<string, string>()
 
 export interface PublisherResult { ok: boolean; step?: string; error?: string; [k: string]: unknown }
+/** Resultado de una orden cortada por el usuario (no es un fallo de red: no se reintenta). */
+export const STOPPED: PublisherResult = { ok: false, step: 'stopped', error: 'Detenido por el usuario' }
 
 let started = false
 export function startExtensionBridge() {
@@ -36,10 +40,11 @@ export function startExtensionBridge() {
     const d = e.data as Record<string, unknown>
     if (d.src === 'fbp-ext') {
       if (d.type === 'hello') useExtension.setState((s) => ({ publisher: String(d.version), version: s.version ?? String(d.version) }))
-      else if (d.type === 'progress') progressListeners.forEach((l) => l(String(d.step ?? '')))
+      else if (d.type === 'progress') progressListeners.forEach((l) => { try { l(String(d.step ?? '')) } catch { /* un oyente que falla (o que detiene su proceso) no corta a los demás */ } })
       else if (typeof d.reply === 'string') {
         pending.get(d.reply)?.(d.res as PublisherResult)
         pending.delete(d.reply)
+        pendingCmd.delete(d.reply)
       }
     } else if (d.source === 'sca-ext') {
       if (d.type === 'hello' || d.type === 'pong') useExtension.setState((s) => ({ extractor: String(d.version), version: s.version ?? String(d.version) }))
@@ -64,12 +69,18 @@ type SearchHook = { prepare: (job: Record<string, unknown>) => Record<string, un
 let searchHook: SearchHook | null = null
 export const setSearchHook = (h: SearchHook | null) => { searchHook = h }
 
+/** ¿Se está deteniendo el proceso que usa esta orden? (lo registra lib/stop: las órdenes nuevas ya no se envían) */
+let stopGate: (cmd: string) => boolean = () => false
+export const setStopGate = (g: (cmd: string) => boolean) => { stopGate = g }
+
 /** Envía una orden al canal de publicación y espera la respuesta. */
 export function publisherCommand(cmd: string, job?: unknown, timeoutMs = 10 * 60_000): Promise<PublisherResult> {
+  if (stopGate(cmd)) return Promise.resolve({ ...STOPPED })
   const id = Math.random().toString(36).slice(2)
   const hook = cmd === 'search' ? searchHook : null
   return new Promise((resolve) => {
-    const t = setTimeout(() => { pending.delete(id); resolve({ ok: false, step: 'ext', error: 'La extensión no respondió a tiempo.' }) }, timeoutMs)
+    const t = setTimeout(() => { pending.delete(id); pendingCmd.delete(id); resolve({ ok: false, step: 'ext', error: 'La extensión no respondió a tiempo.' }) }, timeoutMs)
+    pendingCmd.set(id, cmd)
     pending.set(id, (res) => { clearTimeout(t); const r = res ?? { ok: false, error: 'Sin respuesta de la extensión' }; try { hook?.done(r) } catch { /* sin estadísticas */ } resolve(r) })
     // en modo ligero, la extensión abre las pestañas y hace las búsquedas de una en una
     let j = job && typeof job === 'object' && !Array.isArray(job) ? { ...(job as object), lite: isLite() } : job
@@ -83,7 +94,21 @@ export function publisherCommand(cmd: string, job?: unknown, timeoutMs = 10 * 60
  * reintenta solo (con esperas crecientes): para las búsquedas y lecturas de los procesos automáticos.
  */
 export function publisherCommandRetry(cmd: string, job?: unknown, timeoutMs = 10 * 60_000, onWait?: (msg: string) => void, send: typeof publisherCommand = publisherCommand) {
-  return withNetRetry(() => send(cmd, job, timeoutMs), { tries: 4, isNetFail: (r) => !r.ok && !r.blocked && (r.step === 'ext' || isNetProblem(r.error)), onWait })
+  return withNetRetry(() => send(cmd, job, timeoutMs), { tries: 4, isNetFail: (r) => !r.ok && !r.blocked && r.step !== 'stopped' && (r.step === 'ext' || isNetProblem(r.error)), onWait, cancelled: () => stopGate(cmd) })
+}
+
+/**
+ * Detiene las búsquedas y lecturas en curso: sus esperas terminan ya (como detenidas) y la extensión deja de abrir
+ * pestañas nuevas. No toca la publicación en grupos (tiene su propio «Detener»).
+ */
+export function stopExtensionJobs(cmds = ['search', 'sites', 'site']) {
+  for (const [id, cmd] of [...pendingCmd]) {
+    if (!cmds.includes(cmd)) continue
+    const r = pending.get(id)
+    pending.delete(id); pendingCmd.delete(id)
+    r?.({ ...STOPPED })
+  }
+  try { window.postMessage({ src: 'fbp-app', cmd: 'stop', id: 'stop-' + Date.now() }, location.origin === 'null' ? '*' : location.origin) } catch { /* sin ventana */ }
 }
 
 export function onPublisherProgress(l: ProgressListener) {

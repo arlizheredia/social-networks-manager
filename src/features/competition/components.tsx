@@ -35,6 +35,7 @@ import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
 import { useExtension } from '@/features/extension/bridge'
+import { anyStopping, endJob, requestStop, startJob, stopRequested, useStop } from '@/lib/stop'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 /** «Informe de la competencia y redes sociales - Kanasta24-26-11-2026 14-35» (fecha y hora en que se generó). */
@@ -226,7 +227,7 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   }
   const r = await researchOnWeb({ provinces: st.provinces, brand, brandKeys: brandKeys(), brandProfile: st.brand, competitors: st.competitors, ignored: st.ignored, budget: B, checkpoint, onStep: (x, p) => onStep?.(x, p == null ? undefined : p * (more ? 0.6 : 0.8)) })
   let competitors = r.competitors, found = r.found, extra = { ads: 0, channels: 0, needsUpdate: false, error: '' }
-  if (more && !B.over(8 * 60_000)) {
+  if (more && !B.over(8 * 60_000) && !anyStopping()) {
     try {
       const m = await researchMoreSources({ provinces: st.provinces, brandKeys: brandKeys(), competitors, ignored: st.ignored, adLibrary: st.adLibrary, telegram: st.telegram, onStep: (x, p) => onStep?.(x || 'Anuncios y Telegram…', p == null ? undefined : 60 + p * 0.2) })
       competitors = m.competitors; found = [...found, ...m.found]; extra = { ads: m.ads, channels: m.channels, needsUpdate: m.needsUpdate, error: m.error }
@@ -234,11 +235,13 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   }
   // lo que el usuario cambió en la ficha mientras se buscaba se conserva
   checkpoint({ brandProfile: r.brandProfile, competitors })
+  // detenida por el usuario: lo leído queda guardado y no cuenta como búsqueda completa (la próxima no la reutiliza)
+  if (anyStopping()) return { ...r, competitors, found, brand, reused: false, ...extra }
   if (!r.error) setComp({ lastWeb: { at: Date.now(), key } })
   // lo que busca la diáspora en Google: ¿aparece el sitio de la marca? (una vez por semana)
-  if (!r.blocked && !B.over(6 * 60_000)) await runDiasporaSerp((x) => onStep?.(x, 79)).catch(() => {})
+  if (!r.blocked && !B.over(6 * 60_000) && !anyStopping()) await runDiasporaSerp((x) => onStep?.(x, 79)).catch(() => {})
   // las redes sociales de la competencia (sus reels y publicaciones con más impacto), con las fichas ya guardadas
-  if (!r.blocked) await runSocialResearch((x, p) => onStep?.(x || 'Redes sociales…', p == null ? undefined : 80 + p * 0.2)).catch(() => {})
+  if (!r.blocked && !anyStopping()) await runSocialResearch((x, p) => onStep?.(x || 'Redes sociales…', p == null ? undefined : 80 + p * 0.2)).catch(() => {})
   if (extra.needsUpdate) toast('Para leer la Biblioteca de anuncios, actualiza la extensión de Chrome a la versión 2.3.6 (Ajustes › Extensión).', 'extension')
   return { ...r, competitors, found, brand, reused: false, ...extra }
 }
@@ -276,11 +279,13 @@ export async function startWebResearch() {
   if (useCompRun.getState().research || useCompRun.getState().step) return
   setBusy('Buscando…')
   markRunning({ kind: 'research', at: Date.now() })
+  startJob('internet')
   try {
     const r = await runResearch((x, p) => setBusy(x || 'Buscando…', p))
-    if (r.error && !r.brandFound.length && !r.found.length) toast(r.error)
+    if (stopRequested('internet')) toast('Búsqueda en Internet detenida: lo leído hasta ahora se conserva.', 'stop_circle')
+    else if (r.error && !r.brandFound.length && !r.found.length) toast(r.error)
     else toast([r.brandFound.length ? `${r.brand}: ${r.brandFound.join(', ')}` : `No se encontraron datos nuevos de ${r.brand}`, r.found.length ? `${r.found.length} competidor${r.found.length === 1 ? '' : 'es'} nuevo${r.found.length === 1 ? '' : 's'} por confirmar` : '', 'ads' in r && r.ads ? `${r.ads} anuncio${r.ads === 1 ? '' : 's'} activo${r.ads === 1 ? '' : 's'}` : '', 'channels' in r && r.channels ? `${r.channels} canal${r.channels === 1 ? '' : 'es'} de Telegram` : ''].filter(Boolean).join(' · '), 'travel_explore')
-  } catch (e) { toast((e as Error).message) } finally { setBusy(null); markRunning(null) }
+  } catch (e) { toast(stopRequested('internet') ? 'Búsqueda en Internet detenida: lo leído hasta ahora se conserva.' : (e as Error).message) } finally { endJob('internet'); setBusy(null); markRunning(null) }
 }
 
 /** Botón y estado de la búsqueda en Internet. */
@@ -293,7 +298,10 @@ export function WebResearch({ compact, part, className }: { compact?: boolean; /
   const generating = useCompRun((s) => !!s.step)
   const planOff = usePlanOff((s) => s.off)
   const go = () => startWebResearch()
-  const button = <Button className={className} variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go} title={ext ? undefined : 'Necesita la extensión de Chrome'}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet'}</Button>
+  const stopping = useStop((s) => s.stopping.includes('internet'))
+  const stopBtn = busy ? <Button variant="tonal" icon="stop_circle" disabled={stopping} onClick={() => requestStop('internet')} title="Detiene la búsqueda; lo leído hasta ahora se conserva">{stopping ? 'Deteniendo…' : 'Detener'}</Button> : null
+  const button0 = <Button className={className} variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go} title={ext ? undefined : 'Necesita la extensión de Chrome'}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet'}</Button>
+  const button = stopBtn ? <span className="inline-flex flex-wrap items-center gap-2">{button0}{stopBtn}</span> : button0
   const status = [!ext ? 'Necesita la extensión de Chrome.' : '', socialAt && !busy ? `Redes de la competencia revisadas: ${new Date(socialAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ${socialN} publicaciones` : '',
     b.analyzedAt && !busy ? `Última búsqueda: ${new Date(b.analyzedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean)
   if (part === 'button') return button
@@ -302,6 +310,7 @@ export function WebResearch({ compact, part, className }: { compact?: boolean; /
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet ahora'}</Button>
+      {stopBtn}
       {!ext && <span className="text-xs text-warn">Necesita la extensión de Chrome.</span>}
       {socialAt && !busy && <span className="text-xs text-text-2">Reels y publicaciones de la competencia revisados: {new Date(socialAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · {socialN} publicaciones</span>}
       {b.analyzedAt && !busy && <span className="text-xs text-text-2">Última búsqueda: {new Date(b.analyzedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}{b.urls?.length ? ` · sitio: ${b.urls.map((u) => u.replace(/^https?:\/\/(www\.)?/, '')).join(', ')}` : ' · no se encontró un sitio propio'}</span>}

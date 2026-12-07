@@ -16,6 +16,7 @@ import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch, startWebResearch } from './components'
 import { markRunning, readRunning } from './running'
+import { checkStop, endJob, isStop, startJob, stopRequested } from '@/lib/stop'
 import { fullReport, analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -28,6 +29,7 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
   const withWeb = webSearch && !!useExtension.getState().publisher
   const t0 = Date.now()
   setRun({ active: a.id, bg: !!opts.bg, done: null, web: withWeb, startedAt: t0 })
+  startJob('competencia')
   // anotada mientras dura: si se recarga la página, se reanuda sola al volver
   markRunning({ kind: 'analysis', id: a.id, at: t0, auto: !!opts.auto })
   if (withWeb && !versionAtLeast(useExtension.getState().publisher)) toast(`Para comparar el sitio de tu marca con los de la competencia, actualiza la extensión de Chrome a la versión ${SITE_AUDIT_VERSION} o superior (Ajustes › Extensión).`, 'extension')
@@ -37,26 +39,31 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     let bp = brand, cs = competitors
     let webInfo: CompModel['webInfo']
     // sin conexión: se espera a que vuelva (hasta 30 min) antes de buscar en Internet; el análisis sigue solo
-    if (withWeb && !navigator.onLine) { setStep('Sin conexión a Internet: el análisis sigue solo cuando vuelva…', 1); await waitOnline(30 * 60_000) }
+    if (withWeb && !navigator.onLine) { setStep('Sin conexión a Internet: el análisis sigue solo cuando vuelva…', 1); await waitOnline(30 * 60_000, () => stopRequested('competencia')) }
+    checkStop('competencia')
     if (withWeb) {
       try {
         const r = await runResearch((x, p) => setStep(x || 'Buscando en Internet…', p == null ? undefined : p * 0.34), { maxAgeMs: 12 * 3600_000, provinces: a.provinces })
         bp = r.brandProfile; cs = r.competitors
         if (!r.reused) webInfo = { found: r.found, refreshed: r.refreshed, blocked: r.blocked, error: r.error }
         if (r.error && !opts.auto) toast(`Búsqueda en Internet: ${r.error} Se usan las fichas guardadas.`)
-      } catch (e) { if (!opts.auto) toast(`No se pudo buscar en Internet: ${(e as Error).message}. Se usan las fichas guardadas.`) }
+      } catch (e) { if (isStop(e)) throw e; if (!opts.auto) toast(`No se pudo buscar en Internet: ${(e as Error).message}. Se usan las fichas guardadas.`) }
     }
+    // detenido durante la búsqueda: lo leído ya está guardado en las fichas; no se hace el informe
+    checkStop('competencia')
     // influencers por provincia: se buscan de nuevo cada 14 días (o si cambian las provincias)
     if (withWeb) setStep('Buscando influencers…', 34)
     if (withWeb && !webInfo?.blocked && influencersStale(a.provinces)) {
       // su propio tramo del progreso (34–40 %): el porcentaje avanza con cada fase de la búsqueda
       try { await searchInfluencers({ provinces: a.provinces, brand: getPrefs().report.client || analysisName(a.provinces), rivals: useCompetition.getState().competitors.map((c) => c.name), onStep: (x, p) => setStep(x || 'Buscando influencers…', p == null ? undefined : 34 + Math.min(100, p) * 0.06) }) }
-      catch { /* sin influencers nuevos: se usa la lista guardada */ }
+      catch (e) { if (isStop(e)) throw e /* si no, sin influencers nuevos: se usa la lista guardada */ }
     }
+    checkStop('competencia')
     // comentarios desde el inicio del análisis hasta hoy, de los seguimientos con actividad en ese periodo
     const lo = a.since, hi = ymd(Date.now())
     const tids = tracksInRange(lo, hi).map((t) => t.id)
-    const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p), onCompetitors: (list) => commitCompetitors(list, cs) })
+    const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => { checkStop('competencia'); setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p) }, onCompetitors: (list) => commitCompetitors(list, cs) })
+    checkStop('competencia')
     await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
     setRun({ done: { id: a.id, at: Date.now(), model: m, ms: Date.now() - t0 } })
     // lo que tardó: para estimar las próximas actualizaciones
@@ -67,8 +74,12 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     toast(`${opts.auto ? 'Actualización automática: análisis' : 'Análisis'} «${analysisName(a.provinces)}» actualizado${fc ? ` · la IA creó ${fc} ficha${fc === 1 ? '' : 's'} de competidor${fc === 1 ? '' : 'es'}` : ''}`, 'radar',
       opts.auto ? { label: 'Ver informe', onClick: () => { setRun({ model: m, done: null, tab: 'new' }); location.hash = '#/competencia' } } : undefined)
     return true
-  } catch (e) { toast('No se pudo actualizar el análisis: ' + (e as Error).message); return false }
-  finally { markRunning(null); setStep(null); setRun({ active: null }); if (refreshPending) { refreshPending = false; refreshReportsSoon() } }
+  } catch (e) {
+    // detenido por el usuario: lo leído hasta ahora (fichas, sitios, influencers) ya está guardado
+    if (isStop(e) || stopRequested('competencia')) { toast('Actualización detenida: lo leído hasta ahora se conserva.', 'stop_circle'); return false }
+    toast('No se pudo actualizar el análisis: ' + (e as Error).message); return false
+  }
+  finally { endJob('competencia'); markRunning(null); setStep(null); setRun({ active: null }); if (refreshPending) { refreshPending = false; refreshReportsSoon() } }
 }
 
 /**
@@ -125,15 +136,21 @@ export async function refreshReports() {
     setRun({ active: a.id, bg: true, done: null, web: false, startedAt: Date.now() })
     const label = `Actualizando el informe «${analysisName(a.provinces)}» con las fichas confirmadas`
     setStep(`${label}…`, 0)
+    startJob('competencia')
+    let halt = false
     try {
       const m = await buildCompetitionModel({ from: last.from, to: last.to, provinces: a.provinces, tids: tracksInRange(last.from, last.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo,
-        onStep: (x, p) => setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p), onCompetitors: (list) => commitCompetitors(list, competitors) })
+        onStep: (x, p) => { checkStop('competencia'); setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p) }, onCompetitors: (list) => commitCompetitors(list, competitors) })
+      checkStop('competencia')
       await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
       // si ese informe estaba abierto tras su actualización, se muestra el nuevo
       if (useCompRun.getState().model === old) setRun({ model: m })
       ok++
-    } catch (e) { toast(`No se pudo actualizar el informe «${analysisName(a.provinces)}»: ${(e as Error).message}`) }
-    finally { setStep(null); setRun({ active: null }) }
+    } catch (e) {
+      if (isStop(e) || stopRequested('competencia')) { halt = true; toast('Actualización de los informes detenida: se conservan los informes anteriores.', 'stop_circle') }
+      else toast(`No se pudo actualizar el informe «${analysisName(a.provinces)}»: ${(e as Error).message}`)
+    } finally { endJob('competencia'); setStep(null); setRun({ active: null }) }
+    if (halt) return
   }
   if (ok) toast(ok === 1 ? 'Informe de la competencia actualizado con las fichas confirmadas' : `${ok} informes de la competencia actualizados con las fichas confirmadas`, 'radar')
   if (refreshPending && !useCompRun.getState().step) { refreshPending = false; refreshReportsSoon() }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Icon, toast } from '@/components/ui'
-import { showRun, startRun, useRun, type RunState } from '@/features/publisher/run'
+import { showRun, startRun, stopAfterCurrent, useRun, type RunState } from '@/features/publisher/run'
 import { usePublisher } from '@/features/publisher/store'
 import { entryTitle } from '@/features/publisher/logic'
 import { autoPct } from '@/features/publisher/components/RunDialog'
-import { putTracking, runTracking, setTrackBg, trackProgress, useTR } from '@/features/comments/tracking'
+import { putTracking, runTracking, setTrackBg, stopTracking, trackProgress, useTR } from '@/features/comments/tracking'
+import { requestStop, useStop } from '@/lib/stop'
 import { analysisName, setRun as setCompRun, useCompRun, useCompetition } from '@/features/competition/store'
 
 /** Anillo de progreso pequeño con el porcentaje dentro. */
@@ -26,14 +27,27 @@ function Ring({ pct, spin }: { pct: number | null; spin?: boolean }) {
   )
 }
 
-function Task({ icon, title, sub, pct, done, onOpen }: { icon: string; title: string; sub: string; pct: number | null; done?: boolean; onOpen: () => void }) {
+/** Tarjeta de un proceso en segundo plano; con `onStop`, un botón para detenerlo ahí mismo. */
+function Task({ onStop, stopLabel = 'Detener', ...p }: { icon: string; title: string; sub: string; pct: number | null; done?: boolean; onOpen: () => void; onStop?: () => void; stopLabel?: string }) {
+  if (!onStop || p.done) return <TaskCard {...p} />
   return (
-    <button onClick={onOpen} title="Volver a primer plano" className="anim-slide-in flex w-full items-center gap-3 rounded-2xl bg-surface-3 px-3 py-2 text-left shadow-3 ring-1 ring-outline-2 transition-colors hover:bg-surface-2 sm:w-80">
+    <div className="anim-slide-in relative w-full sm:w-80">
+      <TaskCard {...p} pad />
+      <button type="button" onClick={onStop} title={stopLabel} aria-label={stopLabel} className="absolute top-1/2 right-10 grid size-8 -translate-y-1/2 place-items-center rounded-full text-error transition-colors hover:bg-error/10">
+        <Icon name="stop_circle" className="!text-[20px]" />
+      </button>
+    </div>
+  )
+}
+function TaskCard({ icon, title, sub, pct, done, onOpen, pad }: { icon: string; title: string; sub: string; pct: number | null; done?: boolean; onOpen: () => void; pad?: boolean }) {
+  return (
+    <button onClick={onOpen} title="Volver a primer plano" className={`flex w-full items-center gap-3 rounded-2xl bg-surface-3 px-3 py-2 text-left shadow-3 ring-1 ring-outline-2 transition-colors hover:bg-surface-2 sm:w-80 ${pad ? '' : 'anim-slide-in'}`}>
       {done ? <span className="anim-bounce grid size-10 shrink-0 place-items-center rounded-full bg-success-container text-success"><Icon name="task_alt" /></span> : <Ring pct={pct} spin />}
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1 text-sm font-medium"><Icon name={icon} className="!text-[16px] text-primary" /><span className="truncate">{title}</span></span>
         <span className="block truncate text-xs text-text-2">{sub}</span>
       </span>
+      {pad && <span className="w-8 shrink-0" />}
       <Icon name="open_in_full" className="!text-[18px] text-text-2" />
     </button>
   )
@@ -66,6 +80,7 @@ export function BackgroundTasks() {
   const comp = useCompRun()
   const compAn = useCompetition((s) => s.analyses.find((a) => a.id === comp.active))
   const compBg = !!comp.step && comp.bg
+  const compStopping = useStop((s) => s.stopping.includes('competencia'))
   const nav = useNavigate()
   const { pathname } = useLocation()
 
@@ -113,19 +128,21 @@ export function BackgroundTasks() {
     const sub = done ? `${mode} · terminada · toca para ver el resumen`
       : R.auto ? (R.autoRunning && !R.stop ? `${mode} · ${d} de ${n} · ${R.phase === 'wait' ? (R.step.startsWith('Esperando turno') ? 'esperando turno' : 'pausa de seguridad') : it ? it.name : 'preparando'}` : `${mode} · ${d} de ${n} · en pausa`)
       : `${mode} · ${d} de ${n} · esperando tu acción en «${it?.name || ''}»`
-    return <Task key={R.entryId} icon="campaign" title={entryTitle(e)} sub={sub} pct={done ? 100 : R.auto ? autoPct(R, e) : Math.round((d / n) * 100)} done={done} onOpen={() => showRun(R.entryId)} />
+    return <Task key={R.entryId} icon="campaign" title={entryTitle(e)} sub={sub} pct={done ? 100 : R.auto ? autoPct(R, e) : Math.round((d / n) * 100)} done={done} onOpen={() => showRun(R.entryId)}
+      onStop={R.auto && R.autoRunning && !R.stop ? () => stopAfterCurrent(R.entryId) : undefined} stopLabel="Detener la publicación" />
   })
   const tr = trBg.map((t) => {
     const pr = trackProgress(t)
     const cur = t.postIds.map((id) => t.items[id]).find((i) => i?.status === 'running')
     const st = cur?.phase === 'retry' ? ' · reintentando' : cur?.note?.startsWith('Esperando turno') ? ' · esperando turno' : ''
     return <Task key={t.id} icon="forum" title={`Extrayendo comentarios · ${t.name}`} sub={`${pr.done} de ${pr.n} publicaciones · ${pr.comments.toLocaleString('es')} comentarios${st}`} pct={pr.pct}
-      onOpen={() => setTrackBg(t.id, false)} />
+      onOpen={() => setTrackBg(t.id, false)} onStop={() => stopTracking(t.id)} stopLabel="Detener la extracción" />
   })
   return (
     <div className="fixed top-[68px] right-3 left-3 z-30 flex max-h-[calc(100dvh-90px)] flex-col items-end gap-2 overflow-y-auto sm:left-auto md:right-4" aria-label="Procesos en segundo plano">
       {pubs}{tr}
-      {compBg && <Task icon="radar" title={`Análisis de la competencia · ${analysisName(compAn?.provinces || [])}`} sub={comp.step || 'Actualizando…'} pct={comp.pct} onOpen={() => setCompRun({ bg: false })} />}
+      {compBg && <Task icon="radar" title={`Análisis de la competencia · ${analysisName(compAn?.provinces || [])}`} sub={comp.step || 'Actualizando…'} pct={comp.pct} onOpen={() => setCompRun({ bg: false })}
+        onStop={compStopping ? undefined : () => requestStop('competencia')} stopLabel="Detener el análisis (lo leído se conserva)" />}
       {pubInts.map((h) => { const d = h.items.filter((i) => i.status !== 'pending').length; return (
         <Interrupted key={h.id} icon="campaign" title={entryTitle(h)} sub={`Publicación interrumpida · ${d} de ${h.items.length} grupos`} pct={Math.round((d / h.items.length) * 100)}
           onContinue={() => startRun(h.id)} onDismiss={() => { setHidden((x) => [...x, h.id]); toast('Puedes continuarla desde Publicar o el Historial') }} />

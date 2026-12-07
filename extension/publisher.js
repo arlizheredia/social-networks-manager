@@ -10,6 +10,25 @@ const APP_URL = [
 ];
 const GROUP_URL = /^https:\/\/www\.facebook\.com\/groups\/[\w.\-]+\/$/;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* «Detener» desde la app: las búsquedas y lecturas que empezaron antes dejan de abrir pestañas nuevas. */
+let STOP = 0;
+const stopped = (t0) => STOP > t0;
+/* Pausa que termina antes si se detiene el proceso. */
+/* Pestañas de la app con búsquedas o lecturas en curso: si se cierran o se recargan, esas búsquedas se detienen
+ * (nadie recibiría su resultado; al recargar, la app reanuda lo pendiente por su cuenta). */
+const jobTabs = new Map();
+const trackJob = (sender, p) => {
+  const id = sender && sender.tab && sender.tab.id;
+  if (id == null) return p;
+  jobTabs.set(id, (jobTabs.get(id) || 0) + 1);
+  const done = () => { const n = (jobTabs.get(id) || 1) - 1; if (n > 0) jobTabs.set(id, n); else jobTabs.delete(id); };
+  p.then(done, done);
+  return p;
+};
+/* (al recargar, el puente de la página avisa con «pageLoad»: los cambios de sección de la app no cuentan) */
+const appGone = (id) => { if (jobTabs.has(id)) { jobTabs.delete(id); STOP = Date.now(); progress(''); } };
+chrome.tabs.onRemoved.addListener((id) => appGone(id));
+const sleepStop = async (ms, t0) => { const end = Date.now() + ms; while (Date.now() < end && !stopped(t0)) await sleep(Math.max(1, Math.min(500, end - Date.now()))); };
 
 let fbTabId = null, fbWinId = null, appTabId = null, busy = false, wins = [], ownTabs = [];
 /* El service worker se apaga tras unos segundos sin actividad (p. ej. durante la pausa entre grupos).
@@ -57,11 +76,13 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
       osNotify({title: j.title.slice(0, 120), message: j.message.slice(0, 300)});
     send({ok: true}); return;
   }
-  if (msg.cmd === 'search') { webSearch(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'pageLoad') { if (sender.tab) appGone(sender.tab.id); send({ok: true}); return; }
+  if (msg.cmd === 'stop') { STOP = Date.now(); progress(''); send({ok: true}); return; }
+  if (msg.cmd === 'search') { trackJob(sender, webSearch(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'backupSave' || msg.cmd === 'backupList' || msg.cmd === 'backupGet') { ({backupSave, backupList, backupGet})[msg.cmd](msg.job || {}).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'aistatus') { aiState().then((st) => send({ok: true, ...st, state: st.offUntil > Date.now() ? 'off' : 'ok'}), () => send({ok: false})); return true; }
-  if (msg.cmd === 'sites') { readSites(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
-  if (msg.cmd === 'site') { readSite(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'sites') { trackJob(sender, readSites(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'site') { trackJob(sender, readSite(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'preview') { preview(msg.job && msg.job.url).then(send, () => send({ok: false})); return true; }
   if (msg.cmd === 'closeFb') { closeAll().then(() => send({ok: true})); return true; }
   if (msg.cmd === 'status') { checkStatus(!!(msg.job && msg.job.details)).then(send); return true; }
@@ -371,11 +392,11 @@ async function renderedText(url, wait = 1200, province = '') {
 }
 /* Lee hasta `limit` páginas a partir de `seeds`, siguiendo solo enlaces internos relevantes de los orígenes permitidos. */
 async function crawl(seeds, allowed, limit, label, render = true, force = false, wait = 1200, province = '') {
-  const queue = [...seeds], seen = new Set(), pages = [];
+  const queue = [...seeds], seen = new Set(), pages = [], t0 = Date.now();
   let dynamic = 0;
   // la misma página en otro idioma (/en/shop… y /es/shop…) cuenta una sola vez
   const pkey = (u) => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + x.pathname.replace(/^\/(en|es|en_US|es_ES|fr|pt)(?=\/|$)/i, '').replace(/\/$/, '') + x.search; } catch { return u; } };
-  while (queue.length && pages.length < limit) {
+  while (queue.length && pages.length < limit && !stopped(t0)) {
     const url = queue.shift();
     if (seen.has(url) || seen.has(pkey(url))) continue;
     seen.add(pkey(url));
@@ -527,10 +548,10 @@ async function readSites(job) {
   const origins = [...new Set([...sites.flatMap((s) => s.urls.map((u) => new URL(u).origin + '/*')), ...(job && job.avatars ? AVATAR_CDNS : [])])];
   const granted = await askSitePermission(origins);
   if (!granted) return {ok: false, step: 'perm', error: 'No se concedió permiso para leer los sitios encontrados.'};
-  const out = [];
+  const out = [], t0 = Date.now();
   let next = 0;
   const worker = async () => {
-    while (next < sites.length) {
+    while (next < sites.length && !stopped(t0)) {
       const s = sites[next++];
       const allowed = new Set(s.urls.map((u) => new URL(u).origin));
       const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait, String((job && job.province) || ''));
@@ -703,7 +724,7 @@ async function webSearch(job) {
   const parallel = 1;
   const [dMin, dMax] = Array.isArray(job && job.delay) ? job.delay.map((x) => Math.max(0, +x || 0)) : [8000, 15000];
   const engine = 'google';
-  const results = [], tabs = []; let blocked = false, next = 0, done = 0, shownOnce = false, slow = 1;
+  const results = [], tabs = [], t0 = Date.now(); let blocked = false, next = 0, done = 0, shownOnce = false, slow = 1;
   const urlOf = (q, start, eng = engine) => eng === 'bing' ? 'https://www.bing.com/search?setlang=es&q=' + encodeURIComponent(q) + (start ? '&first=' + (start + 1) : '') : 'https://www.google.com/search?hl=es&q=' + encodeURIComponent(q) + (start ? '&start=' + start : '');
   const worker = async () => {
     let tab = null;
@@ -722,6 +743,7 @@ async function webSearch(job) {
             osNotify({title: 'Google pide verificar que eres una persona', message: 'Marca la casilla «No soy un robot» en la pestaña de Google que se ha abierto. La búsqueda seguirá sola.', requireInteraction: true});
           }
           progress('Google pide una verificación: resuélvela en la pestaña abierta (casilla «No soy un robot») y la búsqueda seguirá sola.');
+          if (stopped(t0)) break;
           await sleep(1000); continue;
         }
         if (got && (got.results.length >= 5 || got.empty || (got.results.length && k > 10) || k > 40)) break;
@@ -745,6 +767,7 @@ async function webSearch(job) {
             osNotify({title: 'Google pide verificar que eres una persona', message: 'Marca la casilla «No soy un robot» en la pestaña de Google que se ha abierto. La búsqueda seguirá sola.', requireInteraction: true});
           }
           progress('Google pide una verificación: resuélvela en la pestaña abierta (casilla «No soy un robot») y la búsqueda seguirá sola.');
+          if (stopped(t0)) break;
           await sleep(1000); continue;
         }
         if (got && got.unavailable) return {fail: 'unavailable'};
@@ -759,7 +782,7 @@ async function webSearch(job) {
       return {ok: true, answer: got.answer, results: got.results};
     };
     try {
-      while (next < queries.length && !blocked) {
+      while (next < queries.length && !blocked && !stopped(t0)) {
         const qi = next++, {q, start, mode} = queries[qi];
         let found = null, got = null, answer = '';
         // modo IA si toca y está disponible; si falla, la misma consulta en modo normal
@@ -791,7 +814,7 @@ async function webSearch(job) {
         if (found.length || (got && got.empty)) cache[ckey({q, start, mode: found[0] && found[0].mode === 'ai' ? 'ai' : 'normal'})] = {at: Date.now(), results: found, ...(answer ? {answer: answer.slice(0, 4000)} : {}), ...(questions[q] && !answer ? {questions: questions[q]} : {})};
         done++;
         // pausa entre búsquedas: 8–15 s (más larga cada 5 y el doble tras una verificación)
-        if (next < queries.length) await sleep(((done % 5 === 0 ? 30000 + Math.random() * 30000 : 0) + Math.max(dMin, 8000) + Math.random() * Math.max(0, Math.max(dMax, 15000) - Math.max(dMin, 8000))) * slow);
+        if (next < queries.length) await sleepStop(((done % 5 === 0 ? 30000 + Math.random() * 30000 : 0) + Math.max(dMin, 8000) + Math.random() * Math.max(0, Math.max(dMax, 15000) - Math.max(dMin, 8000))) * slow, t0);
       }
     } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
   };

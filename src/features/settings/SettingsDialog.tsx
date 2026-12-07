@@ -305,7 +305,7 @@ function GoogleAiStatus() {
   const per = (m: ModeStats) => (m.queries ? `${m.queries} consulta${m.queries === 1 ? '' : 's'} · ${Math.round((m.hits / m.queries) * 10) / 10} fuentes y ${Math.round((m.domains / m.queries) * 10) / 10} sitios distintos por consulta` : 'sin consultas aún')
   const fb = Object.entries(stats.fallbacks)
   return (
-    <div className="mb-3 rounded-xl border border-outline-2 p-3 text-xs text-text-2">
+    <div className="mt-3 mb-3 rounded-xl border border-outline-2 p-3 text-xs text-text-2">
       <p className="m-0">{!ready ? `Necesita la extensión ${AI_EXT_VERSION} o superior (tienes ${ext || 'ninguna'}): mientras tanto, todo va en búsqueda normal.`
         : status?.state === 'off' ? `En pausa hasta ${new Date(status.offUntil).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}: ${REASON_TXT[status.reason] || status.reason}. Mientras tanto, búsqueda normal.`
           : status?.reason ? `Disponible (la última vez ${REASON_TXT[status.reason] || status.reason}).` : 'Disponible: se usa en las preguntas abiertas.'}</p>

@@ -22,7 +22,7 @@ function harness(ai: (q: string) => AiOut | 'normal-only', store: Record<string,
       return [{ result: { challenge: false, empty: false, results: Array.from({ length: 5 }, (_, i) => ({ title: `R${i}`, url: `https://normal${i}.com/`, snippet: '' })) } }]
     } },
   }
-  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', `const sleep = () => Promise.resolve();\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('function cleanHits', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null) as (job: unknown) => Promise<{ ok: boolean; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
+  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', `const sleep = () => Promise.resolve();\nconst stopped = () => false;\nconst sleepStop = () => Promise.resolve();\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('function cleanHits', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null) as (job: unknown) => Promise<{ ok: boolean; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
   return { webSearch, store }
 }
 const answer = (n = 2): AiOut => ({ challenge: false, unavailable: false, answer: 'x'.repeat(400), len: 400, results: Array.from({ length: n }, (_, i) => ({ title: `F${i}`, url: `https://fuente${i}.com/`, snippet: 'contexto' })) })
