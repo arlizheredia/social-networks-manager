@@ -84,7 +84,7 @@ export function BackgroundTasks() {
   const trInt = tracks.filter((x) => x.interrupted && x.status === 'paused' && !trRuns.includes(x.id))
 
   // Recargar o cerrar la página durante una operación en curso: el navegador pide confirmación
-  const busy = runs.some((r) => !isDone(r)) || trRuns.length > 0 || !!comp.step
+  const busy = runs.some((r) => !isDone(r)) || trRuns.length > 0 || !!comp.step || !!comp.research
   useEffect(() => {
     if (!busy) return
     const h = (ev: BeforeUnloadEvent) => { ev.preventDefault(); ev.returnValue = '' }

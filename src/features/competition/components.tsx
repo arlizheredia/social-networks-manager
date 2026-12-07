@@ -9,7 +9,7 @@ import { ReportArticle } from '@/components/ReportArticle'
 import { downloadHtml, downloadWord, printPdf } from '@/lib/docexport'
 import { reportPlainText } from '@/features/comments/reportHtml'
 import { PAYMENTS, PROVINCES, type Province } from './data'
-import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, confirmSocial, rejectSocial, type Competitor, type PriceRef, type SavedCompReport } from './store'
+import { analysisName, fullReport, fullReports, runsOf, trashCompetitors, clearCompetitors, commitBrand, commitCompetitors, confirmCompetitor, deleteCompReports, removeCompetitor, deleteCompetitor, loadCompHistory, setComp, setRun, sharedLogos, useCompRun, upsertCompetitor, useCompHistory, useCompetition, confirmSocial, rejectSocial, type BrandProfile, type Competitor, type PriceRef, type SavedCompReport } from './store'
 import { compHtml, compParts, compTitle, consolidatedHtml } from './html'
 import { ReportPartsDialog } from './ReportPartsDialog'
 import { countSections, loadOmit } from './reportParts'
@@ -17,6 +17,7 @@ import { CompDashboard } from './Dashboard'
 import type { CompModel } from './analyze'
 import { addCompetitor, useFilling } from './addCompetitor'
 import { DiagPanel } from './DiagPanel'
+import { markRunning } from './running'
 import { withCurrentStatus } from './reportStatus'
 import { recreateReport, useRecreating } from './runAnalysis'
 import { budget, setPlanOff, usePlanOff } from './plan'
@@ -216,7 +217,14 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
   const B = budget(25 * 60_000)
   const more = st.adLibrary || st.telegram
   // Google ocupa la primera parte; luego la Biblioteca de anuncios y Telegram y, al final, las redes sociales
-  const r = await researchOnWeb({ provinces: st.provinces, brand, brandKeys: brandKeys(), brandProfile: st.brand, competitors: st.competitors, ignored: st.ignored, budget: B, onStep: (x, p) => onStep?.(x, p == null ? undefined : p * (more ? 0.6 : 0.8)) })
+  // lo leído se guarda tras cada fase (si se recarga la página no se pierde); cada vez frente a lo último guardado, así
+  // lo que el usuario cambie mientras tanto se conserva
+  let bBase = st.brand, cBase = st.competitors
+  const checkpoint = (p: { brandProfile?: BrandProfile; competitors?: Competitor[] }) => {
+    if (p.brandProfile) { commitBrand(p.brandProfile, bBase); bBase = p.brandProfile }
+    if (p.competitors) { commitCompetitors(p.competitors, cBase); cBase = p.competitors }
+  }
+  const r = await researchOnWeb({ provinces: st.provinces, brand, brandKeys: brandKeys(), brandProfile: st.brand, competitors: st.competitors, ignored: st.ignored, budget: B, checkpoint, onStep: (x, p) => onStep?.(x, p == null ? undefined : p * (more ? 0.6 : 0.8)) })
   let competitors = r.competitors, found = r.found, extra = { ads: 0, channels: 0, needsUpdate: false, error: '' }
   if (more && !B.over(8 * 60_000)) {
     try {
@@ -225,9 +233,8 @@ export async function runResearch(onStep?: (s: string, pct?: number) => void, op
     } catch (e) { extra.error = (e as Error).message }
   }
   // lo que el usuario cambió en la ficha mientras se buscaba se conserva
-  commitBrand(r.brandProfile, st.brand)
+  checkpoint({ brandProfile: r.brandProfile, competitors })
   if (!r.error) setComp({ lastWeb: { at: Date.now(), key } })
-  commitCompetitors(competitors, st.competitors)
   // lo que busca la diáspora en Google: ¿aparece el sitio de la marca? (una vez por semana)
   if (!r.blocked && !B.over(6 * 60_000)) await runDiasporaSerp((x) => onStep?.(x, 79)).catch(() => {})
   // las redes sociales de la competencia (sus reels y publicaciones con más impacto), con las fichas ya guardadas
@@ -259,6 +266,23 @@ export async function runSocialResearch(onStep?: (s: string, pct?: number) => vo
   return so
 }
 
+/** Estado de la búsqueda en Internet (el porcentaje solo avanza: los avisos sin porcentaje conservan el último). */
+const setBusy = (v: string | null, p?: number) => setRun((st) => ({ research: v, researchPct: v == null ? 0 : p == null ? st.researchPct : Math.max(st.researchPct, Math.round(p)) }))
+/**
+ * Búsqueda en Internet (botón «Buscar en Internet»). Queda anotada mientras dura: si se recarga la página, se reanuda
+ * sola (lo ya leído está guardado y no se vuelve a leer).
+ */
+export async function startWebResearch() {
+  if (useCompRun.getState().research || useCompRun.getState().step) return
+  setBusy('Buscando…')
+  markRunning({ kind: 'research', at: Date.now() })
+  try {
+    const r = await runResearch((x, p) => setBusy(x || 'Buscando…', p))
+    if (r.error && !r.brandFound.length && !r.found.length) toast(r.error)
+    else toast([r.brandFound.length ? `${r.brand}: ${r.brandFound.join(', ')}` : `No se encontraron datos nuevos de ${r.brand}`, r.found.length ? `${r.found.length} competidor${r.found.length === 1 ? '' : 'es'} nuevo${r.found.length === 1 ? '' : 's'} por confirmar` : '', 'ads' in r && r.ads ? `${r.ads} anuncio${r.ads === 1 ? '' : 's'} activo${r.ads === 1 ? '' : 's'}` : '', 'channels' in r && r.channels ? `${r.channels} canal${r.channels === 1 ? '' : 'es'} de Telegram` : ''].filter(Boolean).join(' · '), 'travel_explore')
+  } catch (e) { toast((e as Error).message) } finally { setBusy(null); markRunning(null) }
+}
+
 /** Botón y estado de la búsqueda en Internet. */
 export function WebResearch({ compact, part, className }: { compact?: boolean; /** solo el botón o solo el estado (para barras de opciones) */ part?: 'button' | 'status'; className?: string }) {
   const b = useCompetition((s) => s.brand)
@@ -266,19 +290,9 @@ export function WebResearch({ compact, part, className }: { compact?: boolean; /
   const ext = useExtension((s) => s.publisher)
   // en el almacén compartido: se conserva al cambiar de pestaña o de sección
   const busy = useCompRun((s) => s.research), pct = useCompRun((s) => s.researchPct)
-  // el porcentaje solo avanza (los avisos sin porcentaje conservan el último)
-  const setBusy = (v: string | null, p?: number) => setRun((st) => ({ research: v, researchPct: v == null ? 0 : p == null ? st.researchPct : Math.max(st.researchPct, Math.round(p)) }))
   const generating = useCompRun((s) => !!s.step)
   const planOff = usePlanOff((s) => s.off)
-  const go = async () => {
-    if (useCompRun.getState().research || useCompRun.getState().step) return
-    setBusy('Buscando…')
-    try {
-      const r = await runResearch((x, p) => setBusy(x || 'Buscando…', p))
-      if (r.error && !r.brandFound.length && !r.found.length) toast(r.error)
-      else toast([r.brandFound.length ? `${r.brand}: ${r.brandFound.join(', ')}` : `No se encontraron datos nuevos de ${r.brand}`, r.found.length ? `${r.found.length} competidor${r.found.length === 1 ? '' : 'es'} nuevo${r.found.length === 1 ? '' : 's'} por confirmar` : '', 'ads' in r && r.ads ? `${r.ads} anuncio${r.ads === 1 ? '' : 's'} activo${r.ads === 1 ? '' : 's'}` : '', 'channels' in r && r.channels ? `${r.channels} canal${r.channels === 1 ? '' : 'es'} de Telegram` : ''].filter(Boolean).join(' · '), 'travel_explore')
-    } catch (e) { toast((e as Error).message) } finally { setBusy(null) }
-  }
+  const go = () => startWebResearch()
   const button = <Button className={className} variant={compact ? 'tonal' : 'filled'} icon={busy ? 'progress_activity' : 'travel_explore'} disabled={!!busy || !ext || generating} onClick={go} title={ext ? undefined : 'Necesita la extensión de Chrome'}>{busy ? `${busy} ${pct} %` : generating ? 'Generando el informe…' : 'Buscar en Internet'}</Button>
   const status = [!ext ? 'Necesita la extensión de Chrome.' : '', socialAt && !busy ? `Redes de la competencia revisadas: ${new Date(socialAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })} · ${socialN} publicaciones` : '',
     b.analyzedAt && !busy ? `Última búsqueda: ${new Date(b.analyzedAt).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}` : ''].filter(Boolean)

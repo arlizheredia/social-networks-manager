@@ -674,6 +674,11 @@ export async function researchOnWeb(opts: {
   competitors: Competitor[]; ignored: string[]; onStep?: (s: string, pct?: number) => void; maxNew?: number
   /** Tiempo de la actualización: las lecturas opcionales (búsqueda dentro de sus sitios, búsqueda por su nombre) se omiten si se acaba. */
   budget?: { over: (reserveMs?: number) => boolean }
+  /**
+   * Guarda lo leído hasta ahora (la ficha de la marca y las de la competencia) tras cada fase: si se recarga o se cierra
+   * la página, no se pierde y, al reanudar, lo ya leído no se vuelve a leer (cada lectura queda anotada en el plan).
+   */
+  checkpoint?: (p: { brandProfile?: BrandProfile; competitors?: Competitor[] }) => void
 }): Promise<{ brandProfile: BrandProfile; brandFound: string[]; competitors: Competitor[]; found: string[]; refreshed: string[]; blocked: boolean; error: string }> {
   const step = opts.onStep || (() => {})
   const none = { brandProfile: opts.brandProfile, brandFound: [], competitors: opts.competitors, found: [], refreshed: [], blocked: false }
@@ -825,6 +830,7 @@ export async function researchOnWeb(opts: {
     next[i] = f.info ? withDiag(markRead(applyFaq(next[i], f.info), ['faq']), [{ key: 'faq', status: 'ok', note: faqNote(f.info) }])
       : withDiag(markRead(next[i], ['faq']), [{ key: 'faq', status: 'vacio', note: next[i].faq ? 'Esta vez no se pudo leer su página de preguntas frecuentes: se conservan las de antes.' : 'No se encontró su página de preguntas frecuentes (ni enlazada desde su sitio ni en las direcciones habituales).' }])
   })
+  opts.checkpoint?.({ brandProfile, competitors: next })
   /* ---- catálogo completo: mapa del sitio y página de cada combo (contenido y peso que el listado no trae) ---- */
   if (!r.blocked && !opts.budget?.over(7 * 60_000)) {
     try { next = await readComboDetails(next, (x) => step(x, 88)) } catch { /* se queda lo leído */ }
@@ -837,6 +843,7 @@ export async function researchOnWeb(opts: {
       } catch { /* se queda lo leído */ }
     }
   }
+  opts.checkpoint?.({ brandProfile, competitors: next })
   /* ---- lo que sigue faltando: búsqueda dentro de su sitio («site:dominio combos», «… preguntas frecuentes») ---- */
   if (!r.blocked && !opts.budget?.over(6 * 60_000)) {
     const ss = planFor(next.filter((c) => c.status !== 'pendiente' && siteQueries(c).length), 'siteSearch', 4)
@@ -845,6 +852,7 @@ export async function researchOnWeb(opts: {
       upd.forEach((u) => { const i = next.findIndex((x) => x.id === u.id); if (i >= 0) { next[i] = u; refreshed.push(u.name) } })
     }
   }
+  opts.checkpoint?.({ competitors: next })
   /* ---- en profundidad: precios, pagos, plazos y reseñas de los principales ---- */
   let deep: { list: Competitor[]; deepened: string[] } = { list: next, deepened: [] }
   if (!r.blocked && !opts.budget?.over(5 * 60_000)) { try { deep = await deepen(next, step) } catch { /* se queda lo que hay */ } }

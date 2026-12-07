@@ -14,7 +14,8 @@ import { create } from 'zustand'
 import { influencersStale, searchInfluencers } from './influencers'
 import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
-import { runResearch } from './components'
+import { runResearch, startWebResearch } from './components'
+import { markRunning, readRunning } from './running'
 import { fullReport, analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -27,6 +28,8 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
   const withWeb = webSearch && !!useExtension.getState().publisher
   const t0 = Date.now()
   setRun({ active: a.id, bg: !!opts.bg, done: null, web: withWeb, startedAt: t0 })
+  // anotada mientras dura: si se recarga la página, se reanuda sola al volver
+  markRunning({ kind: 'analysis', id: a.id, at: t0, auto: !!opts.auto })
   if (withWeb && !versionAtLeast(useExtension.getState().publisher)) toast(`Para comparar el sitio de tu marca con los de la competencia, actualiza la extensión de Chrome a la versión ${SITE_AUDIT_VERSION} o superior (Ajustes › Extensión).`, 'extension')
   setStep(opts.auto ? 'Actualización automática: preparando…' : 'Preparando…', 0)
   try {
@@ -63,7 +66,32 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
       opts.auto ? { label: 'Ver informe', onClick: () => { setRun({ model: m, done: null, tab: 'new' }); location.hash = '#/competencia' } } : undefined)
     return true
   } catch (e) { toast('No se pudo actualizar el análisis: ' + (e as Error).message); return false }
-  finally { setStep(null); setRun({ active: null }); if (refreshPending) { refreshPending = false; refreshReportsSoon() } }
+  finally { markRunning(null); setStep(null); setRun({ active: null }); if (refreshPending) { refreshPending = false; refreshReportsSoon() } }
+}
+
+/**
+ * Reanuda la actualización o la búsqueda que se interrumpió al recargar o cerrar la página. Espera a que se carguen
+ * los datos guardados, los seguimientos y la extensión; lo ya leído se conserva y no se vuelve a leer.
+ */
+export async function resumeInterrupted() {
+  const r = readRunning()
+  if (!r) return false
+  const wait = (ms: number) => new Promise((res) => setTimeout(res, ms))
+  for (let i = 0; i < 20 && (!storageReady('snm.competition') || !useTR.getState().loaded || !useExtension.getState().publisher); i++) await wait(1000)
+  // sin los datos guardados no se reanuda (se intentará en la próxima carga)
+  if (!storageReady('snm.competition') || !useTR.getState().loaded) return false
+  const run = useCompRun.getState()
+  if (run.step || run.research) return false
+  if (r.kind === 'research') {
+    toast('Se reanuda la búsqueda en Internet que se interrumpió al recargar la página (lo ya leído se conserva).', 'travel_explore')
+    await startWebResearch()
+    return true
+  }
+  const a = useCompetition.getState().analyses.find((x) => x.id === r.id)
+  if (!a) { markRunning(null); return false }
+  toast(`Se reanuda la actualización del análisis «${analysisName(a.provinces)}» que se interrumpió al recargar la página (lo ya leído se conserva).`, 'radar')
+  await updateAnalysis(a, { auto: r.auto, bg: !location.hash.startsWith('#/competencia') })
+  return true
 }
 
 /* ---------- Rehacer los informes cuando cambian las fichas (p. ej. al confirmar un competidor) ---------- */
@@ -149,9 +177,11 @@ export function useAnalysisScheduler() {
         await updateAnalysis(due, { auto: true })
       } finally { asking = false }
     }
+    // lo que se interrumpió al recargar la página, primero
+    const resume = setTimeout(() => { void resumeInterrupted() }, 3000)
     const first = setTimeout(tick, 20_000)          // tras abrir la app, cuando ya cargó todo
     const every = setInterval(tick, 5 * 60_000)     // y cada 5 minutos
-    return () => { alive = false; clearTimeout(first); clearInterval(every) }
+    return () => { alive = false; clearTimeout(resume); clearTimeout(first); clearInterval(every) }
   }, [])
 }
 
