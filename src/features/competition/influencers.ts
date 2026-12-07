@@ -99,7 +99,8 @@ const keepExisting = (x: Influencer) => !(x.gone || useInfluencers.getState().go
 export function rejectReason(x: Influencer): string {
   if (x.gone || useInfluencers.getState().gone.includes(x.id)) return 'perfil no disponible'
   if (!(x.network in NET_TXT)) return 'red no admitida'
-  if (x.manual || x.rescued || x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando') return ''
+  // (los que ya colaboran con la marca entran siempre, aunque sean un negocio o su perfil no diga la provincia)
+  if (x.manual || x.rescued || x.edited?.length || x.kind === 'embajador' || x.status === 'contactado' || x.status === 'colaborando' || withBrand(x)) return ''
   if (x.kind === 'negocio') return 'es un negocio'
   if (x.kind === 'medio') return 'es un medio o una página de noticias'
   if (!isPerson(x)) return 'no se sabe si es una persona'
@@ -111,7 +112,9 @@ export function rejectReason(x: Influencer): string {
 }
 const keepPerson = (x: Influencer) => !rejectReason(x)
 
-export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' | 'competencia' | 'redes' }
+export interface Evidence { text: string; url: string; source: 'google' | 'perfil' | 'comentarios' | 'directorio' | 'competencia' | 'redes' | 'marca' }
+/** Colabora con la marca: lo menciona o etiqueta la marca en sus publicaciones. */
+export const withBrand = (x: Pick<Influencer, 'evidence'>) => x.evidence.some((e) => e.source === 'marca')
 /** Calidad de su audiencia, medida en sus últimas publicaciones. */
 export interface InfQuality {
   at: number; posts: number
@@ -629,17 +632,26 @@ export function candidatesFromRivals(opts: { rivals: string[]; brand: string }, 
   // (sus propias cuentas y las de la marca no)
   const own = new Set(st.competitors.flatMap((c) => (c.socials || []).map((x) => x.handle.toLowerCase())))
   const bk = brandKeys().map((k) => k.replace(/[^a-z0-9]/g, '')).filter((k) => k.length >= 4)
-  const hits: SearchHit[] = []
-  const by = new Map<string, string[]>()
+  const brandAcc = new Set((st.brand.socials || []).map((x) => x.handle.toLowerCase()))
+  // publicaciones de la propia marca: quienes menciona o etiqueta ya colaboran con ella
+  const isBrandPost = (p: (typeof posts)[number]) => (!!opts.brand && n(p.who) === n(opts.brand)) || brandAcc.has(String(p.account || '').toLowerCase()) || bk.some((k) => n(p.who).replace(/[^a-z0-9]/g, '').includes(k))
+  const hits: (SearchHit & { province?: Province })[] = []
+  const by = new Map<string, string[]>(), mine = new Set<string>()
   posts.forEach((p) => {
     const ms = p.mentions?.length ? p.mentions : mentionsIn(p.text)
-    ms.filter((h) => !own.has(h) && !bk.some((k) => h.replace(/[^a-z0-9]/g, '').includes(k))).forEach((h) => {
+    const brandPost = isBrandPost(p)
+    // la provincia que nombra la publicación («… en Guantánamo»): la de la colaboración
+    const prov = provincesIn(p.text || '')[0]
+    ms.filter((h) => !own.has(h) && !brandAcc.has(h) && !bk.some((k) => h.replace(/[^a-z0-9]/g, '').includes(k))).forEach((h) => {
       const url = p.network === 'tiktok' ? `https://www.tiktok.com/@${h}` : p.network === 'instagram' ? `https://www.instagram.com/${h}/` : `https://www.facebook.com/${h}`
-      hits.push({ query: 'competencia', pos: 0, url, title: `@${h}`, snippet: `Mencionado por ${p.who} en ${NET_TXT[p.network]}: «${String(p.text || '').replace(/\s+/g, ' ').slice(0, 140)}»` })
-      by.set(p.network + ':' + h, [...new Set([...(by.get(p.network + ':' + h) || []), p.who])])
+      hits.push({ query: brandPost ? 'marca' : 'competencia', pos: 0, url, title: `@${h}`, snippet: `${brandPost ? `Colabora con ${opts.brand}: lo menciona en su publicación` : `Mencionado por ${p.who}`} en ${NET_TXT[p.network]}: «${String(p.text || '').replace(/\s+/g, ' ').slice(0, 140)}»`, ...(prov ? { province: prov } : {}) })
+      if (brandPost) mine.add(p.network + ':' + h)
+      else by.set(p.network + ':' + h, [...new Set([...(by.get(p.network + ':' + h) || []), p.who])])
     })
   })
-  return candidatesFromHits(hits, { ...opts, now }).map((x) => classify({ ...x, rivals: [...new Set([...x.rivals, ...(by.get(x.network + ':' + x.handle) || [])])], evidence: x.evidence.map((e) => ({ ...e, source: 'competencia' as const })) }))
+  return candidatesFromHits(hits, { ...opts, now }).map((x) => classify({ ...x, rivals: [...new Set([...x.rivals, ...(by.get(x.network + ':' + x.handle) || [])])].filter((r) => n(r) !== n(opts.brand)),
+    ...(mine.has(x.network + ':' + x.handle) ? { brandMention: true } : {}),
+    evidence: x.evidence.map((e) => ({ ...e, source: /(^|\. )Colabora con /.test(e.text) ? 'marca' as const : 'competencia' as const })) }))
 }
 /** Extensión que devuelve las cuentas de las páginas de búsqueda de las redes. */
 export const PLACES_EXT_VERSION = '2.7.3'
@@ -868,7 +880,7 @@ export async function searchInfluencers(opts: { provinces: Province[]; brand: st
   let list = mergeCandidates(useInfluencers.getState().list, found)
   // fase 2: perfiles y clasificación de los mejores candidatos nuevos o sin leer
   // (primero los que menciona la competencia y los encontrados dentro de las redes; después por puntuación)
-  const prio = (x: Influencer) => (x.evidence.some((e) => e.source === 'competencia') ? 0 : x.evidence.some((e) => e.source === 'redes') ? 1 : 2)
+  const prio = (x: Influencer) => (withBrand(x) || x.evidence.some((e) => e.source === 'competencia') ? 0 : x.evidence.some((e) => e.source === 'redes') ? 1 : 2)
   const top = list.filter((x) => x.status !== 'descartado' && (isPerson(x) || x.kind === 'cuenta') && (!x.profileAt || x.profV !== PROF_V || Date.now() - x.profileAt > 30 * 864e5)).sort((a, b) => prio(a) - prio(b) || b.score - a.score).slice(0, 40)
   if (top.length && !blocked && (useExtension.getState().publisher || opts.send)) {
     const read = await readProfiles(top, step, send)
@@ -1067,7 +1079,7 @@ export const contactTxt = (x: Influencer) => contactsOf(x).map((c) => `${CONTACT
 /** Tipo con su categoría y perfil en una línea, como en la ficha de la app. */
 /** Tipo para mostrar: «Persona» no se pone (todos lo son); sí «Creador de contenido» o «Cliente embajador». */
 const kindLabel = (x: Influencer) => (x.kind === 'persona' ? '' : KIND_TXT[x.kind])
-export const profileLine = (x: Influencer) => [kindLabel(x), tierTxt(x.followers), x.provinces.join(', ') || 'provincia sin confirmar', x.diaspora ? 'diáspora' : '', x.topics.length ? `temas: ${x.topics.join(', ')}` : '', x.evidence.some((e) => e.source === 'competencia') ? `lo menciona la competencia${x.rivals.length ? ` (${x.rivals.slice(0, 3).join(', ')})` : ''}` : ''].filter(Boolean).join(' · ')
+export const profileLine = (x: Influencer) => [kindLabel(x), tierTxt(x.followers), x.provinces.join(', ') || 'provincia sin confirmar', x.diaspora ? 'diáspora' : '', x.topics.length ? `temas: ${x.topics.join(', ')}` : '', withBrand(x) ? `colabora con la marca` : '', x.evidence.some((e) => e.source === 'competencia') ? `lo menciona la competencia${x.rivals.length ? ` (${x.rivals.slice(0, 3).join(', ')})` : ''}` : ''].filter(Boolean).join(' · ')
 /** Audiencia medida en sus últimas publicaciones (interacción, ritmo, si habla de Cuba) y sus avisos. */
 export const qualityTxt = (x: Pick<Influencer, 'quality'>) => {
   const q = x.quality

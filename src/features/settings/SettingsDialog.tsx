@@ -8,6 +8,7 @@ import { SAFE, clamp, setLock, updateSettings, usePublisher } from '@/features/p
 import { hhmm } from '@/features/publisher/logic'
 import { setPrefs, usePrefs } from '@/features/comments/prefs'
 import { exportBackup, importBackup, wipeAll } from './backup'
+import { listExtBackups, restoreExtBackup, storageStatus, BACKUP_EXT_VERSION, type ExtBackupMeta } from './snapshots'
 import { chooseFolder, folderStatus, folderSupported, forgetFolder, listSnapshots, regrantFolder, restoreSnapshot, takeSnapshot, type SnapshotMeta } from './snapshots'
 import { restoreTracking, useTR } from '@/features/comments/tracking'
 import { restoreCompetitor, useCompetition } from '@/features/competition/store'
@@ -90,6 +91,41 @@ export function Trash() {
   )
 }
 
+/**
+ * Copias en la extensión: Chrome puede borrar los datos de la página (con el disco casi lleno), pero no los de la
+ * extensión. Con el estado de la protección del navegador y el espacio libre.
+ */
+function ExtBackups() {
+  const [list, setList] = useState<ExtBackupMeta[] | null>(null)
+  const [st, setSt] = useState<Awaited<ReturnType<typeof storageStatus>> | null>(null)
+  const [busy, setBusy] = useState(false)
+  const ext = useExtension((s) => s.publisher)
+  const load = useEffectEvent(() => { listExtBackups().then(setList, () => setList([])); storageStatus().then(setSt, () => setSt(null)) })
+  useEffect(() => { load() }, [ext])
+  const gb = (n: number) => (n / 1024 ** 3).toFixed(1).replace('.', ',') + ' GB'
+  const low = !!st && !st.persisted && st.quota > 0 && st.quota - st.usage < 3 * 1024 ** 3
+  const C = (m: ExtBackupMeta) => [`${m.counts.informes || 0} informes`, `${m.counts.competidores || 0} competidores`, `${m.counts.influencers || 0} influencers`, `${m.counts.seguimientos || 0} seguimientos`, `${m.counts.difusiones || 0} difusiones`].join(' · ')
+  return (
+    <div className="mb-3 rounded-xl bg-surface-2 p-3 text-sm">
+      <div className="font-medium">Copias en la extensión</div>
+      <p className="m-0 text-xs text-text-2">El navegador puede borrar los datos de la app (por ejemplo, si el disco está casi lleno), pero no los de la extensión: cada copia automática se guarda también allí (las 6 más recientes y siempre la que tiene más datos). Si al abrir la app faltan datos que están en una copia, se ofrece restaurarlos.</p>
+      {st && <p className={cn('m-0 mt-1 text-xs', low || !st.persisted ? 'text-warn' : 'text-text-2')}>{st.persisted ? 'Los datos de la app están protegidos del borrado automático del navegador.' : 'El navegador no ha protegido los datos de la app: puede borrarlos si falta espacio.'}{st.quota ? ` Espacio disponible para la app: ${gb(Math.max(0, st.quota - st.usage))}.` : ''}{low ? ' Queda poco: libera espacio en el disco.' : ''}</p>}
+      {!versionAtLeast(ext, BACKUP_EXT_VERSION) ? <p className="m-0 mt-1 text-xs text-warn">Necesita la extensión de Chrome {BACKUP_EXT_VERSION} o superior.</p>
+        : list == null ? <p className="m-0 mt-1 text-xs text-text-2">Cargando…</p> : !list.length ? <p className="m-0 mt-1 text-xs text-text-2">Aún no hay copias en la extensión: se guarda una con la próxima copia automática (o con «Hacer una copia ahora»).</p> : (
+        <ul className="m-0 mt-1 divide-y divide-outline-2 p-0">{list.map((m) => (
+          <li key={m.at} className="flex flex-wrap items-center gap-2 py-1.5">
+            <div className="min-w-0 flex-1"><div>{new Date(m.at).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}{m.origin && m.origin !== location.origin ? <span className="text-xs text-text-2"> · de {m.origin.replace(/^https?:\/\//, '')}</span> : null}</div><div className="text-xs text-text-2">{C(m)}</div></div>
+            <Button variant="text" size="sm" icon="settings_backup_restore" disabled={busy} onClick={async () => {
+              if (!(await confirmBox('¿Restaurar esta copia de la extensión?', 'Se añadirá lo que falte (informes, competidores, influencers, seguimientos…). No se borra ni se sustituye nada de lo que tienes ahora.', 'Restaurar'))) return
+              setBusy(true); try { await restoreExtBackup(m.at); toast('Copia restaurada: se añadió lo que faltaba') } catch (e) { toast('No se pudo restaurar: ' + (e as Error).message) } finally { setBusy(false) }
+            }}>Restaurar</Button>
+          </li>
+        ))}</ul>
+      )}
+    </div>
+  )
+}
+
 /** Copias automáticas: cada 6 horas con la app abierta (las 10 más recientes); restaurar solo añade lo que falta. */
 function Snapshots() {
   const [list, setList] = useState<SnapshotMeta[] | null>(null)
@@ -104,6 +140,7 @@ function Snapshots() {
         <Button variant="outlined" size="sm" icon="backup" disabled={busy} onClick={async () => { setBusy(true); try { const m = await takeSnapshot(); toast(m ? 'Copia guardada' : 'No hay datos que copiar todavía'); load() } finally { setBusy(false) } }}>Hacer una copia ahora</Button>
       </div>
       <FolderBackup />
+      <ExtBackups />
       {list == null ? <p className="text-xs text-text-2">Cargando…</p> : !list.length ? <p className="text-xs text-text-2">Aún no hay copias automáticas: la primera se hace al minuto de abrir la app.</p> : (
         <ul className="divide-y divide-outline-2">{list.map((m) => (
           <li key={m.key} className="flex flex-wrap items-center gap-2 py-2">

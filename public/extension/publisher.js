@@ -58,6 +58,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
     send({ok: true}); return;
   }
   if (msg.cmd === 'search') { webSearch(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'backupSave' || msg.cmd === 'backupList' || msg.cmd === 'backupGet') { ({backupSave, backupList, backupGet})[msg.cmd](msg.job || {}).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'aistatus') { aiState().then((st) => send({ok: true, ...st, state: st.offUntil > Date.now() ? 'off' : 'ok'}), () => send({ok: false})); return true; }
   if (msg.cmd === 'sites') { readSites(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'site') { readSite(msg.job).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
@@ -613,6 +614,36 @@ function readAi() {
   document.querySelectorAll('a[href]').forEach((a) => add(a, a.getAttribute('href') || a.href));
   document.querySelectorAll('[data-url], [data-href]').forEach((el) => add(el, el.getAttribute('data-url') || el.getAttribute('data-href')));
   return {challenge, unavailable: notAvail || organic, answer: answer.slice(0, 8000), len: answer.length, results: out.slice(0, 30)};
+}
+/* ---------- Copias de los datos de la app ----------
+ * Chrome puede borrar los datos de una página (por ejemplo, con el disco casi lleno), pero no los de la extensión: aquí
+ * se guarda una copia de todos los datos de la app cada vez que la app hace la suya. Se conservan las 6 más recientes
+ * y, además, siempre la que tiene más datos (una copia de un estado casi vacío nunca deja sin la buena). */
+const BK_KEEP = 6;
+const bkTotal = (m) => Object.values((m && m.counts) || {}).reduce((s, n) => s + (+n || 0), 0);
+async function backupList() {
+  const idx = (await chrome.storage.local.get('bkIndex')).bkIndex || [];
+  return {ok: true, list: idx};
+}
+async function backupSave(job) {
+  if (!job.data || typeof job.data !== 'object') return {ok: false, error: 'Sin datos que copiar.'};
+  const at = +job.at || Date.now();
+  const json = JSON.stringify(job.data);
+  const meta = {at, counts: job.counts || {}, origin: String(job.origin || '').slice(0, 100), size: json.length};
+  await chrome.storage.local.set({['bk:' + at]: json});
+  const idx = [meta, ...((await chrome.storage.local.get('bkIndex')).bkIndex || []).filter((m) => m.at !== at)].sort((a, b) => b.at - a.at);
+  const richest = idx.reduce((b, m) => (bkTotal(m) > bkTotal(b) ? m : b), idx[0]);
+  const keep = idx.filter((m, i) => i < BK_KEEP || m === richest);
+  await chrome.storage.local.set({bkIndex: keep});
+  const gone = idx.filter((m) => !keep.includes(m)).map((m) => 'bk:' + m.at);
+  if (gone.length) await chrome.storage.local.remove(gone);
+  return {ok: true, meta, kept: keep.length};
+}
+async function backupGet(job) {
+  const k = 'bk:' + (+job.at || 0);
+  const raw = (await chrome.storage.local.get(k))[k];
+  if (!raw) return {ok: false, error: 'No se encontró esa copia.'};
+  try { return {ok: true, data: JSON.parse(raw)}; } catch { return {ok: false, error: 'La copia está dañada.'}; }
 }
 /* Estado del modo IA (para decidir solo): fallos seguidos, hasta cuándo se deja de usar y por qué. */
 const aiState = async () => { try { return (await chrome.storage.local.get('aiMode')).aiMode || {fails: 0, offUntil: 0, reason: '', ok: 0}; } catch { return {fails: 0, offUntil: 0, reason: '', ok: 0}; } };

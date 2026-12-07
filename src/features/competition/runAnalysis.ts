@@ -61,6 +61,8 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
     setRun({ done: { id: a.id, at: Date.now(), model: m, ms: Date.now() - t0 } })
     // lo que tardó: para estimar las próximas actualizaciones
     rememberDuration(withWeb ? 'competencia-web' : 'competencia', Date.now() - t0)
+    // copia de todo al terminar (también en la extensión): un informe nuevo no se pierde aunque el navegador borre los datos
+    void import('@/features/settings/snapshots').then((x) => x.takeSnapshot()).catch(() => {})
     const fc = m.fichas?.created.length || 0
     toast(`${opts.auto ? 'Actualización automática: análisis' : 'Análisis'} «${analysisName(a.provinces)}» actualizado${fc ? ` · la IA creó ${fc} ficha${fc === 1 ? '' : 's'} de competidor${fc === 1 ? '' : 'es'}` : ''}`, 'radar',
       opts.auto ? { label: 'Ver informe', onClick: () => { setRun({ model: m, done: null, tab: 'new' }); location.hash = '#/competencia' } } : undefined)
