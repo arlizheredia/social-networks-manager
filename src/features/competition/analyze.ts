@@ -73,6 +73,10 @@ export interface CompRow {
 }
 export interface ProvinceRow { name: Province; present: string[]; strongPay: string[]; advantage: string; weakness: string; opportunity: string }
 export interface CompModel {
+  /** Índice de recomendación de las opiniones (reseñas) de la página de Facebook de la marca. */
+  brandRec?: import('./brandReviews').BrandRec | null
+  /** Índice de recomendación de las opiniones de Facebook de cada competidor confirmado. */
+  rivalRec?: import('./rivalReviews').RivalRecRow[]
   brand: string; author: string; from: string; to: string; period: string; provinces: Province[]; generatedAt: string; network: string
   sources: { tracks: { name: string; date: string }[]; comments: number }
   /** Publicidad activa (Biblioteca de anuncios de Meta) y canales de Telegram de la competencia. */

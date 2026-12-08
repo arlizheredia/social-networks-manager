@@ -37,7 +37,7 @@ export function anyStopping() {
   const st = useStop.getState()
   return st.stopping.length > 0 && st.running.every((k) => st.stopping.includes(k))
 }
-setStopGate((cmd) => (cmd === 'search' || cmd === 'sites' || cmd === 'site') && anyStopping())
+setStopGate((cmd) => (cmd === 'search' || cmd === 'sites' || cmd === 'site' || cmd === 'reviews') && anyStopping())
 
 /** El usuario pide detener el proceso: para en el siguiente paso. */
 export function requestStop(kind: JobKind) {

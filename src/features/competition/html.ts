@@ -41,7 +41,7 @@ export const REPORT_PARTS: ReportPart[] = [
   { id: 'oferta', title: 'Oferta y precios', children: [{ id: 'oferta.combos', title: 'Combos de comida' }, { id: 'oferta.precios', title: 'Rango de precios publicados' }, { id: 'oferta.contenido', title: 'Qué llevan los combos y qué se pide' }] },
   { id: 'digital', title: 'Presencia digital', children: [{ id: 'digital.sitio', title: 'Sitio oficial frente a la competencia' }, { id: 'digital.anuncios', title: 'Publicidad y canales de Telegram' }, { id: 'digital.dinamicas', title: 'Dinámicas en redes sociales con más alcance' }, { id: 'digital.competidores', title: 'Contenidos, ofertas y comunidad de cada competidor' }, { id: 'digital.influencers', title: 'Influencers y competencia' }, { id: 'digital.diaspora', title: 'Tu sitio para la diáspora' }, { id: 'digital.faq', title: 'Preguntas frecuentes frente a la competencia' }] },
   { id: 'provincias', title: 'Consolidación por provincia' },
-  { id: 'voz', title: 'La voz del cliente', children: [{ id: 'voz.competencia', title: 'Referencias a la competencia' }, { id: 'voz.gusta', title: 'Lo que les gusta de la marca' }, { id: 'voz.amenazas', title: 'Amenazas para la marca' }] },
+  { id: 'voz', title: 'La voz del cliente', children: [{ id: 'voz.competencia', title: 'Referencias a la competencia' }, { id: 'voz.gusta', title: 'Lo que les gusta de la marca' }, { id: 'voz.amenazas', title: 'Amenazas para la marca' }, { id: 'voz.recomendacion', title: 'Índice de recomendación (opiniones de Facebook)' }] },
   { id: 'oportunidades', title: 'Oportunidades y recomendaciones', children: [{ id: 'oportunidades.priorizadas', title: 'Oportunidades priorizadas' }, { id: 'oportunidades.recomendaciones', title: 'Recomendaciones y próximos pasos' }] },
   { id: 'contenidos', title: 'Propuestas de contenido', fixed: true },
   { id: 'conclusiones', title: 'Conclusiones', fixed: true },
@@ -49,6 +49,49 @@ export const REPORT_PARTS: ReportPart[] = [
   { id: 'referencias', title: 'Referencias y firma', fixed: true },
 ]
 /** Lo que se puede quitar: los apartados de cada grupo, o el grupo si no tiene apartados. */
+/** Índice de recomendación de las opiniones (reseñas) de la página de Facebook de la marca. */
+export function brandRecBody(m: Pick<CompModel, 'brandRec' | 'brand' | 'rivalRec'>) {
+  return brandRecOwn(m) + rivalRecBody(m)
+}
+const fxIdx = (v: number | null | undefined) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v}`)
+/** La marca frente a cada competidor (opiniones de sus páginas de Facebook) y de qué se quejan los clientes de la competencia. */
+function rivalRecBody(m: Pick<CompModel, 'brandRec' | 'brand' | 'rivalRec'>) {
+  const rv = m.rivalRec || []
+  if (!rv.length) return ''
+  const b = m.brandRec?.n ? m.brandRec : null
+  const day = (t: number) => new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
+  const rows: Cell[][] = [
+    ...(b ? [[{ html: `<b>${esc(m.brand)}</b>` }, String(b.n), `${Math.round((b.pro / b.n) * 100)} %`, `${Math.round((b.det / b.n) * 100)} %`, { html: `<b>${fxIdx(b.index)}</b>` }, '—', b.whyDet.map((x) => x.name).join(', ') || '—'] as Cell[]] : []),
+    ...rv.map((r) => [{ html: `<a href="${esc(r.url)}">${esc(r.name)}</a>${citeRef(r.url, `Opiniones de ${r.name} en Facebook (${day(r.at)})`)}` }, String(r.n), `${Math.round((r.pro / r.n) * 100)} %`, `${Math.round((r.det / r.n) * 100)} %`, { html: `<b>${fxIdx(r.index)}</b>` }, r.recent.n ? `${fxIdx(r.recent.index)} (${r.recent.n})` : '—', r.whyDet.map((x) => x.name).join(', ') || '—'] as Cell[]),
+  ]
+  const idx = rv.filter((r) => r.index != null).map((r) => r.index!)
+  const avg = idx.length ? Math.round(idx.reduce((a, x) => a + x, 0) / idx.length) : null
+  const pos = b && b.index != null && avg != null ? `<p>${esc(m.brand)} tiene un índice de <b>${fxIdx(b.index)}</b> frente a <b>${fxIdx(avg)}</b> de media en la competencia con opiniones leídas: ${b.index > avg + 5 ? 'sus clientes la recomiendan más que a la competencia.' : b.index < avg - 5 ? 'sus clientes la recomiendan menos que a la competencia; conviene recuperar a los insatisfechos y pedir la recomendación a los satisfechos.' : 'está a la par de la competencia.'}</p>` : ''
+  // quejas de los clientes de la competencia: oportunidades para la marca
+  const opp = rv.filter((r) => r.det > 0 && r.complaint).slice(0, 4).map((r) => `<p><b>${esc(r.name)}</b>${r.whyDet.length ? `: sus clientes se quejan sobre todo de ${esc(r.whyDet.map((x) => x.name).join(', '))}` : ''}.</p><blockquote>«${esc(r.complaint!.text)}» — ${esc(r.complaint!.author)}${r.complaint!.date ? ` (${esc(r.complaint!.date)})` : ''}</blockquote>`)
+  return `<p><b>Frente a la competencia</b> (opiniones de sus páginas de Facebook; los últimos 90 días, entre paréntesis las reseñas de ese periodo):</p>`
+    + table(['Página', 'Reseñas', 'Recomiendan', 'No recomiendan', 'Índice', 'Últimos 90 días', 'Lo que más critican'], rows, (i) => !!b && i === 0)
+    + pos
+    + (opp.length ? callout(`<p><b>Oportunidad:</b> lo que no les gusta a los clientes de la competencia es lo que ${esc(m.brand)} puede destacar si lo hace mejor.</p>${opp.join('')}`) : '')
+}
+function brandRecOwn(m: Pick<CompModel, 'brandRec' | 'brand'>) {
+  const b = m.brandRec
+  if (!b) return ''
+  const day = (t: number) => (t ? new Date(t).toLocaleDateString('es', { dateStyle: 'long' }) : '')
+  const src = `<a href="${esc(b.url)}">pestaña Opiniones de su página de Facebook</a>${citeRef(b.url, `Opiniones de ${m.brand} en Facebook`)}`
+  if (!b.n) return b.error ? `<p>No se pudieron leer las opiniones de la ${src}: ${esc(b.error)}</p>` : ''
+  const P = (x: number) => `${Math.round((x / b.n) * 100)} %`
+  const fx = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v}`)
+  const q = (l: { author: string; text: string }[]) => l.map((x) => `<blockquote>«${esc(x.text)}» — ${esc(x.author)}</blockquote>`).join('')
+  return `<p class="big"><b>${fx(b.index)}</b> ${b.level ? badge(b.level.label, b.level.tone) : ''}</p>`
+    + `<p>De ${b.n} reseña${b.n === 1 ? '' : 's'} en la ${src}, ${b.pro} recomiendan la marca (${P(b.pro)}) y ${b.det} no la recomiendan o se quejan (${P(b.det)}); ${b.pas} la recomiendan con reparos. Índice = % de promotores − % de detractores (de −100 a +100).${b.readAt ? ` Leídas el ${day(b.readAt)}.` : ''}</p>`
+    + (b.error ? `<p class="muted">La última lectura no se pudo completar (${esc(b.error)}): se usan las opiniones leídas antes.</p>` : '')
+    + (b.trend.length ? table(['Mes', 'Reseñas', 'Recomiendan', 'No recomiendan', 'Índice'], b.trend.map((x) => [x.label, String(x.n), String(x.pro), String(x.det), { html: `<b>${fx(x.index)}</b>` }])) : '')
+    + (b.whyPro.length || b.whyDet.length ? `<p>${b.whyPro.length ? `Lo que más destacan quienes la recomiendan: <b>${esc(b.whyPro.map((x) => x.name).join(', '))}</b>. ` : ''}${b.whyDet.length ? `Lo que más critican quienes no la recomiendan: <b>${esc(b.whyDet.map((x) => x.name).join(', '))}</b>.` : ''}</p>` : '')
+    + (b.quotes.pro.length ? callout(q(b.quotes.pro), 'good') : '') + (b.quotes.det.length ? callout(q(b.quotes.det), 'bad') : '')
+    + (b.toThank || b.toRecover ? callout(`<p><b>Para subirlo:</b> ${[b.toRecover ? `responder y resolver por privado ${b.toRecover} reseña${b.toRecover === 1 ? '' : 's'} negativa${b.toRecover === 1 ? '' : 's'} sin respuesta` : '', b.toThank ? `agradecer ${b.toThank} ${b.toThank === 1 ? 'recomendación' : 'recomendaciones'} sin respuesta` : ''].filter(Boolean).join(' y ')} (Comentarios › Resumen › Índice de recomendación), y pedir a los clientes satisfechos que dejen su recomendación en la página.</p>`) : '')
+}
+
 export const optionalIds = () => REPORT_PARTS.filter((p) => !p.fixed).flatMap((p) => (p.children ? p.children.map((c) => c.id) : [p.id]))
 /** Anexos y los apartados de los que dependen: el anexo va si queda alguno de ellos. */
 const ANNEX_OF: Record<string, string[]> = {
@@ -539,7 +582,7 @@ export function compHtml(m: CompModel, omit: readonly string[] = []) {
   }
 
   // 6. qué dicen los clientes (solo con comentarios analizados): la competencia, lo que gusta y lo que amenaza a la marca
-  if (m.social.total > 0 || m.coverageQs.length > 0) {
+  if (m.social.total > 0 || m.coverageQs.length > 0 || m.brandRec || m.rivalRec?.length) {
     const V = m.voice
     // cada cita se muestra una sola vez en el apartado
     const shown = new Set<string>()
@@ -554,6 +597,7 @@ export function compHtml(m: CompModel, omit: readonly string[] = []) {
         : V ? `<p>No se detectan amenazas en los comentarios del periodo: nadie prefiere a la competencia ni hay puntos débiles marcados.</p>` : ''],
       // informes guardados antes de este apartado
       ['voz.gusta', 'Temas recurrentes', () => (V ? '' : ul(m.social.themes))],
+      ['voz.recomendacion', m.rivalRec?.length ? `Índice de recomendación: ${m.brand} y la competencia` : `Índice de recomendación de ${m.brand}`, () => brandRecBody(m)],
     ], base)
   }
 

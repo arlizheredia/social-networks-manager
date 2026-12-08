@@ -24,16 +24,16 @@ export function setPlanOff(off: boolean) {
 const planOff = () => usePlanOff.getState().off
 
 /** Lecturas que se planifican por competidor. */
-export type ReadKind = 'site' | 'deep' | 'siteSearch' | 'social' | 'ads' | 'telegram' | 'faq'
+export type ReadKind = 'site' | 'deep' | 'siteSearch' | 'social' | 'ads' | 'telegram' | 'faq' | 'reviews'
 /** Pasos del diagnóstico. */
-export type DiagKey = 'site' | 'catalog' | 'combos' | 'faq' | 'deep' | 'siteSearch' | 'socialSite' | 'socialGoogle' | 'feeds' | 'posts' | 'ads' | 'telegram' | 'sitemap' | 'detail'
+export type DiagKey = 'site' | 'catalog' | 'combos' | 'faq' | 'deep' | 'siteSearch' | 'socialSite' | 'socialGoogle' | 'feeds' | 'posts' | 'ads' | 'telegram' | 'sitemap' | 'detail' | 'reviews'
 export type DiagStatus = 'ok' | 'vacio' | 'error' | 'bloqueado' | 'noexiste' | 'omitido'
 export interface DiagStep { key: DiagKey; status: DiagStatus; note: string; at: number }
 
 export const DIAG_LABEL: Record<DiagKey, string> = {
   site: 'Su sitio', catalog: 'Catálogo de la tienda', combos: 'Página de combos', faq: 'Preguntas frecuentes y pagos',
   deep: 'Búsqueda por su nombre', siteSearch: 'Búsqueda dentro de su sitio', socialSite: 'Redes en su sitio',
-  socialGoogle: 'Redes en Google', feeds: 'Sus cuentas', posts: 'Publicaciones', ads: 'Anuncios (Meta)', telegram: 'Canal de Telegram', sitemap: 'Mapa del sitio', detail: 'Página de cada combo',
+  socialGoogle: 'Redes en Google', feeds: 'Sus cuentas', posts: 'Publicaciones', ads: 'Anuncios (Meta)', telegram: 'Canal de Telegram', sitemap: 'Mapa del sitio', detail: 'Página de cada combo', reviews: 'Opiniones en Facebook',
 }
 export const STATUS_LABEL: Record<DiagStatus, string> = { ok: 'Leído', vacio: 'Sin datos', error: 'Error', bloqueado: 'Bloqueado', noexiste: 'No existe', omitido: 'Pendiente' }
 
@@ -49,6 +49,8 @@ export const CADENCE: Record<ReadKind, { gap: number; full: number }> = {
   telegram: { gap: 7 * DAY, full: 7 * DAY },
   // preguntas frecuentes: cambian poco; sin encontrarlas aún, se buscan cada semana
   faq: { gap: 7 * DAY, full: 30 * DAY },
+  // opiniones de su página de Facebook: una vez por semana
+  reviews: { gap: 7 * DAY, full: 7 * DAY },
 }
 
 export type GapKey = 'url' | 'combos' | 'payments' | 'provinces' | 'deliveryHours' | 'prices' | 'facebook' | 'instagram' | 'tiktok' | 'posts'
@@ -65,6 +67,7 @@ const GAPS_OF: Record<ReadKind, GapKey[]> = {
   ads: [],
   telegram: [],
   faq: [],
+  reviews: [],
 }
 
 /** Datos que le faltan a la ficha (lo corregido a mano cuenta como completo). `posts`: publicaciones leídas suyas. */

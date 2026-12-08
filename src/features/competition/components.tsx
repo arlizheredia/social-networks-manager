@@ -35,6 +35,7 @@ import { versionAtLeast } from './siteAudit'
 import { getPrefs } from '@/features/comments/prefs'
 import { brandKeys } from '@/features/comments/normalize'
 import { useExtension } from '@/features/extension/bridge'
+import { BrandReviewsStatus } from './BrandReviewsStatus'
 import { anyStopping, endJob, requestStop, startJob, stopRequested, useStop } from '@/lib/stop'
 
 const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -504,6 +505,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
           </div>
         </div>
         <WebResearch part="status" />
+        <BrandReviewsStatus />
       </div>
       <PendingAccounts comps={comps} />
       {pending.length > 0 && (
@@ -545,7 +547,10 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                   {c.url && /^https?:/.test(c.url) && <a href={c.url} target="_blank" rel="noopener" className="block truncate text-xs" title="Sitio oficial">{c.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>}
                   <div className="text-xs text-text-2">{c.provinces.join(', ') || 'Sin presencia detectada'}{c.payments.length ? ' · ' + c.payments.join(', ') : ''}{c.deliveryHours ? ` · ${c.deliveryHours <= 48 ? c.deliveryHours + ' h' : Math.round(c.deliveryHours / 24) + ' días'}` : ''}</div>
                   <div className="text-xs text-text-2">{c.source === 'web' ? 'Encontrado en Internet' : c.source === 'detectado' ? 'Detectado por la IA' : c.source === 'manual' && c.detectedAt ? 'Añadido por ti' : 'Ficha anterior'}{c.mentions ? ` · ${c.mentions} ${c.mentions === 1 ? 'mención' : 'menciones'}` : ''}{c.lastSeen ? ` · visto ${new Date(c.lastSeen).toLocaleDateString('es')}` : ''}{c.page ? ' · tiene página seguida' : ''}{c.manual?.length ? ' · corregido a mano' : ''}</div>
-                  {(c.ads?.active || c.telegram) && <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] font-medium">
+                  {(c.ads?.active || c.telegram || !!c.reviewsFb?.n) && <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] font-medium">
+                    {!!c.reviewsFb?.n && <a href={c.reviewsFb.url} target="_blank" rel="noopener" title={`${c.reviewsFb.pro} lo recomiendan y ${c.reviewsFb.det} no${c.reviewsFb.whyDet.length ? ` · se quejan de ${c.reviewsFb.whyDet.map((x) => x.name).join(', ')}` : ''} · leídas el ${new Date(c.reviewsFb.at).toLocaleDateString('es')}`}
+                      className={cn('rounded-md px-1.5 py-0.5 no-underline', (c.reviewsFb.index ?? 0) >= 20 ? 'bg-success-container text-success' : (c.reviewsFb.index ?? 0) >= 0 ? 'bg-warn-container text-warn' : 'bg-error-container text-error')}>
+                      Opiniones: {c.reviewsFb.index == null ? '—' : `${c.reviewsFb.index > 0 ? '+' : ''}${c.reviewsFb.index}`} ({c.reviewsFb.n})</a>}
                     {!!c.ads?.active && <a href={c.ads.url} target="_blank" rel="noopener" className="rounded-md bg-primary-container px-1.5 py-0.5 text-on-primary-container no-underline">{c.ads.active} {c.ads.active === 1 ? 'anuncio activo' : 'anuncios activos'}</a>}
                     {c.telegram && <a href={c.telegram.url} target="_blank" rel="noopener" className="rounded-md bg-secondary-container px-1.5 py-0.5 text-on-secondary-container no-underline">Telegram: {c.telegram.title}{c.telegram.combos ? ` · ${c.telegram.combos} combos` : ''}</a>}
                   </div>}

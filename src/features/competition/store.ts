@@ -1,4 +1,5 @@
 /** Fichas de competidores, perfil de la marca e historial de informes de competencia. */
+import type { RivalReviews } from './rivalReviews'
 import type { DiagStep, ReadKind } from './plan'
 import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import type { SiteAudit } from './siteAudit'
@@ -74,6 +75,8 @@ export interface Competitor {
   faq?: import('./faq').FaqInfo
   /** Cuándo se hizo cada lectura del plan (sitio, búsqueda por su nombre, búsqueda dentro de su sitio, redes). */
   reads?: Partial<Record<ReadKind, number>>
+  /** Opiniones (reseñas) de su página de Facebook: índice de recomendación y de qué se quejan sus clientes. */
+  reviewsFb?: RivalReviews
   /** Huella de las páginas leídas de su sitio en la última lectura y cuántas lecturas seguidas salió igual (sin cambios). */
   siteSig?: string
   siteSame?: number

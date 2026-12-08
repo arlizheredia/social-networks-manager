@@ -126,6 +126,23 @@ export async function addPosts(urls: string[], name = '') {
   toast(parts.join(' · ') || 'No había enlaces')
   return added
 }
+/** Publicación con ese enlace (la crea si no existe, o la vuelve a mostrar si estaba quitada), sin avisos. */
+export async function ensurePost(u: string, name = '') {
+  const url = canonUrl(u), plat = detectPlatform(url)
+  if (!plat) return null
+  const posts = [...useTR.getState().posts]
+  const i = posts.findIndex((p) => p.url === url)
+  if (i >= 0) {
+    if (!posts[i].hidden) return posts[i]
+    const p = { ...posts[i], hidden: false }
+    await DB.put('posts', p); posts[i] = p; useTR.setState({ posts })
+    return p
+  }
+  const p: Post = { id: uid('p_'), url, platform: plat, name, title: '', author: '', addedAt: new Date().toISOString(), method: 'auto', notes: '' }
+  await DB.put('posts', p)
+  useTR.setState({ posts: [p, ...posts] })
+  return p
+}
 /* ---------- Importar / exportar publicaciones ---------- */
 export interface PostIn { url: string; name?: string; title?: string; author?: string; notes?: string }
 const URL_RE = /https?:\/\/[^\s"'<>,;]+/i
@@ -551,10 +568,10 @@ function notifyDesk(title: string, body: string, link?: string) {
 /** Enlace a un seguimiento en Historial › Análisis de comentarios. */
 export const historyLink = (tid: string) => `#/historial?tab=seg&t=${encodeURIComponent(tid)}`
 
-export async function runTracking(tid: string) {
+export async function runTracking(tid: string, o: { /** en segundo plano (lecturas automáticas): sin traer la ventana al frente */ bg?: boolean } = {}) {
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() } catch { /* */ }
   const st = useTR.getState()
-  if (st.runs.includes(tid)) { setTrackBg(tid, false); return }   // ya está en curso: se trae al frente
+  if (st.runs.includes(tid)) { if (!o.bg) setTrackBg(tid, false); return }   // ya está en curso: se trae al frente
   const t = st.tracks.find((x) => x.id === tid)
   if (!t) return
   // el seguimiento es continuo: si la última vuelta terminó, empieza otra (solo traerá los comentarios nuevos)
@@ -568,7 +585,7 @@ export async function runTracking(tid: string) {
   const RUN = ctl(tid)
   Object.assign(RUN, { stopReq: false, halt: null, retryNow: false, job: null })
   setRuns((ids) => [...ids, tid])
-  setTrackBg(tid, false)   // se muestra en la ventana flotante; si había otro, pasa a segundo plano
+  setTrackBg(tid, !!o.bg)   // se muestra en la ventana flotante (si había otro, pasa a segundo plano); las automáticas, como tarjeta
   if (useTR.getState().runs.length > 1) toast(`Seguimientos en paralelo: ${useTR.getState().runs.length} en curso. Se turnan publicación a publicación en la misma ventana.`, 'stacks')
   delete t.halt; delete t.interrupted
   t.status = 'running'; t.startedAt ||= new Date().toISOString()

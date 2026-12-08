@@ -9,6 +9,7 @@ import { fmtIndex, recommendIndex, type RecGoal } from '../recommend'
 import { useCompetition } from '@/features/competition/store'
 import { ImpactSection } from './ImpactSection'
 import { ReplyDialog } from './ReplyDialog'
+import { BrandReviewsStatus } from '@/features/competition/BrandReviewsStatus'
 import type { Comment, Platform } from '../types'
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0)
@@ -243,6 +244,7 @@ function RecommendCard({ list, onSearch }: { list: Comment[]; onSearch: (q: stri
           )}
         </div>
       </div>
+      <BrandReviewsStatus className="mt-3 border-t border-outline-2 pt-2" />
       {reply && <ReplyDialog queue={reply.queue} start={0} goal={reply.goal} onClose={() => { setReply(null); refreshTeam() }} />}
     </ChartCard>
   )

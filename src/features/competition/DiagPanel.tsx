@@ -9,7 +9,7 @@ import { completeNow, useFilling } from './addCompetitor'
 import { DIAG_LABEL, GAP_LABEL, gapsOf, STATUS_LABEL, type DiagKey, type DiagStatus } from './plan'
 import { useCompetition, type Competitor } from './store'
 
-const ORDER: DiagKey[] = ['site', 'catalog', 'sitemap', 'combos', 'detail', 'faq', 'siteSearch', 'deep', 'socialSite', 'socialGoogle', 'feeds', 'posts', 'ads', 'telegram']
+const ORDER: DiagKey[] = ['site', 'catalog', 'sitemap', 'combos', 'detail', 'faq', 'siteSearch', 'deep', 'socialSite', 'socialGoogle', 'feeds', 'posts', 'ads', 'telegram', 'reviews']
 const ICON: Record<DiagStatus, [string, string]> = {
   ok: ['check_circle', 'text-success'], vacio: ['radio_button_unchecked', 'text-text-3'], error: ['error', 'text-error'],
   bloqueado: ['block', 'text-warn'], noexiste: ['do_not_disturb_on', 'text-text-3'], omitido: ['schedule', 'text-text-3'],

@@ -16,6 +16,8 @@ import { getPrefs } from '@/features/comments/prefs'
 import { buildCompetitionModel, headlineOf, tracksInRange, type CompModel } from './analyze'
 import { runResearch, startWebResearch } from './components'
 import { markRunning, readRunning } from './running'
+import { readRivalReviews, rivalRecOf } from './rivalReviews'
+import { brandRecSummary, brandReviewsUrl, readBrandReviews, useBrandReviews, useBrandReviewsScheduler } from './brandReviews'
 import { checkStop, endJob, isStop, startJob, stopRequested } from '@/lib/stop'
 import { fullReport, analysisName, EVERY_TXT, loadCompHistory, nextRunAt, runsOf, saveCompReport, setRun, useCompetition, useCompHistory, useCompRun, type Analysis, type SavedCompReport, commitCompetitors } from './store'
 
@@ -59,11 +61,33 @@ export async function updateAnalysis(a: Analysis, opts: { auto?: boolean; bg?: b
       catch (e) { if (isStop(e)) throw e /* si no, sin influencers nuevos: se usa la lista guardada */ }
     }
     checkStop('competencia')
+    // opiniones de la página de Facebook de la marca: siempre que se pueda, antes del informe (si no, las últimas guardadas)
+    if (useExtension.getState().publisher && brandReviewsUrl() && Date.now() - useBrandReviews.getState().okAt > 3600_000) {
+      setStep('Leyendo las opiniones de la página de Facebook…', withWeb ? 39 : 1)
+      const rr = await readBrandReviews({ maxWaitMs: 10 * 60_000 })
+      if (!rr.ok && !rr.pending && !opts.auto) toast(`No se pudieron leer las opiniones de la página de Facebook: ${rr.error} El informe usa las últimas guardadas.`, 'reviews')
+      checkStop('competencia')
+    }
+    // opiniones de la página de Facebook de cada competidor confirmado (una vez por semana cada uno)
+    const ses = useTR.getState().sessions
+    if (withWeb && !webInfo?.blocked && !(ses.known && !ses.facebook)) {
+      const rv = await readRivalReviews(useCompetition.getState().competitors, {
+        budgetMs: 12 * 60_000, stopped: () => stopRequested('competencia'),
+        onStep: (x, p) => setStep(x, 39 + (p ?? 0) * 0.01),
+        // cada ficha se guarda en cuanto se lee (frente a lo último guardado: lo cambiado a mano se conserva)
+        save: (c) => { const b = useCompetition.getState().competitors; commitCompetitors(b.map((y) => (y.id === c.id ? c : y)), b) },
+      })
+      if (rv.halt && !opts.auto) toast(`Opiniones de la competencia en Facebook: ${rv.halt} Se leerán en la próxima actualización.`, 'reviews')
+      cs = useCompetition.getState().competitors
+      checkStop('competencia')
+    }
     // comentarios desde el inicio del análisis hasta hoy, de los seguimientos con actividad en ese periodo
     const lo = a.since, hi = ymd(Date.now())
     const tids = tracksInRange(lo, hi).map((t) => t.id)
     const m = await buildCompetitionModel({ from: lo, to: hi, provinces: a.provinces, tids, competitors: cs, brandProfile: bp, ignored, webInfo, onStep: (x, p) => { checkStop('competencia'); setStep(x || 'Terminando…', p == null ? undefined : withWeb ? 40 + p * 0.6 : p) }, onCompetitors: (list) => commitCompetitors(list, cs) })
     checkStop('competencia')
+    m.brandRec = await brandRecSummary().catch(() => null)
+    m.rivalRec = rivalRecOf(useCompetition.getState().competitors)
     await saveCompReport({ id: 'r' + Date.now().toString(36), analysisId: a.id, createdAt: Date.now(), from: lo, to: hi, provinces: a.provinces, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
     setRun({ done: { id: a.id, at: Date.now(), model: m, ms: Date.now() - t0 } })
     // lo que tardó: para estimar las próximas actualizaciones
@@ -142,6 +166,8 @@ export async function refreshReports() {
       const m = await buildCompetitionModel({ from: last.from, to: last.to, provinces: a.provinces, tids: tracksInRange(last.from, last.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo,
         onStep: (x, p) => { checkStop('competencia'); setStep(todo.length > 1 ? `${label} (${i + 1} de ${todo.length}): ${x || 'terminando…'}` : x || `${label}…`, p) }, onCompetitors: (list) => commitCompetitors(list, competitors) })
       checkStop('competencia')
+      m.brandRec = old?.brandRec
+      m.rivalRec = rivalRecOf(useCompetition.getState().competitors)
       await saveCompReport({ ...last, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig: recreateSig() })
       // si ese informe estaba abierto tras su actualización, se muestra el nuevo
       if (useCompRun.getState().model === old) setRun({ model: m })
@@ -172,7 +198,10 @@ let asking = false
  * Antes de empezar avisa al usuario; la actualización comienza solo si la acepta (de una en una, sin interrumpir otra
  * actualización ni una búsqueda en curso). Si la deja para más tarde, se vuelve a preguntar pasadas unas horas.
  */
+const compBusy = () => { const r = useCompRun.getState(); return !!(r.step || r.research) }
 export function useAnalysisScheduler() {
+  // opiniones de la página de Facebook de la marca: en segundo plano siempre que se pueda
+  useBrandReviewsScheduler(compBusy)
   useEffect(() => {
     let alive = true
     const tick = async () => {
@@ -240,6 +269,8 @@ export async function recreateReport(r0: SavedCompReport, force = false): Promis
     const m = await buildCompetitionModel({ from: r.from, to: r.to, provinces: r.provinces, tids: tracksInRange(r.from, r.to).map((t) => t.id), competitors, brandProfile: brand, ignored, webInfo: old?.webInfo, quick: true })
     // conserva la fecha del informe original (es el mismo informe, recreado)
     if (old?.generatedAt) m.generatedAt = old.generatedAt
+    m.brandRec = old?.brandRec
+    m.rivalRec = old?.rivalRec
     const next: SavedCompReport = { ...r, brand: m.brand, author: m.author, headline: headlineOf(m), model: m, sig }
     await saveCompReport(next)
     if (useCompRun.getState().model === old) setRun({ model: m })

@@ -101,7 +101,7 @@ export function publisherCommandRetry(cmd: string, job?: unknown, timeoutMs = 10
  * Detiene las búsquedas y lecturas en curso: sus esperas terminan ya (como detenidas) y la extensión deja de abrir
  * pestañas nuevas. No toca la publicación en grupos (tiene su propio «Detener»).
  */
-export function stopExtensionJobs(cmds = ['search', 'sites', 'site']) {
+export function stopExtensionJobs(cmds = ['search', 'sites', 'site', 'reviews']) {
   for (const [id, cmd] of [...pendingCmd]) {
     if (!cmds.includes(cmd)) continue
     const r = pending.get(id)
