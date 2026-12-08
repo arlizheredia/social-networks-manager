@@ -4,6 +4,7 @@ import { platName } from './text'
 import type { ReportModel } from './report'
 import type { Comment } from './types'
 import { ASPECTS } from './aspects'
+import { fmtIndex } from './recommend'
 import { badge, callout, cover, kicker, kpiRow, pctOf, rep } from '@/lib/reportUi'
 import { refRegistry } from '@/lib/refs'
 
@@ -54,6 +55,7 @@ export function reportHtml(m: ReportModel) {
     { v: n(m.cur.list.length), l: `comentarios de ${n(m.cur.authorsN)} persona${m.cur.authorsN === 1 ? '' : 's'}` },
     { v: `${pctOf(S.pos, others)} %`, l: 'a favor', tone: S.pos >= S.neg ? 'good' : undefined },
     { v: `${pctOf(S.neg, others)} %`, l: 'en contra', tone: S.neg > S.pos ? 'bad' : undefined },
+    ...(m.rec?.n ? [{ v: fmtIndex(m.rec.index), l: `índice de recomendación${m.rec.level ? ` · ${m.rec.level.label.toLowerCase()}` : ''}`, tone: m.rec.level?.tone === 'good' ? 'good' as const : m.rec.level?.tone === 'bad' ? 'bad' as const : undefined }] : []),
     ...(m.questions.length ? [{ v: n(m.questions.length), l: 'preguntas sin responder', tone: 'bad' as const }] : []),
     ...(cmpN ? [{ v: n(cmpN), l: 'comparan con la competencia', tone: 'bad' as const }] : []),
   ]))
@@ -75,7 +77,38 @@ export function reportHtml(m: ReportModel) {
       m.posts.map((p) => [p.url ? `<a href="${esc(p.url)}">${esc(p.label)}</a>${citePost(p.url, p.label)}` : esc(p.label), esc(platName(p.platform)), n(p.total), `<span class="pos">${n(p.pos)}</span>`, `<span class="neg">${n(p.neg)} (${p.negPct} %)</span>`])) : ''],
   ])
 
-  // 3. qué opinan de la marca: por aspecto (con un ejemplo de cada uno), lo que más se repite y lo más destacado
+  // 3. índice de recomendación: cuánto recomiendan la marca quienes cuentan su experiencia y qué hacer para subirlo
+  const rc = m.rec
+  if (rc?.n) {
+    const P = (x: number) => `${pctOf(x, rc.n)} %`
+    const vsPrev = m.recPrev?.n && m.recPrev.index != null && rc.index != null ? ` Frente a ${esc(m.prevName)}: ${fmtIndex(m.recPrev.index)} (${rc.index === m.recPrev.index ? 'sin cambios' : rc.index > m.recPrev.index ? `<span class="pos">▲ +${rc.index - m.recPrev.index}</span>` : `<span class="neg">▼ −${m.recPrev.index - rc.index}</span>`}).` : ''
+    const ex = (l: Comment[]) => { for (const c of l) { const h = q1(c); if (h) return h } return '' }
+    const pro = m.cur.list.filter((c) => rc.groups?.get(c.id) === 'promotor'), det = m.cur.list.filter((c) => rc.groups?.get(c.id) === 'detractor')
+    const todo = [
+      rc.toThank.length ? `<li><b>Agradecer y pedir la recomendación</b> a ${n(rc.toThank.length)} promotor${rc.toThank.length === 1 ? '' : 'es'} sin respuesta (que recomienden ${esc(m.brand)} en la página).</li>` : '',
+      rc.toRecover.length ? `<li><b>Recuperar</b> a ${n(rc.toRecover.length)} detractor${rc.toRecover.length === 1 ? '' : 'es'} sin respuesta: contestar en público y resolver por privado.</li>` : '',
+      rc.toAsk.length ? `<li><b>Preguntar qué mejorar</b> a ${n(rc.toAsk.length)} pasivo${rc.toAsk.length === 1 ? '' : 's'} sin respuesta.</li>` : '',
+      rc.ambassadors.length ? `<li><b>Posibles embajadores</b> (recomiendan más de una vez): ${rc.ambassadors.map((a) => `${esc(a.name)} (${n(a.n)})`).join(', ')}.</li>` : '',
+    ].filter(Boolean)
+    section('Índice de recomendación', [
+      ['Resultado', `<p class="big"><b>${fmtIndex(rc.index)}</b> ${rc.level ? badge(rc.level.label, rc.level.tone) : ''}</p>`
+        + `<p>De ${n(rc.n)} comentario${rc.n === 1 ? '' : 's'} de experiencia, ${n(rc.pro)} recomiendan (${P(rc.pro)}) y ${n(rc.det)} desaconsejan o se quejan (${P(rc.det)}).${vsPrev}</p>`
+        + table(['Grupo', 'Comentarios', '%', 'Quiénes son'], [
+          ['<span class="pos">Promotores</span>', n(rc.pro), P(rc.pro), 'Recomiendan, repiten compra o cuentan su experiencia con entusiasmo'],
+          ['Pasivos', n(rc.pas), P(rc.pas), 'Experiencia correcta pero tibia, o con lo bueno y lo malo'],
+          ['<span class="neg">Detractores</span>', n(rc.det), P(rc.det), 'Experiencia mala, queja o desaconsejan la marca'],
+        ])
+        + (rc.small ? `<p class="muted">Orientativo: con menos de 20 comentarios de experiencia el índice cambia mucho de un periodo a otro.</p>` : '')],
+      ['Por fuente', rc.bySource?.reviews ? table(['Fuente', 'Opiniones', 'Promotores', 'Detractores', 'Índice'], ([['Reseñas de la pestaña Opiniones (recomienda / no recomienda)', rc.bySource.reviews], ['Comentarios de las publicaciones', rc.bySource.comments]] as const).filter(([, x]) => x).map(([l, x]) => [esc(l), n(x!.n), n(x!.pro), n(x!.det), `<b>${fmtIndex(x!.index)}</b>`])) : ''],
+      ['Por red social', rc.byNet.length > 1 ? table(['Red', 'Comentarios de experiencia', 'Promotores', 'Detractores', 'Índice'], rc.byNet.map((x) => [esc(platName(x.platform)), n(x.n), n(x.pro), n(x.det), `<b>${fmtIndex(x.index)}</b>`])) : ''],
+      ['Evolución por mes', rc.trend.length ? table(['Mes', 'Comentarios de experiencia', 'Promotores', 'Detractores', 'Índice'], rc.trend.map((x) => [esc(x.label), n(x.n), n(x.pro), n(x.det), `<b>${fmtIndex(x.index)}</b>`])) : ''],
+      ['Qué hace recomendar y qué no', (rc.whyPro.length || rc.whyDet.length ? `<p>${rc.whyPro.length ? `Lo que más mencionan los promotores: <span class="pos">${esc(rc.whyPro.map((x) => x.name).join(', '))}</span>.` : ''} ${rc.whyDet.length ? `Lo que más mencionan los detractores: <span class="neg">${esc(rc.whyDet.map((x) => x.name).join(', '))}</span>.` : ''}</p>` : '')
+        + (() => { const a = ex(pro), b = ex(det); return (a ? callout(kicker('Recomienda') + a, 'good') : '') + (b ? callout(kicker('Desaconseja') + b, 'bad') : '') })()],
+      ['Para subirlo', todo.length ? callout(`<ul>${todo.join('')}</ul>`) : ''],
+    ], '<p class="muted">Cuenta las reseñas de la pestaña Opiniones (si se siguen) y los comentarios que relatan una experiencia de compra o recomiendan la marca (no los saludos ni las preguntas de compra); índice = % de promotores − % de detractores, de −100 a +100. Es una estimación a partir de lo escrito, no una encuesta.</p>')
+  }
+
+  // 4. qué opinan de la marca: por aspecto (con un ejemplo de cada uno), lo que más se repite y lo más destacado
   const VERD = { fortaleza: ['Fortaleza', 'good'], mixto: ['A mejorar', 'warn'], debil: ['Punto débil', 'bad'] } as const
   const missing = ASPECTS.filter((x) => !m.aspects.brand.some((a) => a.key === x.key)).map((x) => x.short)
   const RANK = { positivo: 0, negativo: 1, neutral: 2 } as const, SIGN = { positivo: '+', negativo: '−', neutral: '·' } as const
@@ -93,13 +126,13 @@ export function reportHtml(m: ReportModel) {
     })()],
   ])
 
-  // 4. comparaciones con la competencia (sin los competidores descartados en Competencia)
+  // 5. comparaciones con la competencia (sin los competidores descartados en Competencia)
   if (m.rivals.length) section('Comparaciones con la competencia', [
     ['En qué se los compara', m.aspects.rivals.length ? table(['Aspecto', 'A favor de la competencia', 'En contra de la competencia', 'Competidores'], m.aspects.rivals.map((r) => [esc(r.name), `<span class="neg">${n(r.favor)}</span>`, `<span class="pos">${n(r.against)}</span>`, esc(r.rivals.join(', ') || '—')])) : ''],
     ['Qué dicen', m.rivals.map((r) => `<p><b>${esc(r.name)}</b> · ${n(r.n)} ${r.n === 1 ? 'comentario' : 'comentarios'}</p>${r.samples.slice(0, 1).map(q1).join('')}`).join('')],
   ], '<p class="muted">Detectado por nombres propios y comparaciones al hablar de compras; no incluye los competidores descartados. Revísalo antes de actuar.</p>')
 
-  // 5. quién participa (una sola tabla: los que más comentan, a favor y en contra) y lo que queda por responder
+  // 6. quién participa (una sola tabla: los que más comentan, a favor y en contra) y lo que queda por responder
   const people = new Map<string, { c: number; pos: number; neg: number }>()
   m.topAuthors.forEach((a) => people.set(a.name, { c: a.count, pos: 0, neg: 0 }))
   m.fans.forEach(([a, k]) => people.set(a, { ...(people.get(a) || { c: k, pos: 0, neg: 0 }), pos: k }))
@@ -110,7 +143,7 @@ export function reportHtml(m: ReportModel) {
     ['Preguntas sin responder', m.questions.length ? callout(m.questions.map(q1).join('') || `<p>${n(m.questions.length)} preguntas ya citadas arriba.</p>`, 'bad') : ''],
   ])
 
-  // 6. conclusiones y recomendaciones (la principal ya está en el resumen)
+  // 7. conclusiones y recomendaciones (la principal ya está en el resumen)
   section('Conclusiones y recomendaciones', [
     ['Conclusiones', m.conclusions.length ? '<ul>' + m.conclusions.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''],
     ['Recomendaciones', m.recommendations.length > 1 ? callout('<ol>' + m.recommendations.slice(1).map((x) => `<li>${esc(x)}</li>`).join('') + '</ol>') : ''],

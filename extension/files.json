@@ -1,5 +1,5 @@
 {
-  "version": "2.7.9",
+  "version": "2.7.11",
   "files": [
     {
       "name": "background.js",
@@ -15,7 +15,7 @@
     },
     {
       "name": "extractor-sw.js",
-      "sha256": "cdf10cb2d60a3da32b60a4e8b419ad779acad0d8686388030f3025ccdbd4260b"
+      "sha256": "6d3385da64298e3ff43f33d60b85ef89488907348441225a461d46d2afc3c6a6"
     },
     {
       "name": "extractor.js",
@@ -47,7 +47,7 @@
     },
     {
       "name": "manifest.json",
-      "sha256": "17127ef947897c53994ad2dc1fa8cca4c308b28640d537b076f32701e129d2bf"
+      "sha256": "37d64a1e72c0e09682c91ce9f3acaf5dda80323328e4170ab3c1acffa925707b"
     },
     {
       "name": "permiso.html",
@@ -59,7 +59,7 @@
     },
     {
       "name": "publisher.js",
-      "sha256": "c8fcc6b190ba0882d493ddf45ededaf12c9f1ff02bfbca59136b724a37308369"
+      "sha256": "69f6f80652e1a98043837e27556ca7be57bd1cf843ce554bbdb6ffeac30c7daf"
     },
     {
       "name": "update.html",

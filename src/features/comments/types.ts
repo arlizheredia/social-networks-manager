@@ -41,6 +41,8 @@ export interface Comment {
   brandStance?: boolean
   /** habla de la marca sin nombrarla (p. ej. «los envíos los cobran bien caro» en una publicación de la marca) */
   aboutBrand?: boolean
+  /** Reseña de la pestaña Opiniones de una página de Facebook: si recomienda o no la página. */
+  review?: { recommends: boolean | null }
   sentimentManual?: boolean
   sentimentAuto?: Sentiment
   platform: Platform

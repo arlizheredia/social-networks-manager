@@ -11,7 +11,8 @@ import { createStore } from '@/lib/idbStore'
 import { download } from '@/lib/util'
 import { toast } from '@/components/ui'
 import { wsleep } from '@/lib/timers'
-import { extractorSend, onExtractorMessage, useExtension } from '@/features/extension/bridge'
+import { extractorSend, onExtractorMessage, onPublisherProgress, publisherCommand, stopExtensionJobs, useExtension, type PublisherResult } from '@/features/extension/bridge'
+import { isReviewsUrl, reviewsToParsed, REVIEWS_VERSION, versionAtLeast, type RawReview } from './reviews'
 import { DB, postLabel, resKey, todayISO, uid, type Post, type TrackItem, type Tracking } from './db'
 import { fromExtractor, parseCSV } from './normalize'
 import { getPrefs } from './prefs'
@@ -414,7 +415,7 @@ export const setTrackBg = (tid: string, bg: boolean) => useTR.setState((s) => bg
   : { win: tid, bgIds: [...new Set([...s.bgIds.filter((x) => x !== tid), ...(s.win && s.win !== tid && s.runs.includes(s.win) ? [s.win] : [])])] })
 /** Cierra la ventana flotante (si sigue en curso, pasa a segundo plano). */
 export const closeTrackWin = () => useTR.setState((s) => (s.win && s.runs.includes(s.win) ? { bgIds: [...new Set([...s.bgIds, s.win])] } : { win: null }))
-const NO_RETRY = /no está instalada|Enlace no admitido|no admitido|no responde\. Instálala/i
+const NO_RETRY = /no está instalada|Enlace no admitido|no admitido|no responde\. Instálala|actualiza la extensión|no tiene opiniones visibles|No se encontraron reseñas|Inicia sesión en Facebook/i
 const isRetryable = (e: Error) => !!e && e.name !== 'AbortError' && !NO_RETRY.test(e.message || '')
 const isFatal = (e: Error) => /no está instalada|no responde\. Instálala/i.test(e?.message || '')
 const retryDelay = (n: number, base: number) => Math.min(300000, base * 1000 * Math.pow(2, Math.min(10, n - 1)))
@@ -474,7 +475,28 @@ export function planFor(p: Pick<Post, 'platform'>, st: { known: number; total?: 
 export const needsWider = (plan: Plan, got: number, overlap: number) =>
   plan.mode === 'inc' && plan.fb?.order === 'rec' && overlap === 0 && got >= plan.fb.limit && (!plan.quota || plan.fb.limit < plan.quota)
 
+/** Opiniones (reseñas) de una página de Facebook: las lee la extensión (canal de publicación) en una ventana aparte. */
+async function collectReviews(t: Tracking, p: Post, it: TrackItem, onProg: (u: Record<string, unknown>) => void) {
+  const ver = useExtension.getState().publisher
+  if (!ver) throw new Error('La extensión de Chrome no está instalada o no responde. Instálala (Ajustes › Extensión) y recarga la página.')
+  if (!versionAtLeast(ver, REVIEWS_VERSION)) throw new Error(`Para leer las opiniones, actualiza la extensión de Chrome a la versión ${REVIEWS_VERSION} o superior (Ajustes › Extensión).`)
+  it.order = null; it.limit = 0
+  onProg({ phase: 'opening', note: 'Abriendo la pestaña Opiniones de la página…' })
+  const off = onPublisherProgress((st) => { if (st) { const n = Number((st.match(/(\d+) reseñas?/) || [])[1]); onProg({ phase: 'extracting', note: st, ...(n ? { count: n } : {}) }) } })
+  const C = ctl(t.id)
+  // «Detener» corta la lectura en curso
+  const watch = setInterval(() => { if (C.stopReq) stopExtensionJobs(['reviews']) }, 500)
+  let r: PublisherResult
+  try { r = await publisherCommand('reviews', { url: p.url, max: t.fbLimit || 1500 }, 25 * 60_000) } finally { off(); clearInterval(watch) }
+  if (r.step === 'stopped' || C.stopReq) return { stopped: true as const }
+  if (!r.ok) throw new Error(String(r.error || 'No se pudieron leer las opiniones.'))
+  const reviews = (r.reviews as RawReview[]) || []
+  if (!reviews.length) throw Object.assign(new Error(r.none ? 'La página no tiene opiniones visibles (o tiene la pestaña Opiniones desactivada).' : 'No se encontraron reseñas en la pestaña Opiniones: puede que Facebook haya cambiado su diseño. Copia el diagnóstico y envíalo.'), { diag: { url: r.url, title: r.title, sample: r.sample } })
+  return { parsed: reviewsToParsed({ pageName: String(r.pageName || ''), reviews }, p.url), partial: false }
+}
+
 async function collectPost(t: Tracking, p: Post, it: TrackItem, onProg: (u: Record<string, unknown>) => void, plan?: Plan) {
+  if (isReviewsUrl(p.url)) return collectReviews(t, p, it, onProg)
   if (!useExtension.getState().extractor) throw new Error('La extensión de Chrome no está instalada o no responde. Instálala (Ajustes › Extensión) y recarga la página.')
   const fb = plan ? plan.fb : p.platform === 'facebook' ? { order: 'all' as const, limit: t.fbLimit ?? 1500 } : null
   it.order = fb ? fb.order : null; it.limit = fb ? fb.limit : 0
@@ -567,6 +589,8 @@ export async function runTracking(tid: string) {
     const knownKeys = new Set(pc.comments.map(resKey))
     const policy = t.fbLimit ?? 1500
     let plan = planFor(p, { known: knownKeys.size, total: pc.cursor?.total }, policy)
+    // las opiniones se leen siempre enteras (no hay orden por recientes ni ampliación)
+    if (isReviewsUrl(p.url)) plan = { mode: plan.mode, fb: null, quota: 0 }
     const cupo = plan.quota ? ` · hasta ${plan.quota.toLocaleString('es')} en esta extracción` : ''
     Object.assign(it, { status: 'running', count: 0, total: null, phase: '', error: '', method: 'extension', mode: plan.mode, startedAt: new Date().toISOString(),
       note: plan.mode === 'full' ? `Primera vez: se extraen todos los comentarios${cupo}` : plan.mode === 'catch' ? `Continúa con los que faltan (ya hay ${knownKeys.size.toLocaleString('es')})${cupo}` : `Solo los nuevos (ya hay ${knownKeys.size.toLocaleString('es')})${cupo}` })
@@ -580,9 +604,15 @@ export async function runTracking(tid: string) {
           // turno en la ventana de extracción (compartida con los demás seguimientos en curso)
           const busy = useTR.getState().runs.length > 1
           if (busy) { it.phase = ''; it.note = 'Esperando turno: otro seguimiento está usando la ventana de extracción…'; bump() }
+          // sin conexión no se pide abrir la publicación: se espera a que vuelva (sin abrir ventanas)
+          if (!navigator.onLine) {
+            Object.assign(it, { phase: 'retry', note: 'Sin conexión a Internet: se sigue sola cuando vuelva…' }); bump()
+            while (!RUN.stopReq && !navigator.onLine) await wsleep(1000)
+            it.phase = ''
+          }
           const release = await takeTurn()
           try {
-            if (RUN.stopReq) throw Object.assign(new Error('Detenido'), { name: 'AbortError' })
+            if (RUN.stopReq || !navigator.onLine) throw Object.assign(new Error(RUN.stopReq ? 'Detenido' : 'Sin conexión a Internet'), { name: RUN.stopReq ? 'AbortError' : 'Error' })
             // pausa entre publicaciones, común a todos (±50 %) y, en modo prudente, una pausa larga cada 5 publicaciones
             let wait = EXT.lastEnd && gap ? EXT.lastEnd + gap * (0.5 + Math.random()) - Date.now() : 0
             if (opts.careful && EXT.count && EXT.count % 5 === 0) wait += 30000 + Math.random() * 30000

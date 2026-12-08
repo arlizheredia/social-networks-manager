@@ -1,4 +1,5 @@
 /** Informe de comentarios a partir de seguimientos del historial o de los comentarios abiertos. */
+import { fmtIndex, recommendIndex, type RecCount, type RecIndex } from './recommend'
 import { DB, normName, postLabel } from './db'
 import { finalize } from './normalize'
 import { getPrefs } from './prefs'
@@ -44,6 +45,9 @@ export interface ReportModel {
   aspects: AspectEval
   /** Nombre de la marca evaluada. */
   brand: string
+  /** Índice de recomendación (promotores − detractores) de los comentarios de experiencia; en el periodo anterior, su resumen. */
+  rec?: RecIndex
+  recPrev?: RecCount | null
   highlightsPos: Comment[]
   highlightsNeg: Comment[]
   questions: Comment[]
@@ -108,7 +112,7 @@ const sign = (n: number) => (n > 0 ? '+' + fmtN(n) : fmtN(n))
  * Indicadores. Con enfoque, «Comentarios revisados» son todos los del seguimiento y se añade
  * «Comentarios que hablan de <enfoque>» (sin contar al equipo, como en el resumen).
  */
-function compareRows(c: Snapshot, p: Snapshot | null, f?: { name: string; q?: string; all: number; allPrev: number | null }): CmpRow[] {
+function compareRows(c: Snapshot, p: Snapshot | null, f?: { name: string; q?: string; all: number; allPrev: number | null }, rec?: { a: number | null; b: number | null }): CmpRow[] {
   const talk = (x: Snapshot) => x.list.filter((y) => !y.isTeam).length
   const rows: Omit<CmpRow, 'D' | 'tone'>[] = [
     { k: 'Comentarios revisados', a: f ? f.all : c.list.length, b: p ? (f ? f.allPrev : p.list.length) : null, good: 'up' },
@@ -118,6 +122,7 @@ function compareRows(c: Snapshot, p: Snapshot | null, f?: { name: string; q?: st
     { k: 'Positivos', a: c.s.pos, b: p ? p.s.pos : null, good: 'up' },
     { k: 'Negativos', a: c.s.neg, b: p ? p.s.neg : null, good: 'down' },
     { k: 'Preguntas', a: c.st.q, b: p ? p.st.q : null, good: 'down' },
+    ...(rec && rec.a != null ? [{ k: 'Índice de recomendación', a: rec.a, b: p ? rec.b : null, good: 'up' as const }] : []),
   ]
   return rows.map((r) => {
     const has = r.b != null && r.a != null, d = has ? r.a! - r.b! : 0
@@ -200,16 +205,19 @@ export async function buildReport(opts: { tids?: string[]; range?: Range; commen
   const rivalNames = new Map<string, string[]>()
   rivals.forEach((r) => r.ids.forEach((id) => rivalNames.set(id, [...(rivalNames.get(id) || []), r.name])))
   const aspects = evaluateAspects(list, all.filter((c) => rivalNames.has(c.id)), (c) => rivalNames.get(c.id) || [])
+  // índice de recomendación: los comentarios de experiencia (sin los que hablan de la competencia)
+  const rec = recommendIndex(list, new Set(rivalNames.keys()))
+  const recPrev = prev ? (({ n, pro, pas, det, index }) => ({ n, pro, pas, det, index }))(recommendIndex(prev.list)) : null
   const byReact = (a: Comment, b: Comment) => (b.reactions || 0) - (a.reactions || 0) || (b.text || '').length - (a.text || '').length
   const m: ReportModel = {
     title, focus, author: opts.author, client: opts.client, terms: opts.terms, generatedAt: new Date().toISOString(),
     period: opts.tids?.length ? periodOf(all.map((c) => String((c as Comment & { _date?: string })._date || '')), range) : new Date().toLocaleDateString('es', { dateStyle: 'long' }),
     tracks: tracks.map((t) => ({ id: t.id, name: t.name, date: t.date })),
-    cur, prev, prevName, cmp: compareRows(cur, prev, focus ? { name: focus.name, q: focus.q, all: all.length, allPrev: prevAll } : undefined), teamOn,
+    cur, prev, prevName, cmp: compareRows(cur, prev, focus ? { name: focus.name, q: focus.q, all: all.length, allPrev: prevAll } : undefined, { a: rec.index, b: recPrev?.n ? recPrev.index : null }), teamOn,
     pending: nonTeam.filter((c) => c.needsTeam).length, answered: nonTeam.filter((c) => c.teamAnswered).length,
     posts, evolution,
     topAuthors: cur.st.authors.filter((a) => !list.find((c) => c.authorName === a.name)?.isTeam).slice(0, 8).map((a) => ({ name: a.name, count: a.count })),
-    fans: topBy(pos, 5), critics: topBy(neg, 5), opinions: reportOpinions(list), rivals, aspects, brand: opts.client || focus?.name || opts.terms[0] || 'la marca',
+    fans: topBy(pos, 5), critics: topBy(neg, 5), opinions: reportOpinions(list), rivals, aspects, brand: opts.client || focus?.name || opts.terms[0] || 'la marca', rec, recPrev,
     highlightsPos: [...pos].sort(byReact).slice(0, 5), highlightsNeg: [...neg].sort(byReact).slice(0, 5),
     questions: nonTeam.filter((c) => c.isQuestion && (teamOn ? c.needsTeam : !c.repliesCount)).slice(0, 10),
     summary: [], conclusions: [], recommendations: [],
@@ -235,6 +243,8 @@ function writeTexts(m: ReportModel) {
     const worst = [...A].filter((a) => a.verdict === 'debil').sort((a, b) => b.neg - a.neg)[0]
     S.push(`Por aspectos, se habla sobre todo de ${A.slice(0, 3).map((a) => a.short).join(', ')}${best ? `; lo mejor valorado es ${best.short}` : ''}${worst ? `${best ? ' y' : ';'} el principal punto débil, ${worst.short}` : ''}.`)
   }
+  const rc = m.rec
+  if (rc?.n) S.push(`Índice de recomendación: ${fmtIndex(rc.index)} (${rc.level!.label.toLowerCase()}), con ${countTxt(rc.n, 'comentario', 'comentarios')} de experiencia: ${fmtN(rc.pro)} promotores, ${fmtN(rc.pas)} pasivos y ${fmtN(rc.det)} detractores${m.recPrev?.n && m.recPrev.index != null && rc.index != null ? `; ${rc.index === m.recPrev.index ? 'igual que' : rc.index > m.recPrev.index ? `sube ${rc.index - m.recPrev.index} puntos frente a` : `baja ${m.recPrev.index - rc.index} puntos frente a`} ${m.prevName}` : ''}${rc.small ? ' (orientativo: pocos comentarios de experiencia)' : ''}.`)
   if (c.st.q) S.push(`Hay ${countTxt(c.st.q, 'pregunta', 'preguntas')}.`)
   m.summary = S
 
@@ -254,6 +264,10 @@ function writeTexts(m: ReportModel) {
   m.conclusions = C
 
   const R: string[] = []
+  // subir el índice de recomendación: recuperar a los detractores y pedir la recomendación a los promotores
+  if (rc?.toRecover.length && (rc.index ?? 0) < 20) R.push(`Recuperar a ${countTxt(rc.toRecover.length, 'detractor', 'detractores')} sin respuesta: contestar en público y resolver por privado${rc.whyDet[0] ? ` (lo que más se critica: ${rc.whyDet.map((x) => x.name).join(', ')})` : ''}.`)
+  if (rc?.toThank.length) R.push(`Agradecer a ${countTxt(rc.toThank.length, 'promotor', 'promotores')} sin respuesta y pedirles que recomienden ${m.brand} en la página: cada recomendación pública sube la confianza de quien compra por primera vez.`)
+  if (rc?.toRecover.length && (rc.index ?? 0) >= 20) R.push(`Recuperar a ${countTxt(rc.toRecover.length, 'detractor', 'detractores')} sin respuesta: contestar en público y resolver por privado.`)
   if (m.fans.length) R.push('Agradecer y reconocer a quienes más comentan a favor: son posibles embajadores de la marca.')
   A.filter((a) => a.verdict === 'debil').slice(0, 3).forEach((a) => R.push(`${a.name}: ${a.advice}`))
   const lc = (t: string) => t.charAt(0).toLowerCase() + t.slice(1)

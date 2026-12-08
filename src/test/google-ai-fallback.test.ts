@@ -10,10 +10,10 @@ const grab = (a: string, b: string) => { const i = src.indexOf(a); return src.sl
 type AiOut = { challenge: boolean; unavailable: boolean; answer: string; len: number; results: { title: string; url: string; snippet: string }[] }
 
 /** webSearch con Chrome simulado: `ai` decide qué devuelve el modo IA en cada consulta. */
-function harness(ai: (q: string) => AiOut | 'normal-only', store: Record<string, unknown> = {}) {
-  let url = ''
+function harness(ai: (q: string) => AiOut | 'normal-only', store: Record<string, unknown> = {}, net = () => true) {
+  let url = '', opened = 0
   const chrome = {
-    tabs: { create: async (o: { url: string }) => { url = o.url; return { id: 1 } }, update: async (_id: number, o: { url?: string }) => { if (o.url) url = o.url; return {} }, remove: async () => {}, get: async () => ({ windowId: 1 }) },
+    tabs: { create: async (o: { url: string }) => { opened++; url = o.url; return { id: 1 } }, update: async (_id: number, o: { url?: string }) => { if (o.url) { opened++; url = o.url } return {} }, remove: async () => {}, get: async () => ({ windowId: 1 }) },
     windows: { update: async () => {} },
     storage: { local: { get: async (k: string) => ({ [k]: store[k] }), set: async (o: Record<string, unknown>) => Object.assign(store, o) } },
     scripting: { executeScript: async (o: { func: { name: string } }) => {
@@ -22,12 +22,21 @@ function harness(ai: (q: string) => AiOut | 'normal-only', store: Record<string,
       return [{ result: { challenge: false, empty: false, results: Array.from({ length: 5 }, (_, i) => ({ title: `R${i}`, url: `https://normal${i}.com/`, snippet: '' })) } }]
     } },
   }
-  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', `const sleep = () => Promise.resolve();\nconst stopped = () => false;\nconst sleepStop = () => Promise.resolve();\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('function cleanHits', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null) as (job: unknown) => Promise<{ ok: boolean; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
-  return { webSearch, store }
+  const webSearch = new Function('chrome', 'progress', 'osNotify', 'appTabId', 'netOk', `const sleep = () => Promise.resolve();\nconst stopped = () => false;\nconst sleepStop = () => Promise.resolve();\nconst OFFLINE = 'Sin conexión a Internet';\nfunction readResults() {}\nfunction readAi() {}\n${grab('const aiState =', '/* Resultados de Bing')}\n${grab('function cleanHits', 'async function preview')}\nreturn webSearch`)(chrome, () => {}, () => {}, null, async () => net()) as (job: unknown) => Promise<{ ok: boolean; error?: string; results: { query: string; url: string; mode: string }[]; answers: Record<string, string>; ai: { state: string; reason: string; used: number; fallbacks: { q: string; reason: string }[] } }>
+  return { webSearch, store, opened: () => opened }
 }
 const answer = (n = 2): AiOut => ({ challenge: false, unavailable: false, answer: 'x'.repeat(400), len: 400, results: Array.from({ length: n }, (_, i) => ({ title: `F${i}`, url: `https://fuente${i}.com/`, snippet: 'contexto' })) })
 
 describe('Modo IA con respaldo a la búsqueda normal', () => {
+  it('sin conexión no se abren más pestañas: devuelve el fallo de conexión (la app espera a que vuelva)', async () => {
+    let n = 0
+    const h = harness(() => answer(), {}, () => ++n <= 1)
+    const r = await h.webSearch({ queries: ['a', 'b', 'c', 'd'], cacheDays: 0 })
+    expect(h.opened()).toBe(1)
+    expect(r.ok).toBe(false)
+    expect(r.error).toMatch(/Sin conexión/)
+    expect(r.results.length).toBe(5) // lo leído antes del corte se devuelve
+  })
   it('si responde, sus fuentes (modo «ai») y su respuesta; las demás consultas, normales', async () => {
     const { webSearch } = harness(() => answer())
     const r = await webSearch({ queries: [{ q: '¿Qué tiendas…?', mode: 'ai' }, 'kanasta24 facebook'], cacheDays: 0 })

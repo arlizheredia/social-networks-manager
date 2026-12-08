@@ -28,6 +28,12 @@ const trackJob = (sender, p) => {
 /* (al recargar, el puente de la página avisa con «pageLoad»: los cambios de sección de la app no cuentan) */
 const appGone = (id) => { if (jobTabs.has(id)) { jobTabs.delete(id); STOP = Date.now(); progress(''); } };
 chrome.tabs.onRemoved.addListener((id) => appGone(id));
+/* ¿Hay conexión a Internet? Sin ella no se abren pestañas: se devuelve el fallo de conexión y la app espera a que vuelva. */
+const netOk = async () => {
+  if (!navigator.onLine) return false;
+  try { await fetch('https://www.google.com/generate_204', {mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(8000)}); return true; } catch { return false; }
+};
+const OFFLINE = 'Sin conexión a Internet: no se abren más pestañas hasta que vuelva la conexión.';
 const sleepStop = async (ms, t0) => { const end = Date.now() + ms; while (Date.now() < end && !stopped(t0)) await sleep(Math.max(1, Math.min(500, end - Date.now()))); };
 
 let fbTabId = null, fbWinId = null, appTabId = null, busy = false, wins = [], ownTabs = [];
@@ -82,6 +88,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (msg.cmd === 'backupSave' || msg.cmd === 'backupList' || msg.cmd === 'backupGet') { ({backupSave, backupList, backupGet})[msg.cmd](msg.job || {}).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'aistatus') { aiState().then((st) => send({ok: true, ...st, state: st.offUntil > Date.now() ? 'off' : 'ok'}), () => send({ok: false})); return true; }
   if (msg.cmd === 'sites') { trackJob(sender, readSites(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
+  if (msg.cmd === 'reviews') { trackJob(sender, readReviews(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'site') { trackJob(sender, readSite(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'preview') { preview(msg.job && msg.job.url).then(send, () => send({ok: false})); return true; }
   if (msg.cmd === 'closeFb') { closeAll().then(() => send({ok: true})); return true; }
@@ -396,7 +403,7 @@ async function crawl(seeds, allowed, limit, label, render = true, force = false,
   let dynamic = 0;
   // la misma página en otro idioma (/en/shop… y /es/shop…) cuenta una sola vez
   const pkey = (u) => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + x.pathname.replace(/^\/(en|es|en_US|es_ES|fr|pt)(?=\/|$)/i, '').replace(/\/$/, '') + x.search; } catch { return u; } };
-  while (queue.length && pages.length < limit && !stopped(t0)) {
+  while (queue.length && pages.length < limit && !stopped(t0) && navigator.onLine !== false) {
     const url = queue.shift();
     if (seen.has(url) || seen.has(pkey(url))) continue;
     seen.add(pkey(url));
@@ -518,6 +525,7 @@ async function readSite(job) {
   if (!seeds.length) return {ok: false, error: 'Indica la dirección del sitio de tu marca (https://…)'};
   const origins = [...new Set(seeds.map((u) => new URL(u).origin + '/*'))];
   if (!(await askSitePermission(origins))) return {ok: false, step: 'perm', error: 'No se concedió permiso para leer el sitio.'};
+  if (!(await netOk())) return {ok: false, step: 'net', error: OFFLINE};
   const pages = await crawl(seeds, new Set(origins.map((o) => o.replace(/\/\*$/, ''))), 10);
   progress('');
   return pages.length ? {ok: true, pages} : {ok: false, error: 'No se pudo leer el sitio (¿está en línea?).'};
@@ -549,9 +557,10 @@ async function readSites(job) {
   const granted = await askSitePermission(origins);
   if (!granted) return {ok: false, step: 'perm', error: 'No se concedió permiso para leer los sitios encontrados.'};
   const out = [], t0 = Date.now();
-  let next = 0;
+  let next = 0, offline = false;
   const worker = async () => {
-    while (next < sites.length && !stopped(t0)) {
+    while (next < sites.length && !stopped(t0) && !offline) {
+      if (!(await netOk())) { offline = true; break; }
       const s = sites[next++];
       const allowed = new Set(s.urls.map((u) => new URL(u).origin));
       const pages = await crawl(s.urls, allowed, Math.max(1, Math.min(8, s.per || per)), s.key, s.key === 'brand' || s.render, s.force, s.wait, String((job && job.province) || ''));
@@ -566,7 +575,7 @@ async function readSites(job) {
   // pestañas a la vez: 3 (1 en modo ligero, para equipos de pocas prestaciones)
   await Promise.all(Array.from({length: Math.min(job && job.lite ? 1 : 3, sites.length)}, worker));
   progress('');
-  return {ok: true, sites: out};
+  return offline ? {ok: false, step: 'net', error: OFFLINE, sites: out} : {ok: true, sites: out};
 }
 
 /* ---------- Búsqueda en Google ----------
@@ -724,7 +733,7 @@ async function webSearch(job) {
   const parallel = 1;
   const [dMin, dMax] = Array.isArray(job && job.delay) ? job.delay.map((x) => Math.max(0, +x || 0)) : [8000, 15000];
   const engine = 'google';
-  const results = [], tabs = [], t0 = Date.now(); let blocked = false, next = 0, done = 0, shownOnce = false, slow = 1;
+  const results = [], tabs = [], t0 = Date.now(); let offline = false, blocked = false, next = 0, done = 0, shownOnce = false, slow = 1;
   const urlOf = (q, start, eng = engine) => eng === 'bing' ? 'https://www.bing.com/search?setlang=es&q=' + encodeURIComponent(q) + (start ? '&first=' + (start + 1) : '') : 'https://www.google.com/search?hl=es&q=' + encodeURIComponent(q) + (start ? '&start=' + start : '');
   const worker = async () => {
     let tab = null;
@@ -783,6 +792,7 @@ async function webSearch(job) {
     };
     try {
       while (next < queries.length && !blocked && !stopped(t0)) {
+        if (!(await netOk())) { offline = true; break; }
         const qi = next++, {q, start, mode} = queries[qi];
         let found = null, got = null, answer = '';
         // modo IA si toca y está disponible; si falla, la misma consulta en modo normal
@@ -826,8 +836,135 @@ async function webSearch(job) {
     await chrome.storage.local.set({searchCache: Object.fromEntries(keep)});
   } catch {}
   const outAll = cleanHits([...cachedResults, ...results]);
+  if (offline) return {ok: false, step: 'net', blocked: false, results: outAll, engine, error: OFFLINE, answers, questions};
   return {ok: outAll.length > 0 || !blocked, blocked, results: outAll, engine, cached: all.length - queries.length, error: blocked ? 'El buscador pidió una verificación que no se completó.' : '', answers, questions,
     ai: {state: ai.offUntil > Date.now() ? 'off' : 'ok', reason: ai.reason || '', offUntil: ai.offUntil || 0, used: aiUsed, fallbacks}, ...(sample ? {sample} : {})};
+}
+
+/* ---------- Opiniones (reseñas) de una página de Facebook ----------
+ * Se abren en una ventana aparte (detrás de la del usuario, con su sesión), se baja hasta que no cargan más y se lee
+ * cada reseña: quién, si recomienda o no la página, su texto, fecha, reacciones y las respuestas visibles. Facebook no
+ * da ids estables en la página: el enlace de cada reseña (si lo hay) o su autor y texto la identifican. */
+/* (en la página) Baja un paso, abre los «Ver más» de los textos y cuenta las reseñas cargadas. */
+function fbReviewsStep() {
+  const tops = [...document.querySelectorAll('[role="article"]')].filter((a) => !a.parentElement || !a.parentElement.closest('[role="article"]'));
+  const RX = /(^|\n)[^\n]{1,160}?\s(no\s+)?recomienda\b|(^|\n)[^\n]{1,160}?\s(recommends|doesn['’]t recommend|does not recommend)\b/i;
+  const revs = tops.filter((a) => RX.test(a.innerText || ''));
+  let clicked = 0;
+  for (const a of revs) for (const b of a.querySelectorAll('[role="button"]')) {
+    if (b.closest('[role="article"]') !== a) continue;
+    if (/^(ver más|see more)$/i.test((b.innerText || '').trim()) && clicked < 30) { try { b.click(); clicked++; } catch {} }
+  }
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const body = document.body ? document.body.innerText || '' : '';
+  const login = /\/login|checkpoint/.test(location.href) || (!!document.querySelector('form[action*="login"], input[name="pass"]') && !revs.length);
+  const none = /no tiene (ninguna )?(opini|recomendaci|reseñ)|no (hay|tiene) (opiniones|recomendaciones|reseñas)|(isn['’]t receiving|hasn['’]t received any|no) (reviews|recommendations)/i.test(body);
+  return {n: revs.length, tops: tops.length, clicked, login, none, h: document.documentElement.scrollHeight};
+}
+/* (en la página) Lee las reseñas cargadas. */
+function fbReviewsRead() {
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const H1 = /^(.{1,120}?)\s+(no\s+)?recomienda(?:\s+a)?\s+(.{1,120}?)\.?$/i, H2 = /^(.{1,120}?)\s+(recommends|doesn['’]t recommend|does not recommend)\s+(.{1,120}?)\.?$/i;
+  const head = (t) => { let m = t.match(H1); if (m) return {author: m[1], rec: !m[2], page: m[3]}; m = t.match(H2); if (m) return {author: m[1], rec: !/n['’]t|not/i.test(m[2]), page: m[3]}; return null; };
+  const FOOT = /^(me gusta|comentar|compartir|responder|like|comment|share|reply|enviar|send|seguir|follow|público|public|·|ver traducción|see translation|calificar esta traducción|todas las reacciones:?|all reactions:?|\d+([.,]\d+)?\s*(mil|k)?|\d+ (comentarios?|comments?|veces compartido|shares?))$/i;
+  const num = (v) => { const m = String(v || '').match(/([\d.,]+)\s*(mil|k)?/i); if (!m) return 0; const x = parseFloat(m[1].replace(/\.(?=\d{3})/g, '').replace(',', '.')); return Math.round(m[2] ? x * 1000 : x) || 0; };
+  const linkOf = (h) => { try { const u = new URL(h, location.href); if (u.pathname === '/profile.php') return u.origin + '/profile.php?id=' + (u.searchParams.get('id') || ''); return u.origin + u.pathname.replace(/\/$/, ''); } catch { return ''; } };
+  const tops = [...document.querySelectorAll('[role="article"]')].filter((a) => !a.parentElement || !a.parentElement.closest('[role="article"]'));
+  const out = []; let pageName = '';
+  for (const a of tops) {
+    const nested = [...a.querySelectorAll('[role="article"]')];
+    const skip = new Set(nested.flatMap((x) => (x.innerText || '').split('\n').map(clean)));
+    const lines = (a.innerText || '').split('\n').map(clean).filter(Boolean);
+    // encabezado «Ana López recomienda Kanasta24.» (en un título, en una línea o partido en varias)
+    let h = null, hi = -1;
+    for (const el of a.querySelectorAll('h2, h3, h4, strong')) { if (el.closest('[role="article"]') !== a) continue; h = head(clean(el.innerText)); if (h) break; }
+    for (let i = 0; i < Math.min(lines.length, 10); i++) { const x = head(lines[i]) || head(lines.slice(i, i + 3).join(' ')); if (x) { h = h || x; hi = i; break; } }
+    if (!h) continue;
+    if (!pageName) pageName = clean(h.page);
+    const author = clean(h.author).replace(/^[^\p{L}\p{N}@]+/u, '');
+    let authorUrl = '';
+    for (const l of a.querySelectorAll('a[href]')) { if (l.closest('[role="article"]') !== a) continue; if (clean(l.innerText) === author) { authorUrl = linkOf(l.href); break; } }
+    // enlace y fecha de la reseña
+    let permalink = '', dateText = '';
+    for (const l of a.querySelectorAll('a[href]')) {
+      if (l.closest('[role="article"]') !== a) continue;
+      if (/\/(posts|permalink|reviews?|story\.php)\b|story_fbid|\/p\//.test(l.href) && !/\/reviews\/?$/.test(l.href.split('?')[0])) {
+        permalink = l.href.split('&__')[0].split('?__')[0];
+        const t = clean(l.getAttribute('aria-label') || l.innerText);
+        if (t && t.length <= 60) dateText = t;
+        break;
+      }
+    }
+    // texto: el mensaje de la reseña o, si no, las líneas tras el encabezado (sin la fecha, botones ni comentarios)
+    const msg = a.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
+    let text = msg && msg.closest('[role="article"]') === a ? (msg.innerText || '').trim() : '';
+    if (!text) {
+      const body = [];
+      for (const l of lines.slice(hi + 1)) {
+        if (skip.has(l)) break;
+        if (/^(me gusta|like|comentar|comment|todas las reacciones|all reactions)/i.test(l)) break;
+        if (FOOT.test(l) || l === dateText || head(l)) continue;
+        body.push(l);
+      }
+      text = body.join('\n');
+    }
+    if (!dateText && hi >= 0 && lines[hi + 1] && lines[hi + 1].length <= 40 && !FOOT.test(lines[hi + 1])) { dateText = lines[hi + 1]; text = text.replace(dateText, '').trim(); }
+    const flat = lines.filter((l) => !skip.has(l)).join('\n');
+    const reactions = num((flat.match(/(?:todas las reacciones|all reactions):?\s*\n?\s*([\d.,]+\s*(?:mil|k)?)/i) || [])[1]);
+    const comments = num((flat.match(/([\d.,]+)\s+(?:comentarios?|comments?)\b/i) || [])[1]);
+    // respuestas visibles (la de la página, si la hay)
+    const replies = [];
+    for (const n of nested) {
+      const lab = clean(n.getAttribute('aria-label'));
+      const m = lab.match(/^(?:comentario|respuesta|comment|reply)\s+(?:de|by|from)\s+(.+?)(?:\s+hace\s.*|\s+\d.*)?$/i);
+      const nl = (n.innerText || '').split('\n').map(clean).filter(Boolean);
+      const who = m ? m[1] : nl[0] || '';
+      const t = nl.filter((l, i) => !(i === 0 && l === who) && !FOOT.test(l) && !/^(hace|\d+\s*(min|h|d|sem|a)\b)/i.test(l)).join('\n');
+      if (who && t) replies.push({author: who, text: t.slice(0, 3000)});
+    }
+    out.push({author, authorUrl, recommends: h.rec, text: text.slice(0, 5000), dateText, permalink, reactions, comments, replies: replies.slice(0, 20)});
+  }
+  const sample = out.length ? [] : tops.slice(0, 3).map((a) => (a.innerText || '').slice(0, 400));
+  return {pageName, reviews: out, sample, url: location.href, title: document.title};
+}
+async function readReviews(job) {
+  const url = String((job && job.url) || '');
+  if (!/^https:\/\/([a-z]+\.)?facebook\.com\//i.test(url)) return {ok: false, error: 'Enlace no admitido: indica la pestaña Opiniones de una página de Facebook.'};
+  if (!(await netOk())) return {ok: false, step: 'net', error: OFFLINE};
+  const t0 = Date.now(), max = Math.max(20, Math.min(3000, +(job && job.max) || 1500));
+  let prev = null, win = null;
+  try { prev = await chrome.windows.getLastFocused(); } catch {}
+  try {
+    // ventana aparte con ancho de escritorio (en una estrecha, Facebook muestra la versión móvil), detrás de la del usuario
+    win = await chrome.windows.create({url: url.replace(/^https:\/\/(m|web|mbasic)\./, 'https://www.'), type: 'normal', focused: false, width: 1280, height: 900});
+    const tabId = win.tabs[0].id;
+    if (prev && prev.id !== win.id) chrome.windows.update(prev.id, {focused: true}).catch(() => {});
+    for (let i = 0; i < 60; i++) { const t = await chrome.tabs.get(tabId); if (t.status === 'complete') break; await sleep(500); }
+    await sleepStop(2500, t0);
+    let last = -1, same = 0, st = null;
+    for (let round = 0; round < 500 && !stopped(t0); round++) {
+      const [r] = await chrome.scripting.executeScript({target: {tabId}, func: fbReviewsStep});
+      st = r && r.result;
+      if (!st) break;
+      if (st.login) return {ok: false, step: 'login', error: 'Inicia sesión en Facebook en este navegador y vuelve a intentarlo.'};
+      progress(`Leyendo las opiniones de la página: ${st.n} reseña${st.n === 1 ? '' : 's'}…`);
+      if (st.n >= max) break;
+      // sin reseñas nuevas en varias vueltas seguidas: ya están todas
+      if (st.n === last) { if (++same >= (st.n ? 6 : 4)) break; } else { same = 0; last = st.n; }
+      if (!navigator.onLine) return {ok: false, step: 'net', error: OFFLINE};
+      await sleepStop(1500 + Math.random() * 1000, t0);
+    }
+    if (stopped(t0)) return {ok: false, step: 'stopped', error: 'Detenido por el usuario'};
+    const [r] = await chrome.scripting.executeScript({target: {tabId}, func: fbReviewsRead});
+    const res = (r && r.result) || {reviews: []};
+    return {ok: true, ...res, reviews: (res.reviews || []).slice(0, max), none: !!(st && st.none)};
+  } catch (e) {
+    if (!(await netOk())) return {ok: false, step: 'net', error: OFFLINE};
+    return {ok: false, error: 'No se pudieron leer las opiniones: ' + String((e && e.message) || e)};
+  } finally {
+    progress('');
+    if (win) chrome.windows.remove(win.id).catch(() => {});
+  }
 }
 
 async function preview(url) {

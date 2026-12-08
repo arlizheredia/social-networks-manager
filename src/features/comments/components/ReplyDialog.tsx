@@ -5,7 +5,8 @@ import { copyText } from '@/lib/util'
 import { publisherCommand, useExtension } from '@/features/extension/bridge'
 import { usePublisher } from '@/features/publisher/store'
 import { normName } from '../db'
-import { addReply, fillTemplate, quickReplies, markAnswered, suggestScore, useExplore } from '../explore'
+import { addReply, fillTemplate, quickReplies, markAnswered, replyBrand, suggestScore, useExplore } from '../explore'
+import { goalReplies, type RecGoal } from '../recommend'
 import { setPrefs, usePrefs } from '../prefs'
 import type { Comment } from '../types'
 
@@ -40,7 +41,7 @@ export function TeamDialog({ open, onClose }: { open: boolean; onClose: () => vo
 }
 
 /** Responder comentarios uno a uno: catálogo, sugerencias según el comentario, copiar y abrir, marcar como respondido. */
-export function ReplyDialog({ queue, start, onClose }: { queue: Comment[]; start: number; onClose: () => void }) {
+export function ReplyDialog({ queue, start, onClose, goal }: { queue: Comment[]; start: number; onClose: () => void; /** para subir el índice de recomendación: las respuestas sugeridas van a ese fin */ goal?: RecGoal }) {
   const prefs = usePrefs()
   const [i, setI] = useState(start)
   const [text, setText] = useState('')
@@ -54,9 +55,10 @@ export function ReplyDialog({ queue, start, onClose }: { queue: Comment[]; start
   const win = usePublisher((x) => x.settings.autoWin)
   const c = queue[i]
   const opts = c ? [...prefs.replies].filter((r) => !q || normName(r.title + ' ' + r.text).includes(normName(q))).sort((a, b) => suggestScore(b, c) - suggestScore(a, c)) : []
-  const quick = c ? quickReplies(c) : []
+  const sugg = (x: Comment) => (goal ? goalReplies(x, goal, replyBrand()) : quickReplies(x))
+  const quick = c ? sugg(c) : []
   // al pasar a otro comentario: la primera respuesta sugerida (con los datos de ese comentario)
-  const startReply = useEffectEvent(() => { if (c) { setSel(null); setText(quickReplies(c)[0] || '') } })
+  const startReply = useEffectEvent(() => { if (c) { setSel(null); setText(sugg(c)[0] || '') } })
   useEffect(() => { startReply() }, [c?.id])
   if (!c) return null
   const final = () => { let t = text.trim(); if (c.platform !== 'facebook' && mention) { const u = '@' + c.authorName.replace(/^@/, ''); if (!t.startsWith(u)) t = u + ' ' + t } return t }

@@ -8,6 +8,14 @@ const jobs = new Map();           // jobId -> { tabId, port, timer, done }
 let workWindowId = null;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// ¿Hay conexión con la red social? Sin Internet no se abre ninguna ventana ni pestaña (la app espera a que vuelva).
+async function online(url) {
+  if (!navigator.onLine) return false;
+  try { await fetch(new URL(url).origin + '/favicon.ico', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(8000) }); return true; } catch (e) { return false; }
+}
+const NET_MSG = 'Sin conexión a Internet: no se abre la publicación hasta que vuelva la conexión.';
+// la página de error de Chrome (sin conexión, DNS…) en lugar de la publicación
+const NET_PAGE = /error page|chrome-error|ERR_[A-Z_]+|net::/i;
 const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
 
 // ---- Actualización automática del extractor ----
@@ -159,6 +167,7 @@ function setupAuto(id) {
 
 async function startJob(port, { jobId, url, options = {} }) {
   if (!jobId || !ALLOWED.test(url || '')) return port.postMessage({ type: 'error', jobId, error: 'Enlace no admitido. Solo Facebook, Instagram o TikTok.' });
+  if (!(await online(url))) return port.postMessage({ type: 'error', jobId, error: NET_MSG });
   const job = { port, tabId: null, done: false };
   jobs.set(jobId, job); keepAwake();
   try {
@@ -188,7 +197,10 @@ async function startJob(port, { jobId, url, options = {} }) {
     send(job, { type: 'progress', jobId, phase: 'extracting' });
     job.timer = setTimeout(() => stopJob(jobId, 'timeout'), (options.maxMinutes || 20) * 60000);
   } catch (e) {
-    finishJob(jobId, { type: 'error', jobId, error: e.message || String(e) }, options.keepOpen);
+    // sin conexión (o la página de error de Chrome): se cierra la pestaña y se avisa como fallo de conexión
+    const msg = e.message || String(e);
+    if (NET_PAGE.test(msg) || !(await online(url))) return finishJob(jobId, { type: 'error', jobId, error: NET_MSG }, false);
+    finishJob(jobId, { type: 'error', jobId, error: msg }, options.keepOpen);
   }
 }
 

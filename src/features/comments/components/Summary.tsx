@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react'
-import { Card, Chip, Icon } from '@/components/ui'
+import { Button, Card, Chip, Icon } from '@/components/ui'
 import { ColumnChart, DataTable, DivergingChart, Legend, RankBars, SegmentedBar, ViewToggle } from '@/components/charts/Charts'
 import { fmtNum } from '@/lib/util'
-import { activity, computeStats } from '../analysis'
+import { activity, computeStats, detectRivals } from '../analysis'
 import { PLATFORMS } from '../text'
+import { refreshTeam } from '../explore'
+import { fmtIndex, recommendIndex, type RecGoal } from '../recommend'
+import { useCompetition } from '@/features/competition/store'
 import { ImpactSection } from './ImpactSection'
+import { ReplyDialog } from './ReplyDialog'
 import type { Comment, Platform } from '../types'
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0)
@@ -108,6 +112,8 @@ export function Summary({ list, platform, onSearch }: { list: Comment[]; platfor
         )}
       </div>
 
+      <RecommendCard list={list} onSearch={onSearch} />
+
       {/* Primero los positivos y luego los negativos de mayor impacto, con quién más comenta de cada tipo */}
       <ImpactSection list={list} sent="positivo" onPerson={(n) => onSearch('@' + n)} />
       <ImpactSection list={list} sent="negativo" onPerson={(n) => onSearch('@' + n)} />
@@ -154,5 +160,90 @@ export function Summary({ list, platform, onSearch }: { list: Comment[]; platfor
         </Card>
       )}
     </div>
+  )
+}
+
+const TONE = { good: 'bg-success-container text-success', warn: 'bg-warn-container text-warn', bad: 'bg-error-container text-error' } as const
+
+/**
+ * Índice de recomendación (promotores − detractores) de los comentarios de experiencia, por red y por mes, y lo que se
+ * puede hacer para subirlo: agradecer y pedir la recomendación, recuperar a los detractores y preguntar a los pasivos.
+ */
+function RecommendCard({ list, onSearch }: { list: Comment[]; onSearch: (q: string) => void }) {
+  const ignored = useCompetition((s) => s.ignored)
+  const r = useMemo(() => recommendIndex(list, new Set(detectRivals(list, ignored || []).flatMap((x) => x.ids))), [list, ignored])
+  const [reply, setReply] = useState<{ queue: Comment[]; goal: RecGoal } | null>(null)
+  const P = (x: number) => pct(x, r.n)
+  const sub = 'Las reseñas de la pestaña Opiniones (si la sigues en Seguimiento) y los comentarios que cuentan una experiencia de compra o recomiendan la marca. Índice = % de promotores − % de detractores (de −100 a +100); orientativo, a partir de lo escrito.'
+  if (!r.n) return (
+    <Card>
+      <h3 className="text-base text-text">Índice de recomendación</h3>
+      <p className="mt-1 text-sm text-text-2">Aún no hay comentarios que cuenten una experiencia de compra (entregas, pedidos, recomendaciones). {sub}</p>
+    </Card>
+  )
+  const acts: { goal: RecGoal; list: Comment[]; icon: string; label: string; hint: string }[] = [
+    { goal: 'recomendar', list: r.toThank, icon: 'volunteer_activism', label: 'Agradecer y pedir la recomendación', hint: 'Promotores sin respuesta: que recomienden la marca en la página' },
+    { goal: 'recuperar', list: r.toRecover, icon: 'healing', label: 'Recuperar detractores', hint: 'Contestar en público y resolver por privado' },
+    { goal: 'mejorar', list: r.toAsk, icon: 'lightbulb', label: 'Preguntar qué mejorar', hint: 'Pasivos sin respuesta' },
+  ]
+  return (
+    <ChartCard title="Índice de recomendación" sub={sub}
+      table={r.trend.length ? { head: ['Mes', 'Comentarios de experiencia', 'Promotores', 'Pasivos', 'Detractores', 'Índice'], rows: r.trend.map((x) => [x.label, x.n, x.pro, x.pas, x.det, fmtIndex(x.index)]) } : undefined}>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div>
+          <div className="flex flex-wrap items-end gap-3">
+            <span className="font-display text-[44px] leading-[48px] text-text">{fmtIndex(r.index)}</span>
+            {r.level && <span className={`mb-2 rounded-md px-2 py-0.5 text-xs font-medium ${TONE[r.level.tone]}`}>{r.level.label}</span>}
+          </div>
+          <p className="mb-3 text-sm text-text-2">
+            De {fmtNum(r.n)} {r.n === 1 ? 'comentario' : 'comentarios'} de experiencia: {fmtNum(r.pro)} promotores ({P(r.pro)} %), {fmtNum(r.pas)} pasivos y {fmtNum(r.det)} detractores ({P(r.det)} %).
+            {r.small && <span className="text-warn"> Pocos datos: el índice es orientativo.</span>}
+          </p>
+          <SegmentedBar parts={[
+            { label: 'Promotores', value: r.pro, color: 'var(--viz-pos)', ink: 'var(--viz-on-fill)' },
+            { label: 'Pasivos', value: r.pas, color: 'var(--viz-neu)', ink: 'var(--viz-on-neu)' },
+            { label: 'Detractores', value: r.det, color: 'var(--viz-neg)', ink: 'var(--viz-on-fill)' },
+          ]} />
+          <div className="mt-2"><Legend items={[{ label: `Promotores · ${fmtNum(r.pro)}`, color: 'var(--viz-pos)' }, { label: `Pasivos · ${fmtNum(r.pas)}`, color: 'var(--viz-neu)' }, { label: `Detractores · ${fmtNum(r.det)}`, color: 'var(--viz-neg)' }]} /></div>
+          {r.bySource.reviews && (
+            <p className="mt-3 text-xs text-text-2">
+              Reseñas de la pestaña Opiniones: <b className="font-medium text-text">{fmtIndex(r.bySource.reviews.index)}</b> ({fmtNum(r.bySource.reviews.n)}: {fmtNum(r.bySource.reviews.pro)} recomiendan, {fmtNum(r.bySource.reviews.det)} no)
+              {r.bySource.comments && <> · Comentarios: <b className="font-medium text-text">{fmtIndex(r.bySource.comments.index)}</b> ({fmtNum(r.bySource.comments.n)})</>}
+            </p>
+          )}
+          {r.byNet.length > 1 && (
+            <div className="mt-3 flex flex-wrap gap-2 text-xs">
+              {r.byNet.map((x) => <span key={x.platform} className="rounded-md bg-surface-2 px-2 py-1">{PLATFORMS[x.platform]?.name || x.platform}: <b className="font-medium text-text">{fmtIndex(x.index)}</b> <span className="text-text-2">({fmtNum(x.n)})</span></span>)}
+            </div>
+          )}
+          {(r.whyPro.length > 0 || r.whyDet.length > 0) && (
+            <p className="mt-3 text-sm text-text-2">
+              {r.whyPro.length > 0 && <>Lo que hace recomendar: <b className="font-medium text-text">{r.whyPro.map((x) => x.name).join(', ')}</b>. </>}
+              {r.whyDet.length > 0 && <>Lo que más critican los detractores: <b className="font-medium text-text">{r.whyDet.map((x) => x.name).join(', ')}</b>.</>}
+            </p>
+          )}
+        </div>
+        <div>
+          {r.trend.length > 0 && <>
+            <p className="mb-1 text-xs text-text-2">Por mes: promotores hacia arriba y detractores hacia abajo.</p>
+            <DivergingChart data={r.trend.map((x) => ({ label: x.label, pos: x.pro, neg: x.det, neu: x.pas }))} />
+            <p className="mt-1 text-xs text-text-2">Índice por mes: {r.trend.map((x) => `${x.label} ${fmtIndex(x.index)}`).join(' · ')}</p>
+          </>}
+          <h4 className="mt-3 mb-2 text-sm font-medium text-text">Para subirlo</h4>
+          <div className="flex flex-col gap-2">
+            {acts.map((a) => (
+              <Button key={a.goal} size="sm" variant={a.goal === 'recuperar' && a.list.length ? 'filled' : 'tonal'} icon={a.icon} disabled={!a.list.length} title={a.hint} className="justify-start"
+                onClick={() => setReply({ queue: a.list, goal: a.goal })}>{a.label} ({fmtNum(a.list.length)})</Button>
+            ))}
+          </div>
+          {r.ambassadors.length > 0 && (
+            <p className="mt-3 text-xs text-text-2">Posibles embajadores (recomiendan más de una vez):{' '}
+              {r.ambassadors.map((a, i) => <span key={a.name}>{i ? ', ' : ''}<button type="button" className="text-primary underline" onClick={() => onSearch('@' + a.name)}>{a.name}</button> ({a.n})</span>)}
+            </p>
+          )}
+        </div>
+      </div>
+      {reply && <ReplyDialog queue={reply.queue} start={0} goal={reply.goal} onClose={() => { setReply(null); refreshTeam() }} />}
+    </ChartCard>
   )
 }

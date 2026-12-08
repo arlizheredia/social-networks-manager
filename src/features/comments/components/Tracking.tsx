@@ -102,7 +102,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
       <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" />
       {many == null ? (
         <div className="flex flex-wrap gap-2">
-          <div className="min-w-[min(100%,15rem)] flex-[2]"><Input icon="link" placeholder="Pega el enlace de una publicación" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={async (e) => { if (e.key === 'Enter' && url.trim()) { if (await addPosts([url], name)) { setUrl(''); setName('') } } }} /></div>
+          <div className="min-w-[min(100%,15rem)] flex-[2]"><Input icon="link" placeholder="Enlace de una publicación o de la pestaña Opiniones de la página" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={async (e) => { if (e.key === 'Enter' && url.trim()) { if (await addPosts([url], name)) { setUrl(''); setName('') } } }} /></div>
           <div className="min-w-[min(100%,10rem)] flex-1"><Input placeholder="Nombre (recomendado)" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></div>
           <Button icon="add" disabled={!url.trim()} onClick={async () => { if (await addPosts([url], name)) { setUrl(''); setName('') } }}>Añadir</Button>
           <Button variant="text" onClick={() => setMany('')}>Añadir varias</Button>

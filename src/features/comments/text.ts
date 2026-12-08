@@ -22,7 +22,7 @@ export function canonUrl(u: string) {
     const x = new URL(/^https?:/i.test(u) ? u : 'https://' + u.trim())
     x.hash = ''
     x.hostname = x.hostname.replace(/^(m|mbasic|web|business)\./, 'www.')
-    const keep = ['story_fbid', 'id', 'v', 'fbid', 'set']
+    const keep = ['story_fbid', 'id', 'v', 'fbid', 'set', 'sk']
     ;[...x.searchParams.keys()].forEach((k) => { if (!keep.includes(k)) x.searchParams.delete(k) })
     return x.toString().replace(/\/$/, '')
   } catch { return String(u).trim() }

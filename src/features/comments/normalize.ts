@@ -189,6 +189,8 @@ export function finalize(raw: RawComment[], meta: Meta): Comment[] {
     c.isQuestion = /[?¿]/.test(c.text)
     c.urls = c.text.match(/https?:\/\/\S+/g) || []
     const s = sentiment(c.text); c.sentiment = s.label; c.sentimentScore = s.score
+    // reseña sin texto que se incline: manda si recomienda o no la página
+    if (c.review && c.review.recommends != null && s.label === 'neutral') { c.sentiment = c.review.recommends ? 'positivo' : 'negativo'; c.sentimentScore = c.review.recommends ? 1 : -1.5 }
     c.createdTs = c.createdAt ? Date.parse(c.createdAt) : NaN
     c.dateText = c.dateText ?? ''
     c.dateApprox = !!c.dateApprox
