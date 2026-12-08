@@ -6,7 +6,7 @@ import { reopening } from '@/lib/idbStore'
 import { norm } from './text'
 import type { Meta, Platform, RawComment } from './types'
 
-export interface Post { id: string; url: string; platform: Platform; name: string; title: string; author: string; addedAt: string; method: 'auto' | 'api' | 'extension'; notes: string; /** Quitada de la lista pero usada en algún seguimiento: se conserva (su enlace y nombre) sin mostrarse en la lista. */ hidden?: boolean }
+export interface Post { id: string; url: string; platform: Platform; name: string; title: string; author: string; addedAt: string; /** Fecha de publicación (de la red, al extraerla). */ publishedAt?: string; /** Fecha del comentario más antiguo guardado (si no se sabe la de publicación). */ firstCommentAt?: string; method: 'auto' | 'api' | 'extension'; notes: string; /** Quitada de la lista pero usada en algún seguimiento: se conserva (su enlace y nombre) sin mostrarse en la lista. */ hidden?: boolean }
 export type ItemStatus = 'pending' | 'running' | 'done' | 'error' | 'skipped'
 export interface TrackItem {
   status: ItemStatus; count: number; total?: number | null; saved?: number; phase?: '' | 'opening' | 'extracting' | 'retry'; error?: string; method?: string
@@ -20,6 +20,8 @@ export interface TrackItem {
   mode?: 'full' | 'catch' | 'inc'
   /** quedan comentarios antiguos por extraer (se alcanzó el cupo de esta extracción) */
   more?: boolean
+  /** ya no se sigue por antigüedad: días que tiene la publicación y el límite de Ajustes */
+  aged?: { days: number; max: number }
 }
 export interface Tracking {
   id: string; createdAt: string; status: 'draft' | 'running' | 'paused' | 'done'; name: string; date: string; postIds: string[]

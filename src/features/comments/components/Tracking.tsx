@@ -8,12 +8,17 @@ import { copyText } from '@/lib/util'
 import { useExtension } from '@/features/extension/bridge'
 import { ExtensionDialog } from '@/features/extension/ExtensionDialog'
 import { postLabel, type Post, type Tracking as T } from '../db'
-import { setPrefs, usePrefs } from '../prefs'
+import { maxAgeDays, setPrefs, usePrefs } from '../prefs'
+
+/** Días que le quedan a una publicación antes de dejar de seguirse (null si no se sabe su fecha o no tiene límite). */
+const daysLeft = (p: Post | undefined) => { if (!p || isReviewsUrl(p.url)) return null; const a = postAgeDays(p, []); return a == null ? null : maxAgeDays() - a }
+const dTxt = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`
 import { platName } from '../text'
 import {
   addPosts, countTxt, exportPosts, importPosts, parsePostsFile, deletePosts, deleteTracking, finishTracking, LOGIN_URL, missingAuth, refreshSessions, retryItem, retryNow, runTracking,
-  saveTracking, skipItem, stopTracking, trackProgress, trackWhen, updatePost, useTR, unarchiveTracking, setTrackBg, closeTrackWin,
+  saveTracking, skipItem, stopTracking, trackProgress, trackWhen, updatePost, useTR, unarchiveTracking, setTrackBg, closeTrackWin, postAgeDays,
 } from '../tracking'
+import { isReviewsUrl } from '../reviews'
 import { openTrackingComments } from './open'
 
 const PDOT: Record<string, string> = { facebook: 'bg-fb', instagram: 'bg-ig', tiktok: 'bg-tt' }
@@ -141,7 +146,8 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
               <div key={p.id} data-row-id={p.id} className="flex items-center gap-3 border-b border-outline-2 px-3 py-2 last:border-0">
                 <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={sel.has(p.id)} onChange={(e) => { const s = new Set(sel); e.target.checked ? s.add(p.id) : s.delete(p.id); setSel(s) }} />
                 <i className={cn('size-2.5 shrink-0 rounded-full', PDOT[p.platform])} title={platName(p.platform)} />
-                <div className="min-w-0 flex-1"><div className="truncate">{postLabel(p)}</div><div className="truncate text-xs text-text-2">{platName(p.platform)}{p.author ? ' · ' + p.author : ''} · <a href={p.url} target="_blank" rel="noopener">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div></div>
+                <div className="min-w-0 flex-1"><div className="truncate">{postLabel(p)}</div><div className="truncate text-xs text-text-2">{platName(p.platform)}{p.author ? ' · ' + p.author : ''} · <a href={p.url} target="_blank" rel="noopener">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div>
+                  {(() => { const l = daysLeft(p); return l == null || l > 5 ? null : <div className="text-xs text-warn">{l < 0 ? `Tiene más de ${dTxt(maxAgeDays())}: ya no se sigue en los seguimientos (sus comentarios se conservan)` : l === 0 ? 'Hoy es su último día de seguimiento' : `Deja de seguirse en ${dTxt(l)} (límite: ${dTxt(maxAgeDays())})`}</div> })()}</div>
                 <IconButton size="sm" icon="edit" label="Renombrar" onClick={() => { const n = prompt('Nombre para identificarla:', p.name || postLabel(p)); if (n != null) updatePost({ ...p, name: n.trim().slice(0, 120) }) }} />
               </div>
             ))}
@@ -183,6 +189,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
   return (
     <>
           {t.halt && <Banner tone="err" className="mb-3"><b>Se detuvo la extracción</b> en «{t.halt.post}»: {t.halt.error}</Banner>}
+          {(() => { const n = t.postIds.filter((id) => t.items[id]?.aged).length; return n ? <Banner tone="warn" icon="history" className="mb-3"><b>{countTxt(n, 'publicación ya no se sigue', 'publicaciones ya no se siguen')}</b> porque {n === 1 ? 'tiene' : 'tienen'} más de {dTxt(maxAgeDays())} desde que se {n === 1 ? 'publicó' : 'publicaron'}: ya no se extraen sus comentarios nuevos, pero los guardados se conservan y siguen en los informes. El límite se cambia en Ajustes › Comentarios.</Banner> : null })()}
           <div className="mb-3 flex flex-wrap gap-2">
             {isRun ? <Button variant="danger" icon="stop" onClick={() => stopTracking(t.id)}>Detener</Button>
               : <Button icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
@@ -198,11 +205,13 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
               if (!it) return null
               const st = it.status === 'running' ? (it.phase === 'retry' && it.retry ? (it.retry.max ? `Reintento ${it.retry.attempt} de ${it.retry.max} en ${it.retry.left} s` : `Reintento ${it.retry.attempt} en ${it.retry.left} s · sigue sola cuando vuelva la conexión`) + (it.retry.offline ? ' (sin conexión)' : '') : it.phase === 'opening' ? 'Abriendo la publicación…' : `Extrayendo… ${it.count || 0}${it.total ? ' de ' + it.total : ''} comentarios`)
                 : it.status === 'done' ? `${countTxt(it.count || 0, 'comentario', 'comentarios')}${it.total && (it.count || 0) < it.total ? ` de ${it.total.toLocaleString('es')} según la red` : ''}${it.newCount != null ? ` · ${it.newCount ? '+' + countTxt(it.newCount, 'nuevo', 'nuevos') : 'sin nuevos'}` : ''}${it.mode === 'full' ? ' · primera extracción' : it.mode === 'catch' ? ' · continuó con los que faltaban' : ''}${it.more && it.total ? ` · quedan ~${countTxt(Math.max(0, it.total - (it.count || 0)), 'comentario', 'comentarios')}: pulsa Continuar` : ''}${it.limitReached ? ' · límite alcanzado' : ''}${it.partial ? ' · parcial' : ''}`
-                : it.status === 'error' ? `Error: ${it.error}` : it.status === 'skipped' ? 'Omitida' : it.partial ? `Parcial: ${countTxt(it.count || 0, 'comentario', 'comentarios')}` : 'Pendiente'
+                : it.status === 'error' ? `Error: ${it.error}` : it.status === 'skipped' ? (it.aged ? `Ya no se sigue: publicada hace ${dTxt(it.aged.days)} (el límite es ${dTxt(it.aged.max)}; Ajustes › Comentarios). Sus comentarios guardados se conservan.` : 'Omitida') : it.partial ? `Parcial: ${countTxt(it.count || 0, 'comentario', 'comentarios')}` : 'Pendiente'
               return (
                 <div key={id} className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-text/4">
-                  <Icon name={{ pending: 'schedule', running: 'progress_activity', done: 'check_circle', error: 'error', skipped: 'block' }[it.status]} className={cn('!text-[20px]', it.status === 'done' ? 'text-success' : it.status === 'error' ? 'text-error' : 'text-text-2', it.status === 'running' && 'animate-spin')} />
-                  <div className="min-w-0 flex-1"><div className="truncate text-sm">{p ? postLabel(p) : id}</div><div className={cn('text-xs', it.status === 'error' ? 'text-error' : 'text-text-2')}>{st}{it.note && it.status === 'running' ? ` · ${it.note}` : ''}</div></div>
+                  <Icon name={it.aged ? 'history' : { pending: 'schedule', running: 'progress_activity', done: 'check_circle', error: 'error', skipped: 'block' }[it.status]} className={cn('!text-[20px]', it.aged ? 'text-warn' : it.status === 'done' ? 'text-success' : it.status === 'error' ? 'text-error' : 'text-text-2', it.status === 'running' && 'animate-spin')} />
+                  <div className="min-w-0 flex-1"><div className="truncate text-sm">{p ? postLabel(p) : id}</div><div className={cn('text-xs', it.status === 'error' ? 'text-error' : it.aged ? 'text-warn' : 'text-text-2')}>{st}{it.note && it.status === 'running' ? ` · ${it.note}` : ''}
+                    {/* aviso previo: le quedan pocos días de seguimiento */}
+                    {it.status === 'done' && (() => { const l = daysLeft(p); return l != null && l >= 0 && l <= 5 ? <span className="text-warn">{l === 0 ? ' · hoy es su último día de seguimiento' : ` · deja de seguirse en ${dTxt(l)}`}</span> : null })()}</div></div>
                   {it.status === 'running' && it.phase === 'retry' && <Button size="sm" variant="text" onClick={() => retryNow(t.id)}>Reintentar ahora</Button>}
                   {!isRun && (it.status === 'error' || it.status === 'done') && <IconButton size="sm" icon="refresh" label="Reintentar" onClick={() => retryItem(t, id)} />}
                   {!isRun && (it.status === 'error' || it.status === 'pending') && <IconButton size="sm" icon="skip_next" label="Omitir" onClick={() => skipItem(t, id)} />}

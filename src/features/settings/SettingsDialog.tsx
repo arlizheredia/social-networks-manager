@@ -6,7 +6,7 @@ import { AIPanel } from '@/features/ai/AIDialog'
 import { ExtensionPanel } from '@/features/extension/ExtensionDialog'
 import { SAFE, clamp, setLock, updateSettings, usePublisher } from '@/features/publisher/store'
 import { hhmm } from '@/features/publisher/logic'
-import { setPrefs, usePrefs } from '@/features/comments/prefs'
+import { DEF_AGE_DAYS, MIN_AGE_DAYS, setPrefs, usePrefs } from '@/features/comments/prefs'
 import { exportBackup, importBackup, wipeAll } from './backup'
 import { listExtBackups, restoreExtBackup, storageStatus, BACKUP_EXT_VERSION, type ExtBackupMeta } from './snapshots'
 import { chooseFolder, folderStatus, folderSupported, forgetFolder, listSnapshots, regrantFolder, restoreSnapshot, takeSnapshot, type SnapshotMeta } from './snapshots'
@@ -265,6 +265,9 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
               <Row title="Dejar abiertas las pestañas al terminar"><Toggle label="Dejar abiertas las pestañas al terminar" checked={prefs.extract.keep} onChange={(v) => setPrefs({ extract: { ...prefs.extract, keep: v } })} /></Row>
               <Row title="Tiempo máximo por publicación (min)"><Num value={prefs.extract.maxMin} min={2} max={180} onChange={(v) => setPrefs({ extract: { ...prefs.extract, maxMin: v } })} /></Row>
               <Row title="Pausa entre publicaciones (s)"><Num value={prefs.extract.gap} min={0} max={120} onChange={(v) => setPrefs({ extract: { ...prefs.extract, gap: v } })} /></Row>
+              <Row title="Dejar de seguir publicaciones de más de (días)" sub={`Dentro de un seguimiento, las publicaciones más antiguas ya no se extraen (sus comentarios guardados se conservan). Por defecto ${DEF_AGE_DAYS}; mínimo ${MIN_AGE_DAYS}.`}>
+                <Num value={prefs.extract.maxAgeDays ?? DEF_AGE_DAYS} min={MIN_AGE_DAYS} max={365} onChange={(v) => setPrefs({ extract: { ...prefs.extract, maxAgeDays: Math.min(365, Math.max(MIN_AGE_DAYS, Math.round(v) || DEF_AGE_DAYS)) } })} />
+              </Row>
               <Row title="Reintentos ante fallos"><Num value={prefs.extract.retries} min={1} max={10} onChange={(v) => setPrefs({ extract: { ...prefs.extract, retries: v } })} /></Row>
             </>
           )}

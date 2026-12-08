@@ -15,8 +15,8 @@ import { extractorSend, onExtractorMessage, onPublisherProgress, publisherComman
 import { isReviewsUrl, reviewsToParsed, REVIEWS_VERSION, versionAtLeast, type RawReview } from './reviews'
 import { DB, postLabel, resKey, todayISO, uid, type Post, type TrackItem, type Tracking } from './db'
 import { fromExtractor, parseCSV } from './normalize'
-import { getPrefs } from './prefs'
-import { canonUrl, detectPlatform, normL, platName } from './text'
+import { getPrefs, maxAgeDays } from './prefs'
+import { canonUrl, detectPlatform, normL, parseFbDate, platName } from './text'
 import type { Parsed, Platform, RawComment } from './types'
 
 export interface Sessions { facebook: boolean; instagram: boolean; tiktok: boolean; known: boolean }
@@ -126,6 +126,17 @@ export async function addPosts(urls: string[], name = '') {
   toast(parts.join(' · ') || 'No había enlaces')
   return added
 }
+/**
+ * Días desde que se publicó: la fecha de publicación si se conoce o, si no, la del comentario más antiguo guardado
+ * (la publicación es al menos así de antigua). null si no se sabe (p. ej. antes de la primera extracción).
+ */
+export function postAgeDays(p: Pick<Post, 'publishedAt' | 'firstCommentAt'>, comments: RawComment[], now = Date.now()): number | null {
+  let ts = p.publishedAt ? Date.parse(p.publishedAt) : NaN
+  if (isNaN(ts) && p.firstCommentAt) ts = Date.parse(p.firstCommentAt)
+  if (isNaN(ts)) for (const c of comments) { const x = Date.parse(String(c.createdAt || '')); if (!isNaN(x) && (isNaN(ts) || x < ts)) ts = x }
+  return isNaN(ts) ? null : Math.max(0, Math.floor((now - ts) / 864e5))
+}
+
 /** Publicación con ese enlace (la crea si no existe, o la vuelve a mostrar si estaba quitada), sin avisos. */
 export async function ensurePost(u: string, name = '') {
   const url = canonUrl(u), plat = detectPlatform(url)
@@ -464,6 +475,12 @@ async function storeResult(t: Tracking, p: Post, parsed: Parsed, method: string,
   let ch = false
   if (meta.title && !p.title) { p.title = String(meta.title).replace(/\s+/g, ' ').slice(0, 140); ch = true }
   if (meta.postAuthor && !p.author) { p.author = meta.postAuthor; ch = true }
+  // fecha de publicación (para dejar de seguir las publicaciones antiguas)
+  const pub = meta.postDate ? parseFbDate(meta.postDate, meta.extractedAt || new Date().toISOString()) : null
+  if (pub && pub !== p.publishedAt && !isNaN(Date.parse(pub))) { p.publishedAt = pub; ch = true }
+  // (y, si no la da la red, la del comentario más antiguo: la publicación es al menos así de antigua)
+  const first = comments.reduce<number>((m, c) => { const x = Date.parse(String(c.createdAt || '')); return !isNaN(x) && (isNaN(m) || x < m) ? x : m }, NaN)
+  if (!isNaN(first) && (!p.firstCommentAt || first < Date.parse(p.firstCommentAt))) { p.firstCommentAt = new Date(first).toISOString(); ch = true }
   if (ch) await updatePost(p)
   return fresh
 }
@@ -604,10 +621,19 @@ export async function runTracking(tid: string, o: { /** en segundo plano (lectur
     // plan: todos la primera vez; después, solo los nuevos (a partir del índice de la publicación)
     const pc = await DB.pc(p.id).catch(() => ({ comments: [] as RawComment[], cursor: undefined }))
     const knownKeys = new Set(pc.comments.map(resKey))
+    // publicación antigua (más días que los de Ajustes): deja de seguirse; sus comentarios guardados se conservan
+    const age = isReviewsUrl(p.url) ? null : postAgeDays(p, pc.comments), maxAge = maxAgeDays()
+    if (age != null && age > maxAge) {
+      Object.assign(it, { status: 'skipped', phase: '', error: '', aged: { days: age, max: maxAge }, note: `Publicada hace ${age} días: ya no se sigue (más de ${maxAge} días; se cambia en Ajustes › Comentarios). Sus comentarios guardados se conservan.` })
+      delete it.retry
+      await putTracking(t)
+      continue
+    }
     const policy = t.fbLimit ?? 1500
     let plan = planFor(p, { known: knownKeys.size, total: pc.cursor?.total }, policy)
     // las opiniones se leen siempre enteras (no hay orden por recientes ni ampliación)
     if (isReviewsUrl(p.url)) plan = { mode: plan.mode, fb: null, quota: 0 }
+    delete it.aged
     const cupo = plan.quota ? ` · hasta ${plan.quota.toLocaleString('es')} en esta extracción` : ''
     Object.assign(it, { status: 'running', count: 0, total: null, phase: '', error: '', method: 'extension', mode: plan.mode, startedAt: new Date().toISOString(),
       note: plan.mode === 'full' ? `Primera vez: se extraen todos los comentarios${cupo}` : plan.mode === 'catch' ? `Continúa con los que faltan (ya hay ${knownKeys.size.toLocaleString('es')})${cupo}` : `Solo los nuevos (ya hay ${knownKeys.size.toLocaleString('es')})${cupo}` })
@@ -721,6 +747,8 @@ export async function runTracking(tid: string, o: { /** en segundo plano (lectur
     const newComments = touched.reduce((a, id) => a + (t.items[id].newCount || 0), 0)
     t.rounds = [...(t.rounds || []), { at: new Date().toISOString(), posts: touched.length, newComments }].slice(-200)
   }
+  const agedN = t.postIds.filter((id) => t.items[id]?.aged).length
+  if (agedN) toast(`${countTxt(agedN, 'publicación ya no se sigue', 'publicaciones ya no se siguen')} en «${t.name}» porque ${agedN === 1 ? 'tiene' : 'tienen'} más de ${maxAgeDays()} días (Ajustes › Comentarios); sus comentarios se conservan.`, 'history')
   if (RUN.halt) { t.status = 'paused'; t.halt = { ...RUN.halt, at: new Date().toISOString() }; toast(`Extracción detenida: «${RUN.halt.post}» falló. Revisa la conexión o la sesión y pulsa Continuar.`) }
   else if (RUN.stopReq || left) { t.status = 'paused'; toast(pr.comments ? `Seguimiento en pausa: ${countTxt(pr.comments, 'comentario guardado', 'comentarios guardados')}. Pulsa Continuar cuando quieras.` : `Seguimiento en pausa: ${pr.done} de ${pr.n} publicaciones`) }
   else if (pr.errors) { t.status = 'paused'; toast(countTxt(pr.errors, 'publicación no se pudo extraer', 'publicaciones no se pudieron extraer') + ': reinténtalas o finaliza el seguimiento') }

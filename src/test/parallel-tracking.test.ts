@@ -64,4 +64,25 @@ describe('Seguimientos en paralelo', () => {
     expect(s.tracks.every((t) => t.status === 'done')).toBe(true)
     expect(s.tracks.find((t) => t.id === 'A')!.items.p1).toMatchObject({ count: 2, newCount: 2, mode: 'full' })
   })
+
+  it('las publicaciones de más días que los del ajuste no se extraen (las nuevas sí)', async () => {
+    const { useTR, runTracking } = await import('@/features/comments/tracking')
+    const ago = (d: number) => new Date(Date.now() - d * 864e5).toISOString()
+    const post = (id: string, publishedAt?: string) => ({ id, url: 'https://www.facebook.com/x/posts/' + id, platform: 'facebook' as const, name: id, title: '', author: '', addedAt: '', method: 'extension' as const, notes: '', ...(publishedAt ? { publishedAt } : {}) })
+    // la antigua por su fecha; la otra antigua por sus comentarios guardados; la nueva y la que aún no se conoce, sí
+    pcs.set('o2', { postId: 'o2', comments: [{ id: 'c1', authorName: 'X', text: 'viejo', createdAt: ago(50) }], updatedAt: '' })
+    useTR.setState({ posts: [post('o1', ago(40)), post('o2'), post('n1', ago(5)), post('u1')], tracks: [{ id: 'C', name: 'C', createdAt: '2026-11-27T10:00:00Z', status: 'draft', date: '2026-11-27', postIds: ['o1', 'o2', 'n1', 'u1'], items: {}, fbOrder: 'all', fbLimit: 1500 }], loaded: true })
+    order.length = 0
+    await runTracking('C')
+    expect(order.map((u) => u.split('/').pop()).sort()).toEqual(['n1', 'u1'])
+    const it2 = useTR.getState().tracks[0].items
+    expect(it2.o1).toMatchObject({ status: 'skipped' })
+    expect(it2.o1.note).toMatch(/Publicada hace 40 días: ya no se sigue/)
+    expect(it2.o2.status).toBe('skipped')
+    expect(it2.o1.aged).toEqual({ days: 40, max: 30 })
+    expect(it2.n1.aged).toBeUndefined()
+    // la que aún no tenía fecha queda con la de su comentario más antiguo (para avisar antes de que deje de seguirse)
+    expect(useTR.getState().posts.find((p) => p.id === 'u1')?.firstCommentAt ?? null).toBeNull()
+    expect(useTR.getState().tracks[0].status).toBe('done')
+  })
 })
