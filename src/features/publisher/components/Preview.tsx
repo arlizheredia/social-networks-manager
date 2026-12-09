@@ -23,7 +23,8 @@ function useLinkCard(url: string | undefined) {
     setCard({ url, data: null, loading: true })
     // espera a que se termine de escribir la URL
     const t = setTimeout(async () => {
-      const r = await publisherCommand('preview', { url }, 30000)
+      // la lectura profunda abre la publicación en una pestaña y puede tardar: se le da margen suficiente
+      const r = await publisherCommand('preview', { url }, 75000)
       if (!alive) return
       const data: LinkCard | null = r.ok ? { title: String(r.title || '').slice(0, 200), description: String(r.description || '').slice(0, 300), image: okImage(r.image) ? r.image : null } : null
       if (data) try { sessionStorage.setItem(CACHE + url, JSON.stringify(data)) } catch { /* sin espacio */ }
@@ -68,7 +69,7 @@ export function Preview() {
             <div className="line-clamp-2 text-sm font-medium">{card?.data?.title || `${r.kind} de Facebook`}</div>
             {card?.data?.description && <div className="line-clamp-2 text-xs text-text-2">{card.data.description}</div>}
             {!ext && !card && <div className="mt-1 text-xs text-text-3">Instala la extensión para ver la imagen de la publicación.</div>}
-            {ext && card && !card.loading && !card.data && <div className="mt-1 text-xs text-text-3">No se pudo leer la publicación (¿sesión de Facebook iniciada?).</div>}
+            {ext && card && !card.loading && !card.data && <div className="mt-1 text-xs text-text-3">No se pudo leer la publicación. Comprueba que has iniciado sesión en Facebook y que la extensión está actualizada.</div>}
           </div>
         </div>
       ) : null}

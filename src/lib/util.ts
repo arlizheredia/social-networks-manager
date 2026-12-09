@@ -71,6 +71,21 @@ export function fmtRelative(t: number) {
   return rtf.format(Math.round(s / 86400), 'day')
 }
 
+/** «Hace 5d», «Hace 3h», «Hace 20min»: cuánto hace algo, en compacto. */
+export function fmtAgo(t: number, now = Date.now()) {
+  const s = Math.max(0, Math.floor((now - t) / 1000))
+  if (s < 60) return 'Hace un momento'
+  const m = Math.floor(s / 60)
+  if (m < 60) return `Hace ${m}min`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `Hace ${h}h`
+  const d = Math.floor(h / 24)
+  if (d < 7) return `Hace ${d}d`
+  if (d < 30) return `Hace ${Math.floor(d / 7)}sem`
+  if (d < 365) return `Hace ${Math.floor(d / 30)}mes`
+  return `Hace ${Math.floor(d / 365)}a`
+}
+
 export const fmtDuration = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60

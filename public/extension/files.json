@@ -1,5 +1,5 @@
 {
-  "version": "2.7.11",
+  "version": "2.7.19",
   "files": [
     {
       "name": "background.js",
@@ -27,7 +27,7 @@
     },
     {
       "name": "fb.js",
-      "sha256": "61fff4bcc99ad9361723543cf30cd7701d163f036491d72a74ab62ab0142c9af"
+      "sha256": "f96ffb45cf17f84c063cf036e81ea21f3359cb4384e3d6b6f0d2a997ec196784"
     },
     {
       "name": "icon.svg",
@@ -47,7 +47,7 @@
     },
     {
       "name": "manifest.json",
-      "sha256": "37d64a1e72c0e09682c91ce9f3acaf5dda80323328e4170ab3c1acffa925707b"
+      "sha256": "44748602442453069129f7b3a74acf0618859a62bba39406698a0b77aae35e26"
     },
     {
       "name": "permiso.html",
@@ -59,7 +59,7 @@
     },
     {
       "name": "publisher.js",
-      "sha256": "69f6f80652e1a98043837e27556ca7be57bd1cf843ce554bbdb6ffeac30c7daf"
+      "sha256": "f999229ca208a02ffbc9c8a5798690f7cbc26a8d1df1aec32ffa5ae4837636e7"
     },
     {
       "name": "update.html",

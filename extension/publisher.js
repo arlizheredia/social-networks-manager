@@ -91,6 +91,7 @@ chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (msg.cmd === 'reviews') { trackJob(sender, readReviews(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'site') { trackJob(sender, readSite(msg.job)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'preview') { preview(msg.job && msg.job.url).then(send, () => send({ok: false})); return true; }
+  if (msg.cmd === 'postinfo') { postinfo(msg.job && msg.job.url, !!(msg.job && msg.job.deep), !(msg.job && msg.job.image === false)).then(send, e => send({ok: false, error: String((e && e.message) || e)})); return true; }
   if (msg.cmd === 'closeFb') { closeAll().then(() => send({ok: true})); return true; }
   if (msg.cmd === 'status') { checkStatus(!!(msg.job && msg.job.details)).then(send); return true; }
   if (msg.cmd === 'focusApp') { if (appTabId != null) chrome.tabs.update(appTabId, {active: true}).catch(() => {}); send({ok: true}); return; }
@@ -112,6 +113,24 @@ async function imgData(u, max) {
   const type = (ir.headers.get('content-type') || 'image/jpeg').split(';')[0];
   const buf = await ir.arrayBuffer();
   return /^image\/(jpeg|png|webp|gif)$/.test(type) && buf.byteLength < max ? `data:${type};base64,${b64(buf)}` : null;
+}
+/* Imagen de la publicación reducida y guardada como datos: así se puede mostrar en la vista previa aunque la red no
+ * permita cargarla desde la app (máximo ~400 KB: suficiente para la vista previa, que es pequeña). */
+async function shrinkImage(u, max = 400000) {
+  if (!u || /^data:/.test(u)) return u || '';
+  try {
+    const r = await fetch(u, {credentials: 'omit'});
+    const blob = await r.blob();
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+    const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    let out = await c.convertToBlob({type: 'image/jpeg', quality: 0.72});
+    if (out.size > max) out = await c.convertToBlob({type: 'image/jpeg', quality: 0.45});
+    const buf = await out.arrayBuffer();
+    return `data:${out.type};base64,${b64(buf)}`;
+  } catch { return u; }
 }
 const meta = (html, k) => {
   const m = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]+content=["']([^"']*)["']`, 'i')) ||
@@ -968,38 +987,429 @@ async function readReviews(job) {
 }
 
 async function preview(url) {
-  if (typeof url !== 'string' || !/^https:\/\/(www\.facebook\.com|fb\.watch)\//.test(url)) return {ok: false};
-  const r = await fetch(url, {credentials: 'include', cache: 'no-store'});
-  const html = (await r.text()).slice(0, 3e6);
-  const title = meta(html, 'og:title') || ent((html.match(/<title[^>]*>([^<]{1,300})<\/title>/i) || [])[1] || '');
-  const description = meta(html, 'og:description');
-  let image = null, t2 = '';
-  const og = meta(html, 'og:image');
-  if (og) { try { image = await imgData(og, 1500000); } catch {} }
-  if (!image) {
-    /* Plan B: abrir la publicación en una pestaña en segundo plano y leer la imagen ya cargada */
-    const got = await readInTab(url);
-    if (got && got.image) { try { image = await imgData(got.image, 1500000); } catch {} }
-    if (got && got.title) t2 = got.title;
+  if (typeof url !== 'string' || !/^https:\/\/(www\.|m\.)?((facebook|fb)\.com|fb\.watch)\//.test(url)) return {ok: false};
+  // primero la lectura rápida del HTML y, si falta el título o la imagen (Facebook suele esconderlos), la profunda
+  let got = await postinfo(url, false);
+  if (!got.ok || !got.title || !got.image) got = await postinfo(url, true);
+  const title = String(got.title || '').slice(0, 200);
+  const description = String(got.description || '').slice(0, 300);
+  let image = null;
+  // (postinfo devuelve la imagen ya como datos; para otros casos se convierte a datos)
+  if (got.image) {
+    image = /^data:/.test(got.image) ? got.image : await imgData(got.image, 1500000);
   }
-  const clean = t => t.replace(/\s*[|\-–]\s*Facebook\s*$/i, '').trim();
-  return {ok: !!(title || t2 || image), title: clean(title || t2).slice(0, 200), description: description.slice(0, 300), image};
+  return {ok: !!(title || image), title, description, image, error: got.error};
 }
-async function readInTab(url) {
-  let tab;
-  try {
-    tab = await chrome.tabs.create({url, active: false});
-    await new Promise(res => {
-      const t = setTimeout(() => { chrome.tabs.onUpdated.removeListener(l); res(); }, 25000);
-      const l = (id, info) => { if (id === tab.id && info.status === 'complete') { clearTimeout(t); chrome.tabs.onUpdated.removeListener(l); res(); } };
-      chrome.tabs.onUpdated.addListener(l);
-    });
-    for (let i = 0; i < 16; i++) {
-      try { const r = await chrome.tabs.sendMessage(tab.id, {cmd: 'meta'}); if (r && (r.image || i > 10)) return r; } catch {}
-      await sleep(700);
+/* Datos de una publicación (texto, autor, fecha e imagen) para la lista de publicaciones y su vista previa.
+ * Primero se leen del HTML (og: y los datos que incrusta la red); con «deep», si faltan, se abre la publicación
+ * en una pestaña en segundo plano y se leen del contenido ya pintado (como la vista previa de Publicar). */
+const POSTINFO_HOST = /^https:\/\/(www\.|m\.|mbasic\.)?((facebook|fb)\.com|fb\.watch|fb\.me|instagram\.com|tiktok\.com)\//i;
+const postPlat = (url) => /instagram\.com/i.test(url) ? 'instagram' : /tiktok\.com/i.test(url) ? 'tiktok' : 'facebook';
+const cleanTitle = (t) => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s*[|\-–]\s*Facebook\s*$/i, '').trim();
+/* Identificadores de la publicación en su enlace (pfbid, número, código de Instagram o de TikTok): los datos incrustados
+ * en la página traen también los de otras publicaciones (sugeridas, el muro, otros reels), así que solo se toma lo que
+ * está junto a uno de estos identificadores. */
+function postIdsOf(...urls) {
+  const out = new Set();
+  for (const u of urls) {
+    const s = String(u || '');
+    for (const m of s.matchAll(/pfbid\w{20,}/g)) out.add(m[0]);
+    for (const m of s.matchAll(/(?:\/(?:posts|permalink|videos|reel|reels|photos\/[^/?#]+)\/(?:[^/?#\d][^/?#]*\/)?|[?&](?:story_fbid|fbid|v)=)(\d{6,})/g)) out.add(m[1]);
+    for (const m of s.matchAll(/instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/([\w-]{5,})/g)) out.add(m[1]);
+    for (const m of s.matchAll(/tiktok\.com\/@[^/]+\/(?:video|photo)\/(\d{8,})/g)) out.add(m[1]);
+  }
+  return [...out];
+}
+/** ¿Están en el mismo objeto de datos? (entre los dos no se cierra el objeto en el que empieza el primero) */
+function sameObj(t, a, b) {
+  let d = 0;
+  for (let i = a; i < b; i++) { const c = t.charCodeAt(i); if (c === 123) d++; else if (c === 125 && --d < 0) return false; }
+  return true;
+}
+/** El dato que más cerca está de un identificador de la publicación y dentro de sus mismos datos (no de otra). */
+function nearIds(html, ids, re, span = 4000) {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+  let best = null, bestD = Infinity;
+  for (const id of ids) {
+    let i = html.indexOf(id), n = 0;
+    while (i >= 0 && n++ < 80) {
+      const a = Math.max(0, i - span), seg = html.slice(a, i + span);
+      for (const m of seg.matchAll(g)) {
+        const p = a + m.index, d = Math.abs(p - i);
+        if (d < bestD && (p < i ? sameObj(html, p, i) : sameObj(html, i, p))) { bestD = d; best = m; }
+      }
+      i = html.indexOf(id, i + id.length);
     }
-    return null;
-  } catch { return null; } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
+  }
+  return best;
+}
+function jsonDate(html, res, ids) {
+  if (!ids || !ids.length) return 0;   // sin identificador no se sabe de qué publicación es la fecha
+  for (const re of res) {
+    const m = nearIds(html, ids, re);
+    if (!m) continue;
+    let n = +m[1];
+    if (n < 1e12) n *= 1000;
+    if (n >= 1072915200000 && n < Date.now() + 864e5) return n;   // desde 2004 (no antes de estas redes)
+  }
+  return 0;
+}
+/* «img» = false: sin imagen (la lista de Comentarios no la muestra): no se abre la publicación ni se captura el vídeo solo por ella. */
+async function postinfo(url, deep, img = true) {
+  if (typeof url !== 'string' || !POSTINFO_HOST.test(url)) return {ok: false, error: 'Enlace no admitido'};
+  const plat = postPlat(url);
+  let title = '', description = '', image = '', author = '', date = '', login = false, ids = [];
+  try {
+    const r = await fetch(url, {credentials: 'include', cache: 'no-store'});
+    // (con «deep» se sigue igualmente: una pestaña normal sí carga la publicación aunque la petición reciba el muro)
+    if (/\/login|checkpoint/i.test(r.url)) { login = true; throw 0; }
+    const html = (await r.text()).slice(0, 8e6);
+    // (también el identificador numérico de og:url y del enlace canónico: los datos incrustados usan ese)
+    const canon = (html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) || [])[1] || '';
+    ids = postIdsOf(url, r.url, ent(meta(html, 'og:url')), ent(canon));
+    title = cleanTitle(meta(html, 'og:title'));
+    description = meta(html, 'og:description') || meta(html, 'description');
+    image = meta(html, 'og:image');
+    date = meta(html, 'article:published_time') || '';
+    const ts = jsonDate(html, [
+      /\\?"creation_time\\?"\s*:\s*(\d{9,13})/, /\\?"creation_timestamp\\?"\s*:\s*(\d{9,13})/,
+      /\\?"publish_time\\?"\s*:\s*(\d{9,13})/, /\\?"publish_timestamp\\?"\s*:\s*(\d{9,13})/,
+      /\\?"created_time\\?"\s*:\s*(\d{9,13})/, /\\?"taken_at_timestamp\\?"\s*:\s*(\d{9,13})/,
+      /\\?"taken_at\\?"\s*:\s*(\d{9,13})/, /\\?"createTime\\?"\s*:\s*"?(\d{9,13})"?/,
+      /\\?"create_time\\?"\s*:\s*"?(\d{9,13})"?/,
+      /data-utime=["'](\d{9,13})["']/i
+    ], ids);
+    if (!date && ts) date = new Date(ts).toISOString();
+    // (la fecha de modificación es menos fiable que la de creación: solo si no hay otra)
+    if (!date) date = meta(html, 'article:modified_time') || meta(html, 'og:updated_time') || '';
+    // datos estructurados (JSON-LD) de la publicación
+    if (!date) {
+      const dp = html.match(/"datePublished"\s*:\s*"([^"]+)"/) || html.match(/"uploadDate"\s*:\s*"([^"]+)"/);
+      if (dp) date = ent(dp[1]);
+    }
+    if (plat === 'instagram') {
+      const m = url.match(/instagram\.com\/([^/?#]+)/i);
+      if (m && !/^(p|reel|reels|tv|explore|stories)$/i.test(m[1])) author = decodeURIComponent(m[1]);
+      if (!author) { const m2 = title.match(/^(.*?)\s+(?:on Instagram|en Instagram)/i); if (m2) author = m2[1]; }
+    } else if (plat === 'tiktok') {
+      const m = url.match(/tiktok\.com\/@([^/?#]+)/i);
+      if (m) author = decodeURIComponent(m[1]);
+    } else {
+      const m = nearIds(html, ids, /"(?:owning_profile|owner)"\s*:\s*\{[^{}]*?"name"\s*:\s*"([^"]{1,120})"/) || nearIds(html, ids, /"page_actor_name"\s*:\s*"([^"]{1,120})"/);
+      if (m) author = ent(m[1]);
+    }
+    // (el muro de inicio de sesión no es la publicación: no se guardan su título, su texto ni el logotipo)
+    if (!login && (/^facebook$/i.test(title) || /iniciar sesi[oó]n|log into facebook/i.test(description))) {
+      login = true; title = ''; description = ''; image = ''; author = ''; date = '';
+    }
+  } catch {}
+  if (deep && (login || !author || !date || !description || (img && !image))) {
+    const got = await readPostTab(url, plat, img);
+    if (got) {
+      author = author || got.author || '';
+      date = date || got.date || '';
+      // la descripción que pinta la página manda cuando la del HTML falta o es solo un resumen
+      // (solo si es la misma descripción completa: un texto distinto puede ser de otra publicación de la página)
+      if (got.text && (!description || got.text.includes(description.replace(/(\.\.\.|…)\s*$/, '').slice(0, 40)))) description = got.text;
+      title = title || got.title || '';
+      image = image || got.image || '';
+    }
+  }
+  // si lo que se abrió también era el muro, no se toma por publicación
+  if (login) {
+    if (/^facebook$/i.test(title) || /iniciar sesi[oó]n|log into facebook/i.test(description)) { title = ''; description = ''; image = ''; }
+    if (!title && !description && !author && !date) image = '';
+  }
+  if (!title && !description && !author && !date && !image) return {ok: false, step: login ? 'login' : 'empty', error: login ? 'Inicia sesión en la red en este navegador.' : 'No se pudieron leer los datos de la publicación.'};
+  // la imagen se guarda ya reducida como datos: así siempre se puede ver en la vista previa
+  image = img ? await shrinkImage(image, 400000) : '';
+  return {ok: true, platform: plat,
+    title: String(title || '').slice(0, 200), description: String(description || '').replace(/\s+/g, ' ').trim().slice(0, 1200),
+    image: String(image || ''), author: String(author || '').replace(/\s+/g, ' ').trim().slice(0, 120), date: String(date || '')};
+}
+async function readPostTab(url, plat, img = true) {
+  let tab, win = null, prev = null;
+  try {
+    /* Con imagen (vista previa de Publicar), en una ventana aparte detrás de la del usuario: en una pestaña en segundo
+       plano Chrome no carga los vídeos (no habría fotograma que capturar en los reels) ni se le puede hacer una captura.
+       Sin imagen (lista de Comentarios) basta una pestaña en segundo plano. */
+    if (img) {
+      try { prev = await chrome.windows.getLastFocused(); } catch { /* sin ventana anterior */ }
+      try {
+        win = await chrome.windows.create({url, type: 'normal', focused: false, width: 1100, height: 900});
+        tab = win.tabs[0];
+        wins = [...new Set([...wins, win.id])];
+        if (prev && prev.id !== win.id) chrome.windows.update(prev.id, {focused: true}).catch(() => {});
+      } catch { win = null; }
+    }
+    if (!tab) tab = await chrome.tabs.create({url, active: false});
+    // espera a que termine de cargar (consultando su estado: si ya estaba cargada, el aviso no llega)
+    for (let i = 0; i < 50; i++) {
+      try { const t = await chrome.tabs.get(tab.id); if (t.status === 'complete') break; } catch { return null; }
+      await sleep(300);
+    }
+    // la publicación se pinta por partes: se reintenta hasta que traiga lo que falta (texto o imagen),
+    // guardando siempre la lectura más completa (la fecha puede aparecer antes que la descripción)
+    let best = null;
+    const score = x => [x.author, x.date, x.text, img && x.image].filter(Boolean).length;
+    for (let i = 0; i < 7; i++) {
+      await sleep(i ? 1200 : 1400);
+      const r = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: readPostDom, args: [plat, img]});
+      const cur = (r && r[0] && r[0].result) || null;
+      if (cur) {
+        if (!best || score(cur) > score(best) || (!best.shot && cur.shot && score(cur) === score(best))) best = cur;
+        if (score(cur) >= (img ? 4 : 3) || (img && score(cur) >= 3 && i >= 3)) break;   // ya trae lo esencial: no se espera más
+      }
+    }
+    // vídeo sin fotograma copiable: captura de pantalla de la ventana, recortada a la zona del vídeo
+    if (img && best && !best.image && best.shot && win) {
+      try { best.image = await shotCrop(win.id, best.shot); } catch { /* sin captura */ }
+    }
+    if (best) delete best.shot;
+    return best;
+  } catch { return null; } finally {
+    if (win) { chrome.windows.remove(win.id).catch(() => {}); wins = wins.filter(x => x !== win.id); }
+    else if (tab) chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+/** Captura de la ventana recortada al rectángulo indicado (en píxeles CSS de la página), como imagen JPEG en datos. */
+async function shotCrop(winId, r) {
+  const url = await chrome.tabs.captureVisibleTab(winId, {format: 'jpeg', quality: 85});
+  const bmp = await createImageBitmap(await (await fetch(url)).blob());
+  const k = bmp.width / (r.vw || bmp.width);        // escala real de la captura (pantallas de alta densidad)
+  const sx = Math.max(0, Math.round(r.x * k)), sy = Math.max(0, Math.round(r.y * k));
+  const sw = Math.min(bmp.width - sx, Math.round(r.w * k)), sh = Math.min(bmp.height - sy, Math.round(r.h * k));
+  if (sw < 40 || sh < 40) return '';
+  const scale = Math.min(1, 800 / Math.max(sw, sh));
+  const c = new OffscreenCanvas(Math.round(sw * scale), Math.round(sh * scale));
+  c.getContext('2d').drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const out = await c.convertToBlob({type: 'image/jpeg', quality: 0.75});
+  return `data:image/jpeg;base64,${b64(await out.arrayBuffer())}`;
+}
+/* Se ejecuta dentro de la publicación abierta: autor, fecha, texto e imagen ya pintados. */
+async function readPostDom(plat, img = true) {
+  if (/\/login|checkpoint/i.test(location.pathname)) return null;
+  const txt = el => ((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim();
+  const m = k => { const e = document.querySelector(`meta[property="${k}"],meta[name="${k}"]`); return e ? (e.getAttribute('content') || '') : ''; };
+  // ¿el texto parece una fecha? («Hace 5 días», «5 de diciembre a las 10:30», «5 dic 2025», «2025-12-05»…)
+  const m1 = /\b\d{1,2}\s*(de\s+)?(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic|jan|apr|aug|dec)[a-z]*\.?\b/i;
+  const m2 = /\b(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic|jan|apr|aug|dec)[a-z]*\.?\s+\d{1,2}\b/i;
+  const rel = /\b(hace|ayer|hoy|just now|yesterday|today)\b/i;
+  const iso = /\b\d{4}-\d{2}-\d{2}([t ]\d{2}:\d{2})?/i;
+  const num = /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/;
+  const unit = /^\s*\d{1,3}\s*(s|m|h|d|sem|mes|año|min|hr|w|y)\.?\s*$/i;
+  const isDate = s => { const v = String(s || '').trim(); return !!v && v.length < 120 && (m1.test(v) || m2.test(v) || rel.test(v) || iso.test(v) || num.test(v) || unit.test(v)); };
+  const dateOf = v => { const t = +v; if (!t) return ''; return new Date(t * (String(v).length <= 10 ? 1000 : 1)).toISOString(); };
+  /* La página trae también otras publicaciones (reels siguientes, sugeridas, comentarios): solo vale lo que es de esta.
+   * Identificadores de la publicación (del enlace al que se llegó tras la redirección de /share/) */
+  const ids = (() => {
+    const out = new Set(), u = [location.href, m('og:url'), (document.querySelector('link[rel=canonical]') || {}).href || ''].join(' ');
+    for (const x of u.matchAll(/pfbid\w{20,}/g)) out.add(x[0]);
+    for (const x of u.matchAll(/(?:\/(?:posts|permalink|videos|reel|reels|photos\/[^/?#]+)\/(?:[^/?#\d][^/?#]*\/)?|[?&](?:story_fbid|fbid|v)=)(\d{6,})/g)) out.add(x[1]);
+    for (const x of u.matchAll(/\/(?:p|reel|reels|tv)\/([\w-]{5,})/g)) out.add(x[1]);
+    for (const x of u.matchAll(/\/(?:video|photo)\/(\d{8,})/g)) out.add(x[1]);
+    return [...out];
+  })();
+  /** Busca en los datos incrustados solo junto a un identificador de esta publicación. */
+  const same = (t, a, b) => { let d = 0; for (let i = a; i < b; i++) { const c = t.charCodeAt(i); if (c === 123) d++; else if (c === 125 && --d < 0) return false; } return true; };
+  const nearJs = (re, src) => {
+    const js = src || [...document.scripts].map(s => s.textContent || '').join('\n').slice(0, 8e6);
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    let best = null, bestD = Infinity;
+    for (const id of ids) {
+      let i = js.indexOf(id), n = 0;
+      while (i >= 0 && n++ < 80) {
+        const a = Math.max(0, i - 4000);
+        for (const mm of js.slice(a, i + 4000).matchAll(g)) {
+          const p = a + mm.index, d = Math.abs(p - i);
+          if (d < bestD && (p < i ? same(js, p, i) : same(js, i, p))) { bestD = d; best = mm; }
+        }
+        i = js.indexOf(id, i + id.length);
+      }
+    }
+    return best;
+  };
+  /** Superficie visible en pantalla: la publicación abierta es la que se ve, no las precargadas. */
+  const shown = el => {
+    const r = el.getBoundingClientRect();
+    const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+    return w > 0 && h > 0 ? w * h : 0;
+  };
+  const bestVideo = root => [...root.querySelectorAll('video')].map(v => ({v, a: shown(v)})).filter(x => x.a > 0).sort((a, b) => b.a - a.a).map(x => x.v)[0] || null;
+  /** Fotograma del vídeo ya cargado (los vídeos no traen miniatura y la app solo puede mostrar imágenes). */
+  const videoFrame = async root => {
+    const v = bestVideo(root);
+    if (!v) return '';
+    if (v.readyState < 2 || !v.videoWidth) {
+      // se reproduce en silencio para que cargue un fotograma (en pausa y sin reproducir, no hay imagen)
+      try { v.muted = true; const pl = v.play(); if (pl && pl.catch) pl.catch(() => {}); } catch { /* sin reproducir */ }
+      await new Promise(res => {
+        let t = 0;
+        const done = () => { clearTimeout(t); v.removeEventListener('timeupdate', tu); res(); };
+        const tu = () => { if (v.readyState >= 2 && v.currentTime > 0.2) done(); };
+        t = setTimeout(done, 6000);
+        v.addEventListener('timeupdate', tu);
+        v.addEventListener('error', done, {once: true});
+      });
+      try { v.pause(); } catch { /* ya en pausa */ }
+    }
+    if (!v.videoWidth) return '';
+    try {
+      const scale = Math.min(1, 900 / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(v.videoWidth * scale));
+      c.height = Math.max(1, Math.round(v.videoHeight * scale));
+      const ctx = c.getContext('2d');
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      // (un fotograma negro: el vídeo aún no se había pintado; mejor la captura de pantalla)
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      for (let i = 0; i < px.length; i += 4 * 97) if (px[i] + px[i + 1] + px[i + 2] > 60) lit++;
+      if (lit < 8) return '';
+      return c.toDataURL('image/jpeg', 0.72);
+    } catch { return ''; }   // (vídeo de otro origen: el lienzo queda bloqueado y no se puede copiar)
+  };
+  /** Miniatura que la red guarda en sus datos incrustados (vista previa del vídeo o de la publicación). */
+  const jsonPreview = () => {
+    const pats = [
+      /"preview_image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/,
+      /"preferred_thumbnail"[\s\S]{0,600}?"uri"\s*:\s*"(https:[^"]+)"/,
+      /"video_preview_image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/,
+      /"thumbnail_image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/
+    ];
+    for (const re of pats) {
+      const mm = nearJs(re);
+      if (mm && /fbcdn\.net|facebook\.com/i.test(mm[1])) return mm[1].replace(/\\u002F/g, '/');
+    }
+    return '';
+  };
+  const main = document.querySelector('[role=main]') || document.body;
+  /* Bloque de la publicación: su artículo o, en el visor de reels/vídeos, el contenedor del vídeo que se ve */
+  const root = (() => {
+    const v = bestVideo(main);
+    const arts = [...main.querySelectorAll('[role=article]')].filter(a => !a.parentElement.closest('[role=article]'));
+    if (v) { const a = v.closest('[role=article]'); if (a) return a; }
+    if (arts.length) return arts.map(a => ({a, s: shown(a)})).sort((x, y) => y.s - x.s)[0].a;
+    if (v) {
+      // se sube desde el vídeo hasta un bloque que tenga el autor y el texto (sin llegar a abarcar otros vídeos)
+      let el = v.parentElement;
+      for (let i = 0; el && el !== main && i < 14; i++, el = el.parentElement) {
+        if (el.querySelectorAll('video').length > 1) break;
+        if (el.querySelector('h2 a, h3 a, strong a') && el.querySelector('[dir=auto]')) return el;
+      }
+    }
+    return main;
+  })();
+  let author = '', date = '', text = m('og:description'), title = m('og:title'), image = m('og:image');
+  if (plat === 'facebook') {
+    const h = root.querySelector('h2 a, h3 a, strong a');
+    if (h) author = txt(h);
+    date = m('article:published_time') || '';
+    // fecha exacta que deja Facebook en el contenido
+    const ut = main.querySelector('[data-utime]') || document.querySelector('[data-utime]');
+    if (!date && ut) date = dateOf(ut.getAttribute('data-utime'));
+    if (!date) { const t = main.querySelector('time[datetime]'); if (t) date = t.getAttribute('datetime') || txt(t); }
+    // el enlace de la fecha del encabezado (su texto, título o aria-label trae la fecha)
+    if (!date) {
+      const area = root;
+      const links = [...area.querySelectorAll('a[href]')].map(a => ({href: a.href || '', s: [a.getAttribute('aria-label'), a.getAttribute('title'), txt(a)].find(isDate)})).filter(x => x.s);
+      const own = /\/posts\/|story_fbid=|\/reel\/|\/videos\/|\/permalink\/|fbid=/i;
+      const best = links.find(x => own.test(x.href)) || links[0];
+      if (best) date = best.s;
+    }
+    if (!date) date = m('article:modified_time') || m('og:updated_time') || '';
+    // los datos incrustados en la página también traen la fecha de creación
+    if (!date) {
+      const mm = nearJs(/\\?"creation_time\\?"\s*:\s*"?(\d{9,13})"?/) || nearJs(/\\?"publish_time\\?"\s*:\s*"?(\d{9,13})"?/) || nearJs(/\\?"created_time\\?"\s*:\s*"?(\d{9,13})"?/) || nearJs(/\\?"taken_at\\?"\s*:\s*"?(\d{9,13})"?/);
+      if (mm) date = dateOf(mm[1]);
+    }
+    if (!date) {
+      const h = document.documentElement.innerHTML;
+      const mm = nearJs(/\\?"creation_time\\?"\s*:\s*"?(\d{9,13})"?/, h) || nearJs(/\\?"publish_time\\?"\s*:\s*"?(\d{9,13})"?/, h) || nearJs(/\\?"taken_at\\?"\s*:\s*"?(\d{9,13})"?/, h);
+      if (mm) date = dateOf(mm[1]);
+    }
+    if (!date) { const mi = document.querySelector('meta[itemprop="datePublished"]'); if (mi) date = mi.getAttribute('content') || ''; }
+    if (!date) {
+      for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try {
+          const j = JSON.parse(s.textContent || '');
+          const list = Array.isArray(j) ? j : (j['@graph'] || [j]);
+          const d = list.map(x => x && x.datePublished).find(Boolean);
+          if (d) { date = d; break; }
+        } catch { /* JSON-LD ajeno */ }
+      }
+    }
+    if (!date) {
+      const cand = [...root.querySelectorAll('[aria-label], [title]')]
+        .map(e => e.getAttribute('aria-label') || e.getAttribute('title') || '')
+        .find(isDate);
+      if (cand) date = cand;
+    }
+    // el texto de la publicación (su descripción): en los vídeos suele estar en el bloque del artículo
+    const art = root;
+    const msgSel = '[data-ad-preview="message"], [data-ad-comet-preview="message"], [data-testid="post_message"], [data-text="true"]';
+    const msg = art.querySelector(msgSel);
+    if (msg) text = txt(msg);
+    else {
+      // (el texto largo de su bloque: nunca el de otra parte de la página, que puede ser de otra publicación)
+      const pick = root => {
+        const c = [...root.querySelectorAll('[dir=auto]')].map(txt).filter(t => t.length > 12 && t.length < 4000 && t !== author);
+        return c.length ? c.sort((a, b) => b.length - a.length)[0] : '';
+      };
+      text = pick(art);
+    }
+  } else if (plat === 'instagram') {
+    const t = document.querySelector('time[datetime]');
+    if (t) date = t.getAttribute('datetime') || txt(t);
+    const h = document.querySelector('article header a[href^="/"], header a[href^="/"], h2 a');
+    if (h) author = txt(h);
+  } else if (plat === 'tiktok') {
+    const t = document.querySelector('time[datetime]');
+    if (t) date = t.getAttribute('datetime') || txt(t);
+    const a = document.querySelector('[data-e2e="browse-username"], a[href^="/@"], h2 a');
+    if (a) author = txt(a).replace(/^@/, '');
+    const d = document.querySelector('[data-e2e="browse-video-desc"],[data-e2e="video-desc"]');
+    if (d) text = txt(d);
+  }
+  // (sin imagen pedida: no se reproduce el vídeo ni se busca miniatura)
+  if (!img) return {author, date, text, title, image: ''};
+  // si no hay og:image, la miniatura que ya está pintada (póster del vídeo o imagen grande de la red)
+  if (!image) {
+    const v = bestVideo(root);
+    if (v && v.poster) image = v.poster;
+  }
+  // los vídeos no traen miniatura: se captura un fotograma del vídeo ya cargado (la captura del video)
+  if (!image) image = await videoFrame(root);
+  if (!image) {
+    const imgs = [...root.querySelectorAll('img')].filter(i => /fbcdn\.net|cdninstagram|tiktokcdn/.test(i.currentSrc || i.src) && i.naturalWidth >= 200 && shown(i) > 0);
+    imgs.sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight);
+    if (imgs[0]) image = imgs[0].currentSrc || imgs[0].src;
+  }
+  // (o la vista previa que la red guarda en los datos incrustados en la página)
+  if (!image) image = jsonPreview();
+  // una miniatura que es un enlace a un objeto (blob) no se podrá ver desde la app: se convierte a datos
+  if (image && /^blob:/.test(image)) {
+    try {
+      const r = await fetch(image);
+      const b = await r.blob();
+      image = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+    } catch { /* se queda el enlace */ }
+  }
+  // sin imagen y con un vídeo a la vista: su rectángulo, para hacerle una captura de pantalla desde la extensión
+  let shot = null;
+  if (!image) {
+    const v = bestVideo(root);
+    if (v) {
+      const r = v.getBoundingClientRect();
+      const x = Math.max(0, r.left), y = Math.max(0, r.top);
+      const w = Math.min(innerWidth, r.right) - x, h = Math.min(innerHeight, r.bottom) - y;
+      if (w > 60 && h > 60) {
+        try { v.muted = true; const pl = v.play(); if (pl && pl.catch) pl.catch(() => {}); } catch { /* sin reproducir */ }
+        shot = {x, y, w, h, vw: innerWidth};
+      }
+    }
+  }
+  return {author, date, text, title, image, ...(shot ? {shot} : {})};
 }
 async function whoAmI(id) {
   if (who.id === id && who.data && Date.now() - who.at < 10 * 60e3) return who.data;

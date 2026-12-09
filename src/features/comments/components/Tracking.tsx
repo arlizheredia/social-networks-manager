@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { collapseRows } from '@/lib/motion'
 import { useNavigate } from 'react-router'
-import { SkeletonList, Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, RunTime, Select, Textarea, confirmBox, toast, FloatingWindow } from '@/components/ui'
+import { SkeletonList, Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, NumberField, Popover, RunTime, Select, Textarea, confirmBox, toast, FloatingWindow, BrandIcon, type Brand } from '@/components/ui'
 import { fmtDur, typicalDuration } from '@/lib/eta'
 import { cn } from '@/lib/cn'
-import { copyText } from '@/lib/util'
+import { copyText, fmtAgo, fmtDate } from '@/lib/util'
 import { useExtension } from '@/features/extension/bridge'
 import { ExtensionDialog } from '@/features/extension/ExtensionDialog'
 import { postLabel, type Post, type Tracking as T } from '../db'
@@ -16,9 +16,9 @@ const dTxt = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`
 import { platName } from '../text'
 import {
   addPosts, countTxt, exportPosts, importPosts, parsePostsFile, deletePosts, deleteTracking, finishTracking, LOGIN_URL, missingAuth, refreshSessions, retryItem, retryNow, runTracking,
-  saveTracking, skipItem, stopTracking, trackProgress, trackWhen, updatePost, useTR, unarchiveTracking, setTrackBg, closeTrackWin, postAgeDays,
+  saveTracking, skipItem, stopTracking, trackProgress, trackWhen, updatePost, useTR, unarchiveTracking, setTrackBg, closeTrackWin, postAgeDays, postDate, sortByPublished, postNeedsInfo, postReader, hydrateMissingInfo, POSTINFO_VERSION,
 } from '../tracking'
-import { isReviewsUrl } from '../reviews'
+import { isReviewsUrl, versionAtLeast } from '../reviews'
 import { openTrackingComments } from './open'
 
 const PDOT: Record<string, string> = { facebook: 'bg-fb', instagram: 'bg-ig', tiktok: 'bg-tt' }
@@ -91,13 +91,19 @@ function TrackDialog({ open, onClose, postIds, edit }: { open: boolean; onClose:
 
 function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   const posts = useTR((s) => s.posts)
+  const pubVer = useExtension((s) => s.publisher)
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   const [many, setMany] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
+  // en segundo plano, al mostrar la lista: se leen el texto, el autor y la fecha de las que no los tienen (una vez por
+  // publicación; después quedan guardados) y la lista se reordena al llegar las fechas
+  const needKey = posts.filter((p) => postNeedsInfo(p, postReader())).map((p) => p.id).join(',')
+  useEffect(() => { if (pubVer && needKey) void hydrateMissingInfo() }, [pubVer, needKey])
   // (las ocultas siguen en sus seguimientos, pero no en la lista)
-  const list = posts.filter((p) => !p.hidden && (!q || (postLabel(p) + ' ' + p.url).toLowerCase().includes(q.toLowerCase())))
+  // ordenadas por fecha de publicación, de la más reciente a la más antigua (sin fecha conocida, al final)
+  const list = sortByPublished(posts.filter((p) => !p.hidden && (!q || (postLabel(p) + ' ' + p.url).toLowerCase().includes(q.toLowerCase()))))
   const ids = [...sel].filter((id) => posts.some((p) => p.id === id))
   const fileRef = useRef<HTMLInputElement>(null)
   /** Se exportan las seleccionadas; sin selección, todas. */
@@ -105,6 +111,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   return (
     <Card>
       <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" />
+      {pubVer && !versionAtLeast(pubVer, POSTINFO_VERSION) && <Banner tone="warn" className="mb-3">Para leer bien la fecha, el texto y el autor de las publicaciones, actualiza la extensión de Chrome a la versión {POSTINFO_VERSION} o superior (Ajustes › Extensión).</Banner>}
       {many == null ? (
         <div className="flex flex-wrap gap-2">
           <div className="min-w-[min(100%,15rem)] flex-[2]"><Input icon="link" placeholder="Enlace de una publicación o de la pestaña Opiniones de la página" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={async (e) => { if (e.key === 'Enter' && url.trim()) { if (await addPosts([url], name)) { setUrl(''); setName('') } } }} /></div>
@@ -131,6 +138,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
         </div>
       )}
       <p className="mt-1.5 text-xs text-text-2">La red se detecta sola. Las publicaciones repetidas no se duplican.</p>
+      {!!needKey && !!pubVer && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-2"><Icon name="progress_activity" className="animate-spin !text-[14px]" />Leyendo la fecha y el texto de las publicaciones que faltan…</p>}
       {!!posts.length && (
         <>
           <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
@@ -142,15 +150,16 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
             </>}
           </div>
           <div className="max-h-96 overflow-y-auto rounded-2xl border border-outline-2">
-            {list.map((p) => (
+            {list.map((p) => { const ts = postDate(p); return (
               <div key={p.id} data-row-id={p.id} className="flex items-center gap-3 border-b border-outline-2 px-3 py-2 last:border-0">
                 <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={sel.has(p.id)} onChange={(e) => { const s = new Set(sel); e.target.checked ? s.add(p.id) : s.delete(p.id); setSel(s) }} />
-                <i className={cn('size-2.5 shrink-0 rounded-full', PDOT[p.platform])} title={platName(p.platform)} />
-                <div className="min-w-0 flex-1"><div className="truncate">{postLabel(p)}</div><div className="truncate text-xs text-text-2">{platName(p.platform)}{p.author ? ' · ' + p.author : ''} · <a href={p.url} target="_blank" rel="noopener">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div>
+                <span className="grid size-8 shrink-0 place-items-center" title={platName(p.platform)}><BrandIcon brand={p.platform as Brand} size={20} className={cn(p.platform === 'tiktok' && 'text-text')} /></span>
+                <div className="min-w-0 flex-1"><div className="truncate">{postLabel(p)}</div><div className="truncate text-xs text-text-2">{platName(p.platform)}{p.author ? ' · ' + p.author : ''}{ts != null && <> · <span title={fmtDate(ts)}>{fmtAgo(ts)}</span></>} · <a href={p.url} target="_blank" rel="noopener">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div>
                   {(() => { const l = daysLeft(p); return l == null || l > 5 ? null : <div className="text-xs text-warn">{l < 0 ? `Tiene más de ${dTxt(maxAgeDays())}: ya no se sigue en los seguimientos (sus comentarios se conservan)` : l === 0 ? 'Hoy es su último día de seguimiento' : `Deja de seguirse en ${dTxt(l)} (límite: ${dTxt(maxAgeDays())})`}</div> })()}</div>
                 <IconButton size="sm" icon="edit" label="Renombrar" onClick={() => { const n = prompt('Nombre para identificarla:', p.name || postLabel(p)); if (n != null) updatePost({ ...p, name: n.trim().slice(0, 120) }) }} />
+                <IconButton size="sm" icon="delete" label="Eliminar" onClick={async () => { if (await confirmBox('¿Eliminar publicación?', `Se quitará «${postLabel(p)}» de la lista. Si está en un seguimiento se conserva en él (con su enlace y sus comentarios) y se puede seguir extrayendo.`, 'Eliminar', true)) { await collapseRows([p.id]); await deletePosts([p.id]); if (sel.has(p.id)) { const s2 = new Set(sel); s2.delete(p.id); setSel(s2) } } }} />
               </div>
-            ))}
+            ) })}
           </div>
         </>
       )}

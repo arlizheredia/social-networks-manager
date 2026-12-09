@@ -64,6 +64,16 @@ describe('Comentarios', () => {
   it('interpreta fechas relativas', () => {
     const base = '2026-11-24T12:00:00.000Z'
     expect(parseFbDate('2 h', base)).toBe('2026-11-24T10:00:00.000Z')
+    expect(parseFbDate('hace 5 días', base)).toBe('2026-11-19T12:00:00.000Z')
+    expect(parseFbDate('hoy a las 8:00', base)).toBe(base)
+  })
+  it('interpreta las fechas que muestra Facebook', () => {
+    expect(parseFbDate('5 de diciembre de 2025 a las 10:30')).toBe(new Date(2025, 11, 5, 10, 30).toISOString())
+    expect(parseFbDate('5 dic 2025')).toBe(new Date(2025, 11, 5, 12).toISOString())
+    expect(parseFbDate('5 diciembre')).toBe(new Date(new Date().getFullYear(), 11, 5, 12).toISOString())
+    // marca de tiempo de la red (segundos y milisegundos)
+    expect(parseFbDate('1764930600')).toBe('2025-12-05T10:30:00.000Z')
+    expect(parseFbDate('1764930600000')).toBe('2025-12-05T10:30:00.000Z')
   })
   it('importa CSV y arma los hilos', () => {
     const p = prepare(parseAny('id;parent_id;autor;texto\n1;;Ana;Me encanta\n2;1;Luis;Totalmente de acuerdo'))

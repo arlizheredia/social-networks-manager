@@ -105,6 +105,7 @@ export async function loadTR() {
 /* ---------- Publicaciones ---------- */
 export async function addPosts(urls: string[], name = '') {
   let added = 0, dup = 0, bad = 0
+  const fresh: string[] = []
   const posts = [...useTR.getState().posts]
   for (let u of urls) {
     u = u.trim()
@@ -119,22 +120,167 @@ export async function addPosts(urls: string[], name = '') {
     const p: Post = { id: uid('p_'), url, platform: plat, name: urls.length === 1 && name ? name : '', title: '', author: '', addedAt: new Date().toISOString(), method: 'auto', notes: '' }
     await DB.put('posts', p)
     posts.unshift(p)
+    fresh.push(p.id)
     added++
   }
   useTR.setState({ posts })
+  // sus datos (texto, autor y fecha) se leen de la red
+  if (fresh.length) void hydratePosts(fresh)
   const parts = [added && countTxt(added, 'publicación añadida', 'publicaciones añadidas'), dup && countTxt(dup, 'ya estaba en la lista', 'ya estaban en la lista'), bad && countTxt(bad, 'enlace no reconocido', 'enlaces no reconocidos')].filter(Boolean)
   toast(parts.join(' · ') || 'No había enlaces')
   return added
+}
+/** Fecha mínima creíble de una publicación (antes de 2004 no existían estas redes): descarta lecturas erróneas. */
+const MIN_POST_MS = Date.UTC(2004, 0, 1)
+const okPostTs = (n: number) => !isNaN(n) && n >= MIN_POST_MS && n <= Date.now() + 2 * 864e5
+/**
+ * Fecha de publicación (en milisegundos) si se conoce o, si no, la del comentario más antiguo guardado.
+ * null si no se sabe todavía (p. ej. antes de la primera extracción) o si la guardada no es creíble.
+ */
+export function postDate(p: Pick<Post, 'publishedAt' | 'firstCommentAt'>): number | null {
+  const ts = p.publishedAt ? Date.parse(p.publishedAt) : NaN
+  if (okPostTs(ts)) return ts
+  const f = p.firstCommentAt ? Date.parse(p.firstCommentAt) : NaN
+  return okPostTs(f) ? f : null
 }
 /**
  * Días desde que se publicó: la fecha de publicación si se conoce o, si no, la del comentario más antiguo guardado
  * (la publicación es al menos así de antigua). null si no se sabe (p. ej. antes de la primera extracción).
  */
 export function postAgeDays(p: Pick<Post, 'publishedAt' | 'firstCommentAt'>, comments: RawComment[], now = Date.now()): number | null {
-  let ts = p.publishedAt ? Date.parse(p.publishedAt) : NaN
-  if (isNaN(ts) && p.firstCommentAt) ts = Date.parse(p.firstCommentAt)
-  if (isNaN(ts)) for (const c of comments) { const x = Date.parse(String(c.createdAt || '')); if (!isNaN(x) && (isNaN(ts) || x < ts)) ts = x }
-  return isNaN(ts) ? null : Math.max(0, Math.floor((now - ts) / 864e5))
+  let ts = postDate(p)
+  if (ts == null) for (const c of comments) { const x = Date.parse(String(c.createdAt || '')); if (!isNaN(x) && (ts == null || x < ts)) ts = x }
+  return ts == null ? null : Math.max(0, Math.floor((now - ts) / 864e5))
+}
+
+/**
+ * ¿Hay que leerle los datos a esta publicación? Se lee una sola vez por publicación: las que nunca se intentaron
+ * (texto, autor o fecha) o las que siguen incompletas y aún no se abrieron en profundidad (Facebook esconde
+ * la fecha y la descripción de muchos vídeos y enlaces compartidos). Después queda guardado y no se repite.
+ */
+export function postNeedsInfo(p: Post, reader: string = POSTINFO_VERSION): boolean {
+  if (p.hidden || isReviewsUrl(p.url)) return false
+  if (!p.infoAt && !p.infoTriedAt) return true // nunca se le leyó
+  // leída con otro lector (uno anterior podía tomar datos de otra publicación de la página): se vuelve a leer una vez
+  if (p.infoVer !== reader) return true
+  // ya se abrió con este lector: no se repite sola (si el lector mejora, se vuelve a leer una vez)
+  if (p.deepAt && p.deepVer === reader) return false
+  if (postDate(p) == null) return !p.deepAt || p.deepVer !== reader
+  // con fecha pero incompleta (falta el texto de su descripción o el autor): se intenta una vez
+  return !(p.text && p.author)
+}
+
+/** Ordena por fecha de publicación, de la más reciente a la más antigua; las que aún no tienen fecha, al final. */
+export function sortByPublished<T extends Pick<Post, 'publishedAt' | 'firstCommentAt' | 'addedAt'>>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const ta = postDate(a), tb = postDate(b)
+    if (ta == null && tb == null) return (b.addedAt || '').localeCompare(a.addedAt || '')
+    if (ta == null) return 1
+    if (tb == null) return -1
+    return tb - ta
+  })
+}
+
+/* ---------- Datos de una publicación (texto, autor y fecha) ---------- */
+/** Versión de la extensión que lee los datos de una publicación. */
+export const POSTINFO_VERSION = '2.7.19'
+/** Primera versión de la extensión que sabe leer los datos de una publicación. */
+export const POSTINFO_MIN = '2.7.14'
+/**
+ * Lector disponible: la versión de la extensión (hasta la actual del lector) o '' si no sabe leerlos. Con una
+ * extensión anterior se lee igual y, al actualizarla, cada publicación se vuelve a leer una vez con el lector nuevo.
+ */
+export function postReader(v = useExtension.getState().publisher): string {
+  if (versionAtLeast(v, POSTINFO_VERSION)) return POSTINFO_VERSION
+  return v && versionAtLeast(v, POSTINFO_MIN) ? String(v) : ''
+}
+
+/**
+ * Lo que se guarda de una publicación leída de la red (como la vista previa de Publicar): texto, autor, fecha e
+ * su imagen no (la lista no la muestra). No se pisa el nombre que puso el usuario y se conserva lo que ya se sabía si la respuesta viene vacía.
+ */
+export function postInfoPatch(p: Post, r: Record<string, unknown>, now = new Date().toISOString(), replace = false): Partial<Post> {
+  const s = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+  const title = s(r.title, 140), text = s(r.description, 1200), author = s(r.author, 120)
+  // (una página de inicio de sesión no es la publicación: no se guarda su texto)
+  const loginTitle = /^(facebook|instagram|tiktok)$/i.test(title) || /^(iniciar sesi[oó]n|log ?in|log into facebook|sign up|crear cuenta)\b/i.test(title)
+  const loginText = /^(inicia sesi[oó]n|iniciar sesi[oó]n|log ?in to facebook|log into facebook)\b/i.test(text)
+  const ch: Partial<Post> = { infoAt: now }
+  // al volver a leerla (a mano o con un lector mejor) se sustituye lo leído antes, que podía ser de otra publicación
+  if (replace) { ch.title = ''; ch.text = undefined; ch.author = '' }
+  // (las imágenes que se guardaban antes ocupan espacio sin mostrarse: se quitan)
+  if (p.image) ch.image = undefined
+  if (title && !loginTitle && (!p.title || replace)) ch.title = title
+  if (text && !loginText && text !== p.text) ch.text = text
+  if (author && author !== p.author) ch.author = author
+  const date = r.date ? parseFbDate(String(r.date), now) : null
+  if (date && okPostTs(Date.parse(date)) && date !== p.publishedAt) ch.publishedAt = date
+  return ch
+}
+
+/** Una lectura por publicación: la profunda sirve para todo; la rápida no sirve para la profunda (que espera a que acabe). */
+const HYDRATING = new Map<string, { deep: boolean; promise: Promise<Post | null> }>()
+/** Lee de la red los datos de una publicación (texto, autor, fecha e imagen), igual que la vista previa de Publicar. */
+export function hydratePost(id: string, deep = false): Promise<Post | null> {
+  const cur = HYDRATING.get(id)
+  if (cur && (cur.deep || !deep)) return cur.promise
+  const prev = cur ? cur.promise.then(() => null, () => null) : Promise.resolve(null)
+  const job = { deep, promise: prev.then(() => doHydratePost(id, deep)) }
+  HYDRATING.set(id, job)
+  const clear = () => { if (HYDRATING.get(id) === job) HYDRATING.delete(id) }
+  job.promise.then(clear, clear)
+  return job.promise
+}
+async function doHydratePost(id: string, deep: boolean): Promise<Post | null> {
+  const p = useTR.getState().posts.find((x) => x.id === id)
+  if (!p) return null
+  // (una lectura rápida repetida en el mismo momento no aporta nada: ya la hizo otra llamada)
+  if (!deep && p.infoTriedAt && Date.now() - Date.parse(p.infoTriedAt) < 60e3) return p
+  const reader = postReader()
+  if (!reader) return p
+  /** Se anota el intento aunque falle: así no se repite solo en cada recarga (una vez por publicación). */
+  const mark = () => { const now = new Date().toISOString(); return { infoTriedAt: now, infoVer: reader, ...(deep ? { deepAt: now, deepVer: reader } : {}) } }
+  try {
+    // «deep» abre la publicación en una pestaña en segundo plano cuando el HTML no trae la fecha (Facebook la esconde)
+    const r = await publisherCommand('postinfo', { url: p.url, deep, image: false }, deep ? 90000 : 45000)
+    const cur = useTR.getState().posts.find((x) => x.id === id) || p
+    if (!r.ok) { await updatePost({ ...cur, ...mark() }); return cur }
+    const np = { ...cur, ...postInfoPatch(cur, r, undefined, deep || cur.infoVer !== reader), ...mark() }
+    await updatePost(np)
+    return np
+  } catch {
+    const cur = useTR.getState().posts.find((x) => x.id === id) || p
+    await updatePost({ ...cur, ...mark() })
+    return cur
+  }
+}
+/** Lee los datos de varias publicaciones, de una en una (sin abrir pestañas). */
+export async function hydratePosts(ids: string[]) { for (const id of ids) await hydratePost(id) }
+
+let MISSING_RUN = false
+/**
+ * En segundo plano, al mostrar la lista: lee los datos (texto, autor, imagen y fecha) de las publicaciones que aún
+ * no los tienen y, si la red no da la fecha en el HTML (Facebook suele esconderla), abre la publicación una vez.
+ * Lo leído queda guardado: cada publicación se intenta una sola vez (lo decide `postNeedsInfo`).
+ */
+export async function hydrateMissingInfo() {
+  const reader = postReader()
+  if (MISSING_RUN || !reader) return
+  MISSING_RUN = true
+  const tried = new Set<string>()
+  try {
+    for (;;) {
+      const next = useTR.getState().posts.find((p) => !tried.has(p.id) && postNeedsInfo(p, reader))
+      if (!next) break
+      tried.add(next.id)
+      await hydratePost(next.id)
+      const after = useTR.getState().posts.find((p) => p.id === next.id)
+      // si la lectura rápida no trajo la fecha (o la vista previa), se abre la publicación como en Publicar
+      // (si se sabe que no hay sesión en esa red, no se abre la pestaña: no habría nada que leer)
+      const ses = useTR.getState().sessions
+      if (after && postNeedsInfo(after, reader) && (!ses.known || !!ses[after.platform])) await hydratePost(next.id, true)
+    }
+  } finally { MISSING_RUN = false }
 }
 
 /** Publicación con ese enlace (la crea si no existe, o la vuelve a mostrar si estaba quitada), sin avisos. */
@@ -189,6 +335,7 @@ export function parsePostsFile(text: string, fileName = ''): PostIn[] {
 /** Añade las publicaciones importadas: no duplica y completa el nombre o las notas de las que ya estaban sin ellos. */
 export async function importPosts(items: PostIn[]) {
   let added = 0, updated = 0, dup = 0, bad = 0
+  const fresh: string[] = []
   const posts = [...useTR.getState().posts]
   for (const it of items) {
     const plat = detectPlatform(it.url || '')
@@ -208,9 +355,12 @@ export async function importPosts(items: PostIn[]) {
     const p: Post = { id: uid('p_'), url, platform: plat, name: it.name || '', title: it.title || '', author: it.author || '', addedAt: new Date().toISOString(), method: 'auto', notes: it.notes || '' }
     await DB.put('posts', p)
     posts.unshift(p)
+    fresh.push(p.id)
     added++
   }
   useTR.setState({ posts })
+  // los datos que no trajera el archivo (texto, fecha, imagen) se leen de la red
+  if (fresh.length) void hydratePosts(fresh)
   const parts = [added && countTxt(added, 'publicación importada', 'publicaciones importadas'), updated && countTxt(updated, 'actualizada', 'actualizadas'), dup && countTxt(dup, 'ya estaba', 'ya estaban'), bad && countTxt(bad, 'enlace no reconocido', 'enlaces no reconocidos')].filter(Boolean)
   toast(parts.join(' · ') || 'El archivo no tiene enlaces de publicaciones')
   return { added, updated, dup, bad }

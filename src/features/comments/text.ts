@@ -35,13 +35,17 @@ export function parseFbDate(str: unknown, baseIso?: string): string | null {
   const raw = String(str)
   const base = baseIso ? new Date(baseIso) : new Date()
   const s = raw.toLowerCase().replace(/\s+/g, ' ').trim()
+  // marca de tiempo de la red (segundos o milisegundos)
+  if (/^\d{10,13}$/.test(s)) { const n = +s; return new Date(n < 1e12 ? n * 1000 : n).toISOString() }
   let ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
   if (ymd) return new Date(+ymd[1], +ymd[2] - 1, +ymd[3], 12).toISOString()
   ymd = s.match(/^(\d{1,2})-(\d{1,2})$/) // TikTok: mes-día del año en curso
   if (ymd) { const d = new Date(base.getFullYear(), +ymd[1] - 1, +ymd[2], 12); if (d > base) d.setFullYear(d.getFullYear() - 1); return d.toISOString() }
-  if (/^(ahora|justo ahora|just now|now|à l.instant|agora)/.test(s)) return base.toISOString()
+  if (/^(ahora|justo ahora|hace un momento|hace un rato|hoy|just now|now|today|à l.instant|agora)/.test(s)) return base.toISOString()
   if (/(^|\s)(ayer|yesterday|hier|ontem)(\s|$)/.test(s)) { const d = new Date(base); d.setDate(d.getDate() - 1); return d.toISOString() }
-  const m = s.match(/(\d+)\s*(segundos?|seg|sec(?:onds?)?|s|minutos?|mins?|minutes?|m|horas?|hrs?|hours?|h|d[ií]as?|days?|jours?|d|semanas?|sem|weeks?|wks?|w|meses?|months?|mois|mes|mo|años?|anos?|years?|yrs?|ans?|a|y)\b/)
+  // relativa de la publicación («Hace 5 días», «5 d», «2 h», «5 days ago»): entera, para no confundir
+  // la hora de una fecha completa («5 de diciembre de 2025 a las 10:30») con una cantidad de años
+  const m = s.match(/^(?:hace\s+)?(\d+)\s*(segundos?|seg|sec(?:onds?)?|s|minutos?|mins?|minutes?|m|horas?|hrs?|hours?|h|d[ií]as?|days?|jours?|d|semanas?|sem|weeks?|wks?|w|meses?|months?|mois|mes|mo|años?|anos?|years?|yrs?|ans?|a|y)\b(?:\s+ago)?\.?(?:\s*[·|].*)?$/)
   if (m) {
     const n = +m[1], u = m[2], d = new Date(base)
     if (/^(mes|mo|month|mois)/.test(u)) d.setMonth(d.getMonth() - n)
@@ -55,6 +59,8 @@ export function parseFbDate(str: unknown, baseIso?: string): string | null {
   }
   let mm = s.match(/(\d{1,2}) de ([a-zé]+)(?: de (\d{4}))?(?:.*?(\d{1,2}):(\d{2}))?/)
   if (mm && MONTHS[mm[2]] != null) return new Date(mm[3] ? +mm[3] : base.getFullYear(), MONTHS[mm[2]], +mm[1], mm[4] ? +mm[4] : 12, mm[5] ? +mm[5] : 0).toISOString()
+  const dm = s.match(/^(\d{1,2})[\s./-]+([a-zéíóú]{3,})\.?(?:[\s,./-]+(?:de\s+)?(\d{4}))?(?:.*?(\d{1,2}):(\d{2}))?/)
+  if (dm && MONTHS[dm[2]] != null) return new Date(dm[3] ? +dm[3] : base.getFullYear(), MONTHS[dm[2]], +dm[1], dm[4] ? +dm[4] : 12, dm[5] ? +dm[5] : 0).toISOString()
   mm = s.match(/([a-z]+) (\d{1,2})(?:, (\d{4}))?(?:.*?(\d{1,2}):(\d{2})\s*(am|pm)?)?/)
   if (mm && MONTHS[mm[1]] != null) {
     let h = mm[4] ? +mm[4] : 12
