@@ -109,25 +109,48 @@
       if (!tb.innerText.includes(t.trim().slice(0, 12))) { tb.focus(); document.execCommand('insertText', false, t); await sleep(500); }
       return tb.innerText.trim().length > 0;
     };
+    /* Orden: primero el texto (la descripción) y debajo el enlace. Antes se pegaba el enlace primero para la tarjeta
+       y se borraba después; si Facebook no lo dejaba borrar, el enlace quedaba arriba y el texto debajo. */
+    const caretEnd = () => { tb.focus(); const r = document.createRange(); r.selectNodeContents(tb); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+    const body = (job.text || '').trimEnd();
+    if (body) {
+      progress('Escribiendo el texto…');
+      if (!(await writeText(body))) return {ok: false, step: 'text', error: 'No se pudo escribir el texto'};
+    }
     if (link) {
       progress('Generando la vista previa de la publicación…');
       const before = previewEl(d, tb);
-      await writeText(link + ' ');
+      caretEnd();
+      const add = (body ? '\n\n' : '') + link + ' ';
+      const dt = new DataTransfer(); dt.setData('text/plain', add);
+      pasteInto(tb, dt); await sleep(700);
+      if (!tb.innerText.includes(link.slice(8, 30))) { caretEnd(); document.execCommand('insertText', false, add); await sleep(500); }
       previewOk = !!(await waitFor(() => { const p = previewEl(d, tb); return p && p !== before ? p : null; }, 12000, 400));
       if (previewOk) {
-        selectAllIn(tb); document.execCommand('delete'); await sleep(400);
-        if (tb.innerText.includes(link.replace(/^https:\/\//, '').slice(0, 20))) { selectAllIn(tb); document.execCommand('insertText', false, ''); await sleep(400); }
-        await sleep(400);
-        if (!previewEl(d, tb)) { previewOk = false; await writeText(link); }   // Facebook quitó la tarjeta: se deja el enlace
-      } else { selectAllIn(tb); document.execCommand('delete'); await sleep(300); }
+        /* Con la tarjeta ya generada se quita solo el enlace (el texto queda intacto). Si no se deja quitar
+           o la tarjeta desaparece, el enlace se queda donde debe: debajo del texto. */
+        const key = link.slice(8, 30);
+        const node = (() => { const w = document.createTreeWalker(tb, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.nodeValue.includes(key)) return n; return null; })();
+        const el = node && (node.parentElement.closest('a, span') || node.parentElement);
+        if (el && tb.contains(el)) {
+          const snap = tb.innerText;
+          const r = document.createRange(); r.selectNodeContents(el);
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          document.execCommand('delete'); await sleep(500);
+          const lost = body && !tb.innerText.includes(body.slice(0, 40).trim());
+          if (lost || !previewEl(d, tb)) {
+            // algo salió mal (se borró texto o se fue la tarjeta): se deja como estaba, con el enlace debajo
+            selectAllIn(tb); document.execCommand('delete'); await sleep(300);
+            await writeText(snap.includes(key) ? snap : (body ? body + '\n\n' : '') + link);
+            previewOk = !!previewEl(d, tb);
+          } else {
+            // líneas vacías que quedaron al final, donde estaba el enlace
+            for (let i = 0; i < 3 && tb.children.length > 1 && tb.lastElementChild && !tb.lastElementChild.textContent.trim(); i++) { caretEnd(); document.execCommand('delete'); await sleep(150); }
+          }
+        }
+      }
+      if (!previewOk) progress('Facebook no generó la vista previa: el enlace se deja debajo del texto.');
     }
-    const finalTxt = link && !previewOk ? (job.text ? job.text.trimEnd() + '\n\n' : '') + link : job.text;
-    if (finalTxt) {
-      progress('Escribiendo el texto…');
-      if (!tb.innerText.trim() || (link && !previewOk)) { if (link && !previewOk) { selectAllIn(tb); document.execCommand('delete'); } }
-      if (!(await writeText(finalTxt))) return {ok: false, step: 'text', error: 'No se pudo escribir el texto'};
-    }
-    if (link && !previewOk) progress('Facebook no generó la vista previa: el enlace se deja en el texto.');
 
     if (job.files.length) {
       progress(`Adjuntando ${job.files.length} archivo(s)…`);
