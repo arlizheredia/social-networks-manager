@@ -1128,21 +1128,10 @@ async function postinfo(url, deep, img = true) {
     image: String(image || ''), author: String(author || '').replace(/\s+/g, ' ').trim().slice(0, 120), date: String(date || '')};
 }
 async function readPostTab(url, plat, img = true) {
-  let tab, win = null, prev = null;
+  let tab;
   try {
-    /* Con imagen (vista previa de Publicar), en una ventana aparte detrás de la del usuario: en una pestaña en segundo
-       plano Chrome no carga los vídeos (no habría fotograma que capturar en los reels) ni se le puede hacer una captura.
-       Sin imagen (lista de Comentarios) basta una pestaña en segundo plano. */
-    if (img) {
-      try { prev = await chrome.windows.getLastFocused(); } catch { /* sin ventana anterior */ }
-      try {
-        win = await chrome.windows.create({url, type: 'normal', focused: false, width: 1100, height: 900});
-        tab = win.tabs[0];
-        wins = [...new Set([...wins, win.id])];
-        if (prev && prev.id !== win.id) chrome.windows.update(prev.id, {focused: true}).catch(() => {});
-      } catch { win = null; }
-    }
-    if (!tab) tab = await chrome.tabs.create({url, active: false});
+    // en una pestaña nueva del navegador, en segundo plano
+    tab = await chrome.tabs.create({url, active: false});
     // espera a que termine de cargar (consultando su estado: si ya estaba cargada, el aviso no llega)
     for (let i = 0; i < 50; i++) {
       try { const t = await chrome.tabs.get(tab.id); if (t.status === 'complete') break; } catch { return null; }
@@ -1157,34 +1146,12 @@ async function readPostTab(url, plat, img = true) {
       const r = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: readPostDom, args: [plat, img]});
       const cur = (r && r[0] && r[0].result) || null;
       if (cur) {
-        if (!best || score(cur) > score(best) || (!best.shot && cur.shot && score(cur) === score(best))) best = cur;
+        if (!best || score(cur) > score(best)) best = cur;
         if (score(cur) >= (img ? 4 : 3) || (img && score(cur) >= 3 && i >= 3)) break;   // ya trae lo esencial: no se espera más
       }
     }
-    // vídeo sin fotograma copiable: captura de pantalla de la ventana, recortada a la zona del vídeo
-    if (img && best && !best.image && best.shot && win) {
-      try { best.image = await shotCrop(win.id, best.shot); } catch { /* sin captura */ }
-    }
-    if (best) delete best.shot;
     return best;
-  } catch { return null; } finally {
-    if (win) { chrome.windows.remove(win.id).catch(() => {}); wins = wins.filter(x => x !== win.id); }
-    else if (tab) chrome.tabs.remove(tab.id).catch(() => {});
-  }
-}
-/** Captura de la ventana recortada al rectángulo indicado (en píxeles CSS de la página), como imagen JPEG en datos. */
-async function shotCrop(winId, r) {
-  const url = await chrome.tabs.captureVisibleTab(winId, {format: 'jpeg', quality: 85});
-  const bmp = await createImageBitmap(await (await fetch(url)).blob());
-  const k = bmp.width / (r.vw || bmp.width);        // escala real de la captura (pantallas de alta densidad)
-  const sx = Math.max(0, Math.round(r.x * k)), sy = Math.max(0, Math.round(r.y * k));
-  const sw = Math.min(bmp.width - sx, Math.round(r.w * k)), sh = Math.min(bmp.height - sy, Math.round(r.h * k));
-  if (sw < 40 || sh < 40) return '';
-  const scale = Math.min(1, 800 / Math.max(sw, sh));
-  const c = new OffscreenCanvas(Math.round(sw * scale), Math.round(sh * scale));
-  c.getContext('2d').drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  const out = await c.convertToBlob({type: 'image/jpeg', quality: 0.75});
-  return `data:image/jpeg;base64,${b64(await out.arrayBuffer())}`;
+  } catch { return null; } finally { if (tab) chrome.tabs.remove(tab.id).catch(() => {}); }
 }
 /* Se ejecuta dentro de la publicación abierta: autor, fecha, texto e imagen ya pintados. */
 async function readPostDom(plat, img = true) {
@@ -1395,21 +1362,7 @@ async function readPostDom(plat, img = true) {
       image = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
     } catch { /* se queda el enlace */ }
   }
-  // sin imagen y con un vídeo a la vista: su rectángulo, para hacerle una captura de pantalla desde la extensión
-  let shot = null;
-  if (!image) {
-    const v = bestVideo(root);
-    if (v) {
-      const r = v.getBoundingClientRect();
-      const x = Math.max(0, r.left), y = Math.max(0, r.top);
-      const w = Math.min(innerWidth, r.right) - x, h = Math.min(innerHeight, r.bottom) - y;
-      if (w > 60 && h > 60) {
-        try { v.muted = true; const pl = v.play(); if (pl && pl.catch) pl.catch(() => {}); } catch { /* sin reproducir */ }
-        shot = {x, y, w, h, vw: innerWidth};
-      }
-    }
-  }
-  return {author, date, text, title, image, ...(shot ? {shot} : {})};
+  return {author, date, text, title, image};
 }
 async function whoAmI(id) {
   if (who.id === id && who.data && Date.now() - who.at < 10 * 60e3) return who.data;
