@@ -282,24 +282,27 @@ export function TrackingPanel() {
   return (
     <div className="space-y-4">
       {!ext && <Banner tone="warn" icon="extension_off" action={<Button size="sm" onClick={() => setExtOpen(true)}>Instalar</Button>}>Para extraer automáticamente los comentarios necesitas la <b>extensión de Chrome</b>.</Banner>}
-      <PostsCard onTrack={(ids) => setDlg({ open: true, ids, edit: null })} />
-      <Card>
-        <CardHead step={2} title="Seguimientos" sub="Cada seguimiento extrae todos los comentarios la primera vez y, después, solo los nuevos. Actualízalo cuando quieras; archívalo cuando ya no lo necesites." />
-        {active.length ? <div className="space-y-3">{active.map((t) => <TrackCard key={t.id} t={t} onEdit={() => setDlg({ open: true, ids: [], edit: t })} />)}</div>
-          : <Empty icon={<Icon name="track_changes" />} title="No hay seguimientos activos">Selecciona publicaciones en la lista y pulsa <b>Crear seguimiento</b>.</Empty>}
-        {archived.length > 0 && (
-          <div className="mt-3">
-            <Button size="sm" variant="text" icon={showArch ? 'expand_less' : 'inventory_2'} onClick={() => setShowArch(!showArch)}>{showArch ? 'Ocultar archivados' : `Archivados (${archived.length})`}</Button>
-            {showArch && <div className="mt-2 divide-y divide-outline-2 rounded-2xl border border-outline-2">{archived.map((t) => (
-              <div key={t.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-                <Icon name="inventory_2" className="!text-[18px] text-text-2" /><span className="min-w-0 flex-1 truncate">{t.name}</span>
-                <span className="text-xs text-text-2">{countTxt(trackProgress(t).comments, 'comentario', 'comentarios')}</span>
-                <Button size="sm" variant="tonal" icon="unarchive" onClick={async () => { await unarchiveTracking(t); toast(`«${t.name}» vuelve a los seguimientos activos`) }}>Reactivar</Button>
-              </div>
-            ))}</div>}
-          </div>
-        )}
-      </Card>
+      {/* en pantallas anchas, las publicaciones a la izquierda y los seguimientos a la derecha (más estrecha) */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <PostsCard onTrack={(ids) => setDlg({ open: true, ids, edit: null })} />
+        <Card>
+          <CardHead step={2} title="Seguimientos" sub="Cada seguimiento extrae todos los comentarios la primera vez y, después, solo los nuevos. Actualízalo cuando quieras; archívalo cuando ya no lo necesites." />
+          {active.length ? <div className="space-y-3">{active.map((t) => <TrackCard key={t.id} t={t} onEdit={() => setDlg({ open: true, ids: [], edit: t })} />)}</div>
+            : <Empty icon={<Icon name="track_changes" />} title="No hay seguimientos activos">Selecciona publicaciones en la lista y pulsa <b>Crear seguimiento</b>.</Empty>}
+          {archived.length > 0 && (
+            <div className="mt-3">
+              <Button size="sm" variant="text" icon={showArch ? 'expand_less' : 'inventory_2'} onClick={() => setShowArch(!showArch)}>{showArch ? 'Ocultar archivados' : `Archivados (${archived.length})`}</Button>
+              {showArch && <div className="mt-2 divide-y divide-outline-2 rounded-2xl border border-outline-2">{archived.map((t) => (
+                <div key={t.id} className="flex items-center gap-3 px-4 py-2 text-sm">
+                  <Icon name="inventory_2" className="!text-[18px] text-text-2" /><span className="min-w-0 flex-1 truncate">{t.name}</span>
+                  <span className="text-xs text-text-2">{countTxt(trackProgress(t).comments, 'comentario', 'comentarios')}</span>
+                  <Button size="sm" variant="tonal" icon="unarchive" onClick={async () => { await unarchiveTracking(t); toast(`«${t.name}» vuelve a los seguimientos activos`) }}>Reactivar</Button>
+                </div>
+              ))}</div>}
+            </div>
+          )}
+        </Card>
+      </div>
       <TrackDialog open={dlg.open} postIds={dlg.ids} edit={dlg.edit} onClose={() => setDlg({ open: false, ids: [], edit: null })} />
       <ExtensionDialog open={extOpen} onClose={() => setExtOpen(false)} />
     </div>
