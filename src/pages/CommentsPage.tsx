@@ -6,6 +6,7 @@ import { TrackingPanel } from '@/features/comments/components/Tracking'
 import { Obtain } from '@/features/comments/components/Obtain'
 import { Summary } from '@/features/comments/components/Summary'
 import { CommentList } from '@/features/comments/components/CommentList'
+import { AskPanel } from '@/features/comments/components/AskPanel'
 import { clearExplore, filtered, focusPredicate, restoreExplore, setPeople, useExplore } from '@/features/comments/explore'
 import { focusName } from '@/features/comments/analysis'
 import { exportComments, exportReport, toTable, toText } from '@/features/comments/exports'
@@ -18,13 +19,15 @@ type Tab = 'seguimiento' | 'explorar'
 function Explore() {
   const s = useExplore()
   const semLevel = usePrefs((p) => p.semLevel)
-  const [view, setView] = useState<'list' | 'summary'>('summary')
+  const loc = useLocation()
+  const [view, setView] = useState<'list' | 'summary' | 'ask'>((loc.state as { view?: string } | null)?.view === 'ask' ? 'ask' : 'summary')
   const [onlyFocus, setOnlyFocus] = useState(true)
   const focusQ = usePrefs((p) => p.report.focus).trim()
   const [obtain, setObtain] = useState(false)
   useEffect(() => { restoreExplore() }, [])
   // solo al abrir otros comentarios se vuelve al resumen (responder o recalcular no cambia de pestaña)
-  useEffect(() => { setObtain(false); setView('summary') }, [s.loadId])
+  // (desde «Preguntar» de un seguimiento se abre directamente esa pestaña)
+  useEffect(() => { setObtain(false); setView((loc.state as { view?: string } | null)?.view === 'ask' ? 'ask' : 'summary') }, [s.loadId])  // eslint-disable-line react-hooks/exhaustive-deps
   if (!s.comments.length || obtain) return <Obtain />
   const list = filtered(s, semLevel).list
   // resumen de los comentarios que hablan de la marca y del enfoque (por defecto) o de todos
@@ -71,7 +74,7 @@ function Explore() {
         </Popover>
         </div>
       </div>
-      <Tabs value={view} onChange={setView} tabs={[{ id: 'summary', label: 'Resumen', icon: 'insights' }, { id: 'list', label: 'Comentarios', icon: 'forum', badge: s.comments.length.toLocaleString('es') }]} />
+      <Tabs value={view} onChange={setView} tabs={[{ id: 'summary', label: 'Resumen', icon: 'insights' }, { id: 'list', label: 'Comentarios', icon: 'forum', badge: s.comments.length.toLocaleString('es') }, { id: 'ask', label: 'Preguntar', icon: 'psychology_alt' }]} />
       {view === 'summary' ? (
         <>
           {focusList && (
@@ -84,7 +87,7 @@ function Explore() {
           )}
           <Summary list={onlyFocus && focusList ? focusList : s.comments} platform={s.meta?.platform || 'facebook'} onSearch={(q) => { setPeople([q.replace(/^@/, '')]); useExplore.setState({ sem: null }); setView('list') }} />
         </>
-      ) : <CommentList />}
+      ) : view === 'ask' ? <AskPanel /> : <CommentList />}
     </div>
   )
 }

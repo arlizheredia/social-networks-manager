@@ -203,6 +203,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
             {isRun ? <Button variant="danger" icon="stop" onClick={() => stopTracking(t.id)}>Detener</Button>
               : <Button icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
             <Button variant="outlined" icon="forum" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar') }}>Ver comentarios</Button>
+            <Button variant="outlined" icon="psychology_alt" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar', { state: { view: 'ask' } }) }}>Preguntar</Button>
             <Button variant="outlined" icon="summarize" disabled={!pr.comments} onClick={() => nav(`/informes?t=${t.id}`)}>Crear informe</Button>
             {!isRun && onEdit && <Button variant="text" icon="edit" onClick={onEdit}>Editar</Button>}
             {!isRun && t.status !== 'draft' && <Button variant="text" icon="inventory_2" onClick={async () => { await collapseRows([t.id]); await finishTracking(t); toast(`«${t.name}» archivado: sigue en el historial y en los informes`) }}>Archivar</Button>}
