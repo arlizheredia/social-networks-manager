@@ -91,12 +91,45 @@ function TrackDialog({ open, onClose, postIds, edit }: { open: boolean; onClose:
   )
 }
 
+/** Añadir publicaciones: una (con su nombre) o varias a la vez (un enlace por línea). */
+function AddPostsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [url, setUrl] = useState('')
+  const [name, setName] = useState('')
+  const [many, setMany] = useState('')
+  const [multi, setMulti] = useState(false)
+  const close = () => { setUrl(''); setName(''); setMany(''); onClose() }
+  const can = multi ? !!many.trim() : !!url.trim()
+  const add = async () => {
+    if (!can) return
+    const n = multi ? await addPosts(many.split(/[\s,]+/)) : await addPosts([url], name)
+    if (n) close()
+  }
+  return (
+    <Dialog open={open} onClose={close} title="Añadir publicaciones" icon={<Icon name="add_link" className="text-primary" />}
+      actions={<><Button variant="text" onClick={close}>Cancelar</Button><Button icon="add" disabled={!can} onClick={add}>{multi ? 'Añadir todas' : 'Añadir'}</Button></>}>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Chip selected={!multi} onClick={() => setMulti(false)}>Una publicación</Chip>
+        <Chip selected={multi} onClick={() => setMulti(true)}>Varias a la vez</Chip>
+      </div>
+      {multi ? (
+        <Field label="Enlaces (uno por línea)">
+          <Textarea rows={6} autoFocus placeholder={'https://www.facebook.com/…\nhttps://www.instagram.com/p/…'} value={many} onChange={(e) => setMany(e.target.value)} />
+        </Field>
+      ) : (
+        <div className="space-y-3">
+          <Field label="Enlace"><Input icon="link" autoFocus placeholder="Enlace de una publicación o de la pestaña Opiniones de la página" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} /></Field>
+          <Field label="Nombre (recomendado)"><Input placeholder="Para reconocerla en la lista y en los informes" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void add() }} /></Field>
+        </div>
+      )}
+      <p className="mt-2 text-xs text-text-2">Facebook, Instagram o TikTok: la red se detecta sola. Las publicaciones repetidas no se duplican.</p>
+    </Dialog>
+  )
+}
+
 function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   const posts = useTR((s) => s.posts)
   const pubVer = useExtension((s) => s.publisher)
-  const [url, setUrl] = useState('')
-  const [name, setName] = useState('')
-  const [many, setMany] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
   // en segundo plano, al mostrar la lista: se leen el texto, el autor y la fecha de las que no los tienen (una vez por
@@ -112,38 +145,28 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   const toExport = ids.length ? posts.filter((p) => sel.has(p.id)) : posts.filter((p) => !p.hidden)
   return (
     <Card>
-      <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" />
+      <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" actions={<>
+        <Button size="sm" variant="tonal" icon="add" onClick={() => setAdding(true)}>Añadir</Button>
+      <Popover trigger={(o) => <IconButton icon="import_export" label="Importar / exportar publicaciones" className="self-center" onClick={o} />}>
+        {(close) => <>
+          <MenuItem icon="upload_file" onClick={() => { close(); fileRef.current?.click() }}>Importar desde archivo (JSON, CSV, TXT)</MenuItem>
+          <MenuItem icon="data_object" disabled={!posts.length} onClick={() => { close(); exportPosts(toExport, 'json') }}>Exportar {ids.length ? `${ids.length} seleccionada${ids.length === 1 ? '' : 's'}` : 'todas'} (JSON)</MenuItem>
+          <MenuItem icon="table_view" disabled={!posts.length} onClick={() => { close(); exportPosts(toExport, 'csv') }}>Exportar {ids.length ? `${ids.length} seleccionada${ids.length === 1 ? '' : 's'}` : 'todas'} a Excel (CSV)</MenuItem>
+        </>}
+      </Popover>
+      <input ref={fileRef} type="file" hidden accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/plain" onChange={async (e) => {
+        const f = e.target.files?.[0]; e.target.value = ''
+        if (!f) return
+        try { await importPosts(parsePostsFile(await f.text(), f.name)) } catch (err) { toast('No se pudo leer el archivo: ' + (err as Error).message) }
+      }} />
+      </>} />
+      <AddPostsDialog open={adding} onClose={() => setAdding(false)} />
       {pubVer && !versionAtLeast(pubVer, POSTINFO_VERSION) && <Banner tone="warn" className="mb-3">Para leer bien el título, el texto y el autor de las publicaciones, actualiza la extensión de Chrome a la versión {POSTINFO_VERSION} o superior (Ajustes › Extensión).</Banner>}
-      {many == null ? (
-        <div className="flex flex-wrap gap-2">
-          <div className="min-w-[min(100%,15rem)] flex-[2]"><Input icon="link" placeholder="Enlace de una publicación o de la pestaña Opiniones de la página" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={async (e) => { if (e.key === 'Enter' && url.trim()) { if (await addPosts([url], name)) { setUrl(''); setName('') } } }} /></div>
-          <div className="min-w-[min(100%,10rem)] flex-1"><Input placeholder="Nombre (recomendado)" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <Button icon="add" disabled={!url.trim()} onClick={async () => { if (await addPosts([url], name)) { setUrl(''); setName('') } }}>Añadir</Button>
-          <Button variant="text" onClick={() => setMany('')}>Añadir varias</Button>
-          <Popover trigger={(o) => <IconButton icon="import_export" label="Importar / exportar publicaciones" className="self-center" onClick={o} />}>
-            {(close) => <>
-              <MenuItem icon="upload_file" onClick={() => { close(); fileRef.current?.click() }}>Importar desde archivo (JSON, CSV, TXT)</MenuItem>
-              <MenuItem icon="data_object" disabled={!posts.length} onClick={() => { close(); exportPosts(toExport, 'json') }}>Exportar {ids.length ? `${ids.length} seleccionada${ids.length === 1 ? '' : 's'}` : 'todas'} (JSON)</MenuItem>
-              <MenuItem icon="table_view" disabled={!posts.length} onClick={() => { close(); exportPosts(toExport, 'csv') }}>Exportar {ids.length ? `${ids.length} seleccionada${ids.length === 1 ? '' : 's'}` : 'todas'} a Excel (CSV)</MenuItem>
-            </>}
-          </Popover>
-          <input ref={fileRef} type="file" hidden accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/plain" onChange={async (e) => {
-            const f = e.target.files?.[0]; e.target.value = ''
-            if (!f) return
-            try { await importPosts(parsePostsFile(await f.text(), f.name)) } catch (err) { toast('No se pudo leer el archivo: ' + (err as Error).message) }
-          }} />
-        </div>
-      ) : (
-        <div>
-          <Textarea rows={5} placeholder="Un enlace por línea" value={many} onChange={(e) => setMany(e.target.value)} />
-          <div className="mt-2 flex gap-2"><Button onClick={async () => { await addPosts(many.split(/[\s,]+/)); setMany(null) }}>Añadir todas</Button><Button variant="text" onClick={() => setMany(null)}>Cancelar</Button></div>
-        </div>
-      )}
-      <p className="mt-1.5 text-xs text-text-2">La red se detecta sola. Las publicaciones repetidas no se duplican.</p>
       {!!needKey && !!pubVer && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-2"><Icon name="progress_activity" className="animate-spin !text-[14px]" />Leyendo el título y el autor de las publicaciones nuevas…</p>}
+      {!posts.length && <Empty icon={<Icon name="add_link" />} title="Aún no hay publicaciones">Añade las publicaciones de Facebook, Instagram o TikTok que quieres seguir.<div className="mt-3"><Button icon="add" onClick={() => setAdding(true)}>Añadir publicaciones</Button></div></Empty>}
       {!!posts.length && (
         <>
-          <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
             <input type="checkbox" aria-label="Seleccionar todas" className="ml-[13px] size-4 shrink-0 accent-[var(--primary)]" checked={list.length > 0 && list.every((p) => sel.has(p.id))} onChange={(e) => setSel(e.target.checked ? new Set(list.map((p) => p.id)) : new Set())} />
             <div className="min-w-[min(100%,10rem)] flex-1"><Input icon="search" className="!h-10" placeholder="Buscar publicación" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             {ids.length > 0 && <>
@@ -209,15 +232,21 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
     <>
           {t.halt && <Banner tone="err" className="mb-3"><b>Se detuvo la extracción</b> en «{t.halt.post}»: {t.halt.error}</Banner>}
           {(() => { const n = t.postIds.filter((id) => t.items[id]?.aged).length; return n ? <Banner tone="warn" icon="history" className="mb-3"><b>{countTxt(n, 'publicación ya no se sigue', 'publicaciones ya no se siguen')}</b> porque {n === 1 ? 'tiene' : 'tienen'} más de {dTxt(maxAgeDays())} desde que se {n === 1 ? 'publicó' : 'publicaron'}: ya no se extraen sus comentarios nuevos, pero los guardados se conservan y siguen en los informes. El límite se cambia en Ajustes › Comentarios.</Banner> : null })()}
-          <div className="mb-3 flex flex-wrap gap-2">
-            {isRun ? <Button variant="danger" icon="stop" onClick={() => stopTracking(t.id)}>Detener</Button>
-              : <Button variant="tonal" icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
-            <Button variant="outlined" icon="forum" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar') }}>Ver comentarios</Button>
-            <Button variant="outlined" icon="psychology_alt" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar', { state: { view: 'ask' } }) }}>Preguntar</Button>
-            <Button variant="outlined" icon="summarize" disabled={!pr.comments} onClick={() => nav(`/informes?t=${t.id}`)}>Crear informe</Button>
-            {!isRun && onEdit && <Button variant="text" icon="edit" onClick={onEdit}>Editar</Button>}
-            {!isRun && t.status !== 'draft' && <Button variant="text" icon="inventory_2" onClick={async () => { await collapseRows([t.id]); await finishTracking(t); toast(`«${t.name}» archivado: sigue en el historial y en los informes`) }}>Archivar</Button>}
-            {!isRun && <Button variant="text" icon="delete" className="!text-error" onClick={async () => { if (await confirmBox('¿Eliminar el seguimiento?', 'Irá a la papelera con sus comentarios: se puede restaurar en Ajustes › Datos.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }}>Eliminar</Button>}
+          {/* una sola línea: botones pequeños que se pueden estrechar (el texto se recorta) y el menú al final */}
+          <div className="mb-3 flex items-center gap-2 [&>button]:min-w-0 [&>button]:!shrink">
+            {isRun ? <Button size="sm" variant="danger" icon="stop" onClick={() => stopTracking(t.id)}>Detener</Button>
+              : <Button size="sm" variant="tonal" icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
+            <Button size="sm" variant="outlined" icon="forum" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar') }}>Ver comentarios</Button>
+            <Button size="sm" variant="outlined" icon="summarize" disabled={!pr.comments} onClick={() => nav(`/informes?t=${t.id}`)}>Crear informe</Button>
+            {/* opciones secundarias en el menú de tres puntos, a la derecha */}
+            <Popover align="right" wrapClassName="ml-auto shrink-0" trigger={(o) => <IconButton icon="more_vert" label="Más opciones" onClick={o} />}>
+              {(close) => <>
+                <MenuItem icon="psychology_alt" disabled={!pr.comments} onClick={async () => { close(); await openTrackingComments([t.id]); nav('/comentarios/explorar', { state: { view: 'ask' } }) }}>Preguntar</MenuItem>
+                {!isRun && onEdit && <MenuItem icon="edit" onClick={() => { close(); onEdit() }}>Editar</MenuItem>}
+                {!isRun && t.status !== 'draft' && <MenuItem icon="inventory_2" onClick={async () => { close(); await collapseRows([t.id]); await finishTracking(t); toast(`«${t.name}» archivado: sigue en el historial y en los informes`) }}>Archivar</MenuItem>}
+                {!isRun && <><div className="my-1 h-px bg-outline-2" /><MenuItem icon="delete" danger onClick={async () => { close(); if (await confirmBox('¿Eliminar el seguimiento?', 'Irá a la papelera con sus comentarios: se puede restaurar en Ajustes › Datos.', 'Eliminar', true)) { await collapseRows([t.id]); deleteTracking(t.id) } }}>Eliminar</MenuItem></>}
+              </>}
+            </Popover>
           </div>
           <div className="space-y-1">
             {t.postIds.map((id) => {
