@@ -11,7 +11,9 @@ import { postLabel, type Post, type Tracking as T } from '../db'
 import { maxAgeDays, setPrefs, usePrefs } from '../prefs'
 
 /** Días que le quedan a una publicación antes de dejar de seguirse (null si no se sabe su fecha o no tiene límite). */
-const daysLeft = (p: Post | undefined) => { if (!p || p.keepAge || isReviewsUrl(p.url)) return null; const a = postAgeDays(p, []); return a == null ? null : maxAgeDays() - a }
+/** Días que le quedan de seguimiento según su fecha (null si no se sabe o no tiene límite). */
+const ageLeft = (p: Post | undefined) => { if (!p || isReviewsUrl(p.url)) return null; const a = postAgeDays(p, []); return a == null ? null : maxAgeDays() - a }
+const daysLeft = (p: Post | undefined) => { if (!p || isReviewsUrl(p.url)) return null; const a = postAgeDays(p, []); return a == null ? null : maxAgeDays() - a }
 const dTxt = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`
 import { platName } from '../text'
 import {
@@ -111,7 +113,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
   return (
     <Card>
       <CardHead step={1} title="Publicaciones" sub="Las publicaciones de Facebook, Instagram o TikTok que revisas cada día" />
-      {pubVer && !versionAtLeast(pubVer, POSTINFO_VERSION) && <Banner tone="warn" className="mb-3">Para leer bien la fecha, el texto y el autor de las publicaciones, actualiza la extensión de Chrome a la versión {POSTINFO_VERSION} o superior (Ajustes › Extensión).</Banner>}
+      {pubVer && !versionAtLeast(pubVer, POSTINFO_VERSION) && <Banner tone="warn" className="mb-3">Para leer bien el título, el texto y el autor de las publicaciones, actualiza la extensión de Chrome a la versión {POSTINFO_VERSION} o superior (Ajustes › Extensión).</Banner>}
       {many == null ? (
         <div className="flex flex-wrap gap-2">
           <div className="min-w-[min(100%,15rem)] flex-[2]"><Input icon="link" placeholder="Enlace de una publicación o de la pestaña Opiniones de la página" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={async (e) => { if (e.key === 'Enter' && url.trim()) { if (await addPosts([url], name)) { setUrl(''); setName('') } } }} /></div>
@@ -138,7 +140,7 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
         </div>
       )}
       <p className="mt-1.5 text-xs text-text-2">La red se detecta sola. Las publicaciones repetidas no se duplican.</p>
-      {!!needKey && !!pubVer && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-2"><Icon name="progress_activity" className="animate-spin !text-[14px]" />Leyendo la fecha y el texto de las publicaciones que faltan…</p>}
+      {!!needKey && !!pubVer && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-2"><Icon name="progress_activity" className="animate-spin !text-[14px]" />Leyendo el título y el autor de las publicaciones nuevas…</p>}
       {!!posts.length && (
         <>
           <div className="mt-4 mb-2 flex flex-wrap items-center gap-2">
@@ -157,18 +159,13 @@ function PostsCard({ onTrack }: { onTrack: (ids: string[]) => void }) {
                 <div className="min-w-0 flex-1"><div className="truncate">{postLabel(p)}</div><div className="truncate text-xs text-text-2">{platName(p.platform)}{p.author ? ' · ' + p.author : ''}{ts != null && <> · <span title={fmtDate(ts)}>{fmtAgo(ts)}</span></>} · <a href={p.url} target="_blank" rel="noopener">{p.url.replace(/^https?:\/\/(www\.)?/, '')}</a></div>
                   {(() => {
                     const l = daysLeft(p)
-                    if (!p.keepAge && (l == null || l > 5)) return null
-                    // a demanda: seguirla aunque pase el límite de días (o volver a seguir una que ya lo pasó)
-                    return (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                        <span className={p.keepAge ? 'text-text-2' : 'text-warn'}>{p.keepAge ? `Se sigue aunque pase el límite de ${dTxt(maxAgeDays())}` : l! < 0 ? `Tiene más de ${dTxt(maxAgeDays())}: ya no se sigue en los seguimientos (sus comentarios se conservan)` : l === 0 ? 'Hoy es su último día de seguimiento' : `Deja de seguirse en ${dTxt(l!)} (límite: ${dTxt(maxAgeDays())})`}</span>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-text-2">
-                          <Toggle small checked={!!p.keepAge} label="Seguir aunque pase el límite de días" onChange={(v) => { updatePost({ ...p, keepAge: v || undefined }); toast(v ? `«${postLabel(p)}» se seguirá aunque pase el límite de días` : `«${postLabel(p)}» dejará de seguirse al pasar el límite de días`, 'history') }} />
-                          {l != null && l < 0 && !p.keepAge ? 'Volver a seguirla' : 'Seguir aunque pase el límite'}
-                        </label>
-                      </div>
-                    )
+                    if (p.paused && (l == null || l >= 0)) return <div className="text-xs text-text-2">No se sigue: la pausaste tú (sus comentarios se conservan)</div>
+                    return l == null || l > 5 ? null : <div className="text-xs text-warn">{l < 0 ? `Tiene más de ${dTxt(maxAgeDays())}: ya no se sigue en los seguimientos (sus comentarios se conservan)` : l === 0 ? 'Hoy es su último día de seguimiento' : `Deja de seguirse en ${dTxt(l)} (límite: ${dTxt(maxAgeDays())})`}</div>
                   })()}</div>
+                {/* «Seguir»: encendido por defecto; apagarlo deja de seguirla ya, antes de su fecha (solo mientras no haya vencido) */}
+                {(ageLeft(p) ?? 0) >= 0
+                  ? <span className="grid size-10 shrink-0 place-items-center"><Toggle small checked={!p.paused} label={p.paused ? 'No se sigue (la pausaste): pulsa para volver a seguirla' : 'Se sigue: pulsa para dejar de seguirla'} onChange={(v) => { updatePost({ ...p, paused: v ? undefined : true }); toast(v ? `«${postLabel(p)}» se vuelve a seguir desde la próxima actualización` : `«${postLabel(p)}» deja de seguirse; sus comentarios se conservan`, v ? 'track_changes' : 'pause_circle') }} /></span>
+                  : <span className="size-10 shrink-0" aria-hidden />}
                 <IconButton size="sm" icon="edit" label="Renombrar" onClick={() => { const n = prompt('Nombre para identificarla:', p.name || postLabel(p)); if (n != null) updatePost({ ...p, name: n.trim().slice(0, 120) }) }} />
                 <IconButton size="sm" icon="delete" label="Eliminar" onClick={async () => { if (await confirmBox('¿Eliminar publicación?', `Se quitará «${postLabel(p)}» de la lista. Si está en un seguimiento se conserva en él (con su enlace y sus comentarios) y se puede seguir extrayendo.`, 'Eliminar', true)) { await collapseRows([p.id]); await deletePosts([p.id]); if (sel.has(p.id)) { const s2 = new Set(sel); s2.delete(p.id); setSel(s2) } } }} />
               </div>
@@ -228,7 +225,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
               if (!it) return null
               const st = it.status === 'running' ? (it.phase === 'retry' && it.retry ? (it.retry.max ? `Reintento ${it.retry.attempt} de ${it.retry.max} en ${it.retry.left} s` : `Reintento ${it.retry.attempt} en ${it.retry.left} s · sigue sola cuando vuelva la conexión`) + (it.retry.offline ? ' (sin conexión)' : '') : it.phase === 'opening' ? 'Abriendo la publicación…' : `Extrayendo… ${it.count || 0}${it.total ? ' de ' + it.total : ''} comentarios`)
                 : it.status === 'done' ? `${countTxt(it.count || 0, 'comentario', 'comentarios')}${it.total && (it.count || 0) < it.total ? ` de ${it.total.toLocaleString('es')} según la red` : ''}${it.newCount != null ? ` · ${it.newCount ? '+' + countTxt(it.newCount, 'nuevo', 'nuevos') : 'sin nuevos'}` : ''}${it.mode === 'full' ? ' · primera extracción' : it.mode === 'catch' ? ' · continuó con los que faltaban' : ''}${it.more && it.total ? ` · quedan ~${countTxt(Math.max(0, it.total - (it.count || 0)), 'comentario', 'comentarios')}: pulsa Continuar` : ''}${it.limitReached ? ' · límite alcanzado' : ''}${it.partial ? ' · parcial' : ''}`
-                : it.status === 'error' ? `Error: ${it.error}` : it.status === 'skipped' ? (it.aged ? `Ya no se sigue: publicada hace ${dTxt(it.aged.days)} (el límite es ${dTxt(it.aged.max)}; Ajustes › Comentarios, o «Volver a seguirla» en la lista de publicaciones). Sus comentarios guardados se conservan.` : 'Omitida') : it.partial ? `Parcial: ${countTxt(it.count || 0, 'comentario', 'comentarios')}` : 'Pendiente'
+                : it.status === 'error' ? `Error: ${it.error}` : it.status === 'skipped' ? (it.paused ? 'No se sigue: la pausaste tú en la lista de publicaciones. Sus comentarios guardados se conservan.' : it.aged ? `Ya no se sigue: publicada hace ${dTxt(it.aged.days)} (el límite es ${dTxt(it.aged.max)}; Ajustes › Comentarios). Sus comentarios guardados se conservan.` : 'Omitida') : it.partial ? `Parcial: ${countTxt(it.count || 0, 'comentario', 'comentarios')}` : 'Pendiente'
               return (
                 <div key={id} className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-text/4">
                   <Icon name={it.aged ? 'history' : { pending: 'schedule', running: 'progress_activity', done: 'check_circle', error: 'error', skipped: 'block' }[it.status]} className={cn('!text-[20px]', it.aged ? 'text-warn' : it.status === 'done' ? 'text-success' : it.status === 'error' ? 'text-error' : 'text-text-2', it.status === 'running' && 'animate-spin')} />

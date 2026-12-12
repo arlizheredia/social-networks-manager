@@ -86,16 +86,17 @@ describe('Seguimientos en paralelo', () => {
     expect(useTR.getState().tracks[0].status).toBe('done')
   })
 
-  it('una publicación antigua con «Seguir aunque pase el límite» se sigue extrayendo', async () => {
+  it('una publicación pausada por el usuario («Seguir» apagado) no se extrae; las demás sí', async () => {
     const { useTR, runTracking } = await import('@/features/comments/tracking')
     const ago = (d: number) => new Date(Date.now() - d * 864e5).toISOString()
     const post = (id: string, x: Record<string, unknown>) => ({ id, url: 'https://www.facebook.com/x/posts/' + id, platform: 'facebook' as const, name: id, title: '', author: '', addedAt: '', method: 'extension' as const, notes: '', ...x })
-    useTR.setState({ posts: [post('k1', { publishedAt: ago(60), keepAge: true }), post('k2', { publishedAt: ago(60) })], tracks: [{ id: 'D', name: 'D', createdAt: '2026-11-27T10:00:00Z', status: 'draft', date: '2026-11-27', postIds: ['k1', 'k2'], items: {}, fbOrder: 'all', fbLimit: 1500 }], loaded: true })
+    useTR.setState({ posts: [post('k1', { publishedAt: ago(3), paused: true }), post('k2', { publishedAt: ago(3) })], tracks: [{ id: 'D', name: 'D', createdAt: '2026-11-27T10:00:00Z', status: 'draft', date: '2026-11-27', postIds: ['k1', 'k2'], items: {}, fbOrder: 'all', fbLimit: 1500 }], loaded: true })
     order.length = 0
     await runTracking('D')
-    expect(order.map((u) => u.split('/').pop())).toEqual(['k1'])
+    expect(order.map((u) => u.split('/').pop())).toEqual(['k2'])
     const it3 = useTR.getState().tracks[0].items
-    expect(it3.k1.aged).toBeUndefined()
-    expect(it3.k2.aged).toEqual({ days: 60, max: 30 })
+    expect(it3.k1).toMatchObject({ status: 'skipped', paused: true })
+    expect(it3.k1.note).toMatch(/la pausaste tú/)
+    expect(it3.k2.paused).toBeUndefined()
   })
 })

@@ -154,20 +154,14 @@ export function postAgeDays(p: Pick<Post, 'publishedAt' | 'firstCommentAt'>, com
 }
 
 /**
- * ¿Hay que leerle los datos a esta publicación? Se lee una sola vez por publicación: las que nunca se intentaron
- * (texto, autor o fecha) o las que siguen incompletas y aún no se abrieron en profundidad (Facebook esconde
- * la fecha y la descripción de muchos vídeos y enlaces compartidos). Después queda guardado y no se repite.
+ * ¿Hay que leerle los datos (título, texto y autor) a esta publicación? Una sola vez por publicación y lector, con la
+ * lectura rápida (sin abrir pestañas). La fecha de publicación no se busca aquí: la trae la extracción de comentarios.
  */
 export function postNeedsInfo(p: Post, reader: string = POSTINFO_VERSION): boolean {
   if (p.hidden || isReviewsUrl(p.url)) return false
   if (!p.infoAt && !p.infoTriedAt) return true // nunca se le leyó
   // leída con otro lector (uno anterior podía tomar datos de otra publicación de la página): se vuelve a leer una vez
-  if (p.infoVer !== reader) return true
-  // ya se abrió con este lector: no se repite sola (si el lector mejora, se vuelve a leer una vez)
-  if (p.deepAt && p.deepVer === reader) return false
-  if (postDate(p) == null) return !p.deepAt || p.deepVer !== reader
-  // con fecha pero incompleta (falta el texto de su descripción o el autor): se intenta una vez
-  return !(p.text && p.author)
+  return p.infoVer !== reader
 }
 
 /** Ordena por fecha de publicación, de la más reciente a la más antigua; las que aún no tienen fecha, al final. */
@@ -213,39 +207,39 @@ export function postInfoPatch(p: Post, r: Record<string, unknown>, now = new Dat
   if (title && !loginTitle && (!p.title || replace)) ch.title = title
   if (text && !loginText && text !== p.text) ch.text = text
   if (author && author !== p.author) ch.author = author
-  const date = r.date ? parseFbDate(String(r.date), now) : null
-  if (date && okPostTs(Date.parse(date)) && date !== p.publishedAt) ch.publishedAt = date
+  // (la fecha de publicación no se toma de aquí: la trae la extracción de comentarios)
   return ch
 }
 
-/** Una lectura por publicación: la profunda sirve para todo; la rápida no sirve para la profunda (que espera a que acabe). */
-const HYDRATING = new Map<string, { deep: boolean; promise: Promise<Post | null> }>()
-/** Lee de la red los datos de una publicación (texto, autor, fecha e imagen), igual que la vista previa de Publicar. */
-export function hydratePost(id: string, deep = false): Promise<Post | null> {
+/** Una lectura por publicación a la vez. */
+const HYDRATING = new Map<string, Promise<Post | null>>()
+/**
+ * Lee de la red el título, el texto y el autor de una publicación con la lectura rápida (el HTML de la página, sin abrir
+ * pestañas). La fecha de publicación la trae la extracción de comentarios.
+ */
+export function hydratePost(id: string): Promise<Post | null> {
   const cur = HYDRATING.get(id)
-  if (cur && (cur.deep || !deep)) return cur.promise
-  const prev = cur ? cur.promise.then(() => null, () => null) : Promise.resolve(null)
-  const job = { deep, promise: prev.then(() => doHydratePost(id, deep)) }
+  if (cur) return cur
+  const job = doHydratePost(id)
   HYDRATING.set(id, job)
   const clear = () => { if (HYDRATING.get(id) === job) HYDRATING.delete(id) }
-  job.promise.then(clear, clear)
-  return job.promise
+  job.then(clear, clear)
+  return job
 }
-async function doHydratePost(id: string, deep: boolean): Promise<Post | null> {
+async function doHydratePost(id: string): Promise<Post | null> {
   const p = useTR.getState().posts.find((x) => x.id === id)
   if (!p) return null
-  // (una lectura rápida repetida en el mismo momento no aporta nada: ya la hizo otra llamada)
-  if (!deep && p.infoTriedAt && Date.now() - Date.parse(p.infoTriedAt) < 60e3) return p
+  // (una lectura repetida en el mismo momento no aporta nada: ya la hizo otra llamada)
+  if (p.infoTriedAt && Date.now() - Date.parse(p.infoTriedAt) < 60e3) return p
   const reader = postReader()
   if (!reader) return p
   /** Se anota el intento aunque falle: así no se repite solo en cada recarga (una vez por publicación). */
-  const mark = () => { const now = new Date().toISOString(); return { infoTriedAt: now, infoVer: reader, ...(deep ? { deepAt: now, deepVer: reader } : {}) } }
+  const mark = () => ({ infoTriedAt: new Date().toISOString(), infoVer: reader })
   try {
-    // «deep» abre la publicación en una pestaña en segundo plano cuando el HTML no trae la fecha (Facebook la esconde)
-    const r = await publisherCommand('postinfo', { url: p.url, deep, image: false }, deep ? 90000 : 45000)
+    const r = await publisherCommand('postinfo', { url: p.url, deep: false, image: false }, 45000)
     const cur = useTR.getState().posts.find((x) => x.id === id) || p
     if (!r.ok) { await updatePost({ ...cur, ...mark() }); return cur }
-    const np = { ...cur, ...postInfoPatch(cur, r, undefined, deep || cur.infoVer !== reader), ...mark() }
+    const np = { ...cur, ...postInfoPatch(cur, r, undefined, cur.infoVer !== reader), ...mark() }
     await updatePost(np)
     return np
   } catch {
@@ -259,9 +253,8 @@ export async function hydratePosts(ids: string[]) { for (const id of ids) await 
 
 let MISSING_RUN = false
 /**
- * En segundo plano, al mostrar la lista: lee los datos (texto, autor, imagen y fecha) de las publicaciones que aún
- * no los tienen y, si la red no da la fecha en el HTML (Facebook suele esconderla), abre la publicación una vez.
- * Lo leído queda guardado: cada publicación se intenta una sola vez (lo decide `postNeedsInfo`).
+ * En segundo plano, al mostrar la lista: lee el título, el texto y el autor de las publicaciones que aún no los tienen,
+ * sin abrir pestañas. Lo leído queda guardado: cada publicación se intenta una sola vez (lo decide `postNeedsInfo`).
  */
 export async function hydrateMissingInfo() {
   const reader = postReader()
@@ -273,12 +266,8 @@ export async function hydrateMissingInfo() {
       const next = useTR.getState().posts.find((p) => !tried.has(p.id) && postNeedsInfo(p, reader))
       if (!next) break
       tried.add(next.id)
+      // (solo la lectura rápida: al mostrar la lista nunca se abren pestañas)
       await hydratePost(next.id)
-      const after = useTR.getState().posts.find((p) => p.id === next.id)
-      // si la lectura rápida no trajo la fecha (o la vista previa), se abre la publicación como en Publicar
-      // (si se sabe que no hay sesión en esa red, no se abre la pestaña: no habría nada que leer)
-      const ses = useTR.getState().sessions
-      if (after && postNeedsInfo(after, reader) && (!ses.known || !!ses[after.platform])) await hydratePost(next.id, true)
     }
   } finally { MISSING_RUN = false }
 }
@@ -771,10 +760,17 @@ export async function runTracking(tid: string, o: { /** en segundo plano (lectur
     // plan: todos la primera vez; después, solo los nuevos (a partir del índice de la publicación)
     const pc = await DB.pc(p.id).catch(() => ({ comments: [] as RawComment[], cursor: undefined }))
     const knownKeys = new Set(pc.comments.map(resKey))
-    // publicación antigua (más días que los de Ajustes): deja de seguirse; sus comentarios guardados se conservan
-    // (salvo que el usuario haya pedido seguirla igualmente: «Seguir aunque pase el límite»)
+    // pausada por el usuario (interruptor «Seguir» apagado): no se extrae; sus comentarios guardados se conservan
     const cur = useTR.getState().posts.find((x) => x.id === p.id) || p
-    const age = isReviewsUrl(p.url) || cur.keepAge ? null : postAgeDays(p, pc.comments), maxAge = maxAgeDays()
+    if (cur.paused) {
+      Object.assign(it, { status: 'skipped', phase: '', error: '', paused: true, note: 'No se sigue: la pausaste tú. Sus comentarios guardados se conservan.' })
+      delete it.retry; delete it.aged
+      await putTracking(t)
+      continue
+    }
+    delete it.paused
+    // publicación antigua (más días que los de Ajustes): deja de seguirse; sus comentarios guardados se conservan
+    const age = isReviewsUrl(p.url) ? null : postAgeDays(p, pc.comments), maxAge = maxAgeDays()
     if (age != null && age > maxAge) {
       Object.assign(it, { status: 'skipped', phase: '', error: '', aged: { days: age, max: maxAge }, note: `Publicada hace ${age} días: ya no se sigue (más de ${maxAge} días; se cambia en Ajustes › Comentarios). Sus comentarios guardados se conservan.` })
       delete it.retry
