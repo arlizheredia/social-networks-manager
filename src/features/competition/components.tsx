@@ -524,7 +524,7 @@ export function CompetitorsTab({ brand }: { brand: string }) {
                   {c.web?.snippet && <div className="truncate text-xs text-text-3">«{c.web.snippet}» · búsqueda: {c.web.query}</div>}
                 </div>
                 <div className="flex w-full items-center gap-1 sm:ml-auto sm:w-auto">
-                <Button size="sm" className="grow sm:grow-0" icon="check" onClick={() => { confirmCompetitor(c.id); toast(`«${c.name}» confirmado como competidor: entrará en el informe la próxima vez que actualices el análisis`) }}>Confirmar</Button>
+                <Button size="sm" variant="tonal" className="grow sm:grow-0" icon="check" onClick={() => { confirmCompetitor(c.id); toast(`«${c.name}» confirmado como competidor: entrará en el informe la próxima vez que actualices el análisis`) }}>Confirmar</Button>
                 <IconButton size="sm" icon="edit" label="Corregir ficha" onClick={() => setEdit(c)} />
                 <IconButton size="sm" icon="delete" label="Eliminar esta ficha" onClick={async () => { if (await confirmBox(`¿Eliminar «${c.name}»?`, 'Su ficha va a la papelera (se puede restaurar en Ajustes › Datos). Si vuelve a aparecer en una búsqueda, se creará de nuevo (para que no vuelva, usa Descartar).', 'Eliminar', true)) { await collapseRows([c.id]); removeCompetitor(c.id); toast(`«${c.name}» eliminado`) } }} />
                 <IconButton size="sm" icon="block" label="Descartar: no es un competidor (no volverá a aparecer)" onClick={async () => { await collapseRows([c.id]); deleteCompetitor(c.id); toast(`«${c.name}» descartado`) }} />
@@ -722,7 +722,7 @@ export function CompReportsTab() {
               </div>
               {/* en pantallas estrechas los botones ocupan todo el ancho */}
               <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:gap-1 [&>button]:grow sm:[&>button]:grow-0">
-                <Button size="sm" icon="description" onClick={async () => setView(reportView(await fullReport(last)))}>Ver informe</Button>
+                <Button size="sm" variant="tonal" icon="description" onClick={async () => setView(reportView(await fullReport(last)))}>Ver informe</Button>
                 {rs.length > 1 && <Button size="sm" variant="tonal" icon="timeline" onClick={async () => setView(evolutionView(a.id, a.provinces, await fullReports(rs)))}>Evolución</Button>}
                 <Button size="sm" variant="text" icon="refresh" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Actualizar</Button>
               </div>

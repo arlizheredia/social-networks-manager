@@ -24,7 +24,7 @@ export function Toaster() {
   return (
     <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4 md:bottom-6">
       {items.map((t) => (
-        <div key={t.id} className={`pointer-events-auto flex max-w-xl items-center gap-3 rounded-xl bg-text px-4 py-3 text-sm text-bg shadow-3 ${t.leaving ? 'anim-toast-out' : 'anim-toast-in'}`}>
+        <div key={t.id} className={`pointer-events-auto flex max-w-xl items-center gap-3 rounded bg-text px-4 py-3 text-sm text-bg shadow-3 ${t.leaving ? 'anim-toast-out' : 'anim-toast-in'}`}>
           {t.icon && <Icon name={t.icon} className="!text-[20px]" />}
           <span className="min-w-0 flex-1">{t.text}</span>
           {t.action && (t.action.href

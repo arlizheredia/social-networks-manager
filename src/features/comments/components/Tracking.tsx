@@ -201,7 +201,7 @@ function TrackBody({ t, onEdit }: { t: T; onEdit?: () => void }) {
           {(() => { const n = t.postIds.filter((id) => t.items[id]?.aged).length; return n ? <Banner tone="warn" icon="history" className="mb-3"><b>{countTxt(n, 'publicación ya no se sigue', 'publicaciones ya no se siguen')}</b> porque {n === 1 ? 'tiene' : 'tienen'} más de {dTxt(maxAgeDays())} desde que se {n === 1 ? 'publicó' : 'publicaron'}: ya no se extraen sus comentarios nuevos, pero los guardados se conservan y siguen en los informes. El límite se cambia en Ajustes › Comentarios.</Banner> : null })()}
           <div className="mb-3 flex flex-wrap gap-2">
             {isRun ? <Button variant="danger" icon="stop" onClick={() => stopTracking(t.id)}>Detener</Button>
-              : <Button icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
+              : <Button variant="tonal" icon={t.status === 'done' ? 'refresh' : 'play_arrow'} onClick={() => runTracking(t.id)} title={t.status === 'done' ? 'Extrae solo los comentarios nuevos desde la última vez' : undefined}>{t.status === 'draft' ? 'Iniciar' : t.status === 'done' && !t.postIds.some((id) => t.items[id]?.more) ? 'Buscar comentarios nuevos' : 'Continuar'}</Button>}
             <Button variant="outlined" icon="forum" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar') }}>Ver comentarios</Button>
             <Button variant="outlined" icon="psychology_alt" disabled={!pr.comments} onClick={async () => { await openTrackingComments([t.id]); nav('/comentarios/explorar', { state: { view: 'ask' } }) }}>Preguntar</Button>
             <Button variant="outlined" icon="summarize" disabled={!pr.comments} onClick={() => nav(`/informes?t=${t.id}`)}>Crear informe</Button>
@@ -281,7 +281,7 @@ export function TrackingPanel() {
   if (!loaded) return <SkeletonList rows={3} />
   return (
     <div className="space-y-4">
-      {!ext && <Banner tone="warn" icon="extension_off" action={<Button size="sm" onClick={() => setExtOpen(true)}>Instalar</Button>}>Para extraer automáticamente los comentarios necesitas la <b>extensión de Chrome</b>.</Banner>}
+      {!ext && <Banner tone="warn" icon="extension_off" action={<Button size="sm" variant="text" onClick={() => setExtOpen(true)}>Instalar</Button>}>Para extraer automáticamente los comentarios necesitas la <b>extensión de Chrome</b>.</Banner>}
       {/* en pantallas anchas, las publicaciones a la izquierda y los seguimientos a la derecha (más estrecha) */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <PostsCard onTrack={(ids) => setDlg({ open: true, ids, edit: null })} />

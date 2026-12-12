@@ -93,7 +93,7 @@ export default function PublishPage() {
           const total = state.groups.length, act = state.groups.filter((g) => g.active).length
           if (total && act) return null
           return (
-            <Banner tone="warn" icon="group_off" action={<Link to="/publicar/grupos"><Button size="sm" icon="group">Gestionar grupos</Button></Link>}>
+            <Banner tone="warn" icon="group_off" action={<Link to="/publicar/grupos"><Button size="sm" variant="text" icon="group">Gestionar grupos</Button></Link>}>
               <b>{total ? 'Todos tus grupos están desactivados' : 'Aún no tienes grupos'}</b>
               <div className="text-xs">{total ? `Tienes ${total} ${total === 1 ? 'grupo' : 'grupos'}, pero ninguno activo: actívalos para usarlos como destino.` : 'Para publicar necesitas al menos un grupo de Facebook como destino. Añádelos uno a uno o captúralos desde Facebook.'}</div>
             </Banner>

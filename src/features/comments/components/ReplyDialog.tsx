@@ -24,7 +24,7 @@ export function TeamDialog({ open, onClose }: { open: boolean; onClose: () => vo
     <Dialog open={open} onClose={onClose} title="Equipo que responde" actions={<Button onClick={() => { onClose(); useExplore.setState({}) }}>Listo</Button>}>
       <p className="mb-3 text-text-2">Las personas del equipo responden en nombre de la marca: sus comentarios no cuentan como pendientes y lo que responden queda atendido.</p>
       <div className="mb-3 flex flex-wrap gap-2">{prefs.team.map((m) => <span key={m.name} className="inline-flex items-center gap-1 rounded-lg bg-secondary-container py-1 pr-1 pl-3 text-sm text-on-secondary-container">{m.name}<IconButton size="sm" icon="close" label={`Quitar ${m.name}`} onClick={() => setPrefs({ team: prefs.team.filter((x) => x.name !== m.name) })} /></span>)}</div>
-      <div className="mb-3 flex gap-2"><div className="flex-1"><Input placeholder="Añadir por nombre o usuario" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { add(name); setName('') } }} /></div><Button onClick={() => { add(name); setName('') }}>Añadir</Button></div>
+      <div className="mb-3 flex gap-2"><div className="flex-1"><Input placeholder="Añadir por nombre o usuario" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { add(name); setName('') } }} /></div><Button variant="tonal" onClick={() => { add(name); setName('') }}>Añadir</Button></div>
       <Switch label="Contar al autor de la publicación como equipo" checked={prefs.teamPostAuthor} onChange={(v) => setPrefs({ teamPostAuthor: v })} />
       <Switch label="Considerar pendientes también las respuestas entre usuarios" checked={prefs.teamAllReplies} onChange={(v) => setPrefs({ teamAllReplies: v })} />
       {comments.length > 0 && (
@@ -83,7 +83,7 @@ export function ReplyDialog({ queue, start, onClose, goal }: { queue: Comment[];
     finally { setSending(false) }
   }
   return (
-    <Dialog open onClose={onClose} wide title={`Responder a ${c.authorName || 'comentario'}`}
+    <Dialog open onClose={onClose} wide closeButton title={`Responder a ${c.authorName || 'comentario'}`}
       actions={<>
         <span className="mr-auto self-center text-xs text-text-2">Pendiente {i + 1} de {queue.length}{Object.keys(done).length ? ` · ${Object.keys(done).length} respondido${Object.keys(done).length === 1 ? '' : 's'}` : ''}</span>
         <Button variant="text" disabled={i === 0} onClick={() => setI(i - 1)}>Anterior</Button>

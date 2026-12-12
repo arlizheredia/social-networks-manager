@@ -63,7 +63,7 @@ export function Preflight({ open, onClose }: { open: boolean; onClose: () => voi
         ))}
       </div>
       {locked && (
-        <Banner tone="warn" className="mt-4" action={<Button size="sm" variant="outlined" onClick={async () => {
+        <Banner tone="warn" className="mt-4" action={<Button size="sm" variant="text" onClick={async () => {
           if (await confirmBox('¿Quitar el bloqueo y publicar de todas maneras?', 'Si Facebook te mostró de verdad un aviso, seguir publicando puede provocar restricciones. Hazlo solo si comprobaste que fue una falsa alarma. La pausa y el límite diario siguen activos.', 'Publicar de todas maneras', true)) { setLock(null); toast('Bloqueo quitado') }
         }}>Publicar de todas maneras</Button>}>
           <b>¿Fue una falsa alarma?</b> Si has comprobado en Facebook que tu cuenta no tiene avisos, puedes quitar el bloqueo.

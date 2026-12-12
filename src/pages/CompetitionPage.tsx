@@ -127,7 +127,7 @@ function Analyses({ brand }: { brand: string }) {
             <label className="block text-xs text-text-2">Actualización automática<Select className="!h-10" value={every} onChange={(e) => setEvery(e.target.value as Every)}>{(Object.keys(EVERY_TXT) as Every[]).map((k) => <option key={k} value={k}>{EVERY_TXT[k]}</option>)}</Select></label>
           </div>
           {dup ? (
-            <Banner tone="warn" icon="block" action={<Button size="sm" icon="refresh" disabled={!!step} onClick={() => { setCreating(false); run(dup) }}>Actualizarlo</Button>}>
+            <Banner tone="warn" icon="block" action={<Button size="sm" variant="text" icon="refresh" disabled={!!step} onClick={() => { setCreating(false); run(dup) }}>Actualizarlo</Button>}>
               <b>Ya existe un análisis de {analysisName(dup.provinces)}.</b> No se puede crear otro con las mismas provincias; actualízalo para recoger la información nueva.
             </Banner>
           ) : <Button icon="radar" disabled={!provs.length || !!step || !!run0.research} onClick={create}>Crear y ejecutar el análisis</Button>}

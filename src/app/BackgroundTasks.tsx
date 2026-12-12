@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { Icon, toast } from '@/components/ui'
+import { Button, Icon, toast } from '@/components/ui'
 import { showRun, startRun, stopAfterCurrent, useRun, type RunState } from '@/features/publisher/run'
 import { usePublisher } from '@/features/publisher/store'
 import { entryTitle } from '@/features/publisher/logic'
@@ -62,8 +62,8 @@ function Interrupted({ icon, title, sub, pct, onContinue, onDismiss }: { icon: s
         <span className="flex items-center gap-1 text-sm font-medium"><Icon name={icon} className="!text-[16px] text-warn" /><span className="truncate">{title}</span></span>
         <span className="block truncate text-xs text-text-2">{sub}</span>
         <span className="mt-1 flex flex-wrap gap-1">
-          <button onClick={onContinue} className="rounded-full bg-primary px-3 py-1 text-xs font-medium text-on-primary">Continuar</button>
-          <button onClick={onDismiss} className="rounded-full px-3 py-1 text-xs font-medium text-text-2 hover:bg-text/8">Más tarde</button>
+          <Button size="sm" onClick={onContinue}>Continuar</Button>
+          <Button size="sm" variant="text" onClick={onDismiss}>Más tarde</Button>
         </span>
       </span>
     </div>

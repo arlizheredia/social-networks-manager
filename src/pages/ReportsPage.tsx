@@ -40,7 +40,7 @@ function WhatsAppDialog({ m, open, onClose }: { m: ReportModel; open: boolean; o
     } catch (e) { toast('IA: ' + (e as Error).message) }
   })
   return (
-    <Dialog open={open} onClose={onClose} title="Mensaje para WhatsApp" className="!w-[min(720px,calc(100vw-32px))]" icon={<Icon name="chat" className="text-success" />}
+    <Dialog open={open} onClose={onClose} closeButton title="Mensaje para WhatsApp" className="!w-[min(720px,calc(100vw-32px))]" icon={<Icon name="chat" className="text-success" />}
       actions={<><Button variant="text" icon="auto_awesome" disabled={!aiReady || busy} onClick={ai}>{busy ? 'Redactando…' : 'Redactar con IA'}</Button><Button variant="outlined" icon="open_in_new" onClick={() => window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener')}>Abrir en WhatsApp</Button><Button icon="content_copy" onClick={async () => toast((await copyText(text)) ? 'Mensaje copiado: pégalo en WhatsApp junto al informe' : 'No se pudo copiar')}>Copiar mensaje</Button></>}>
       <div className="mb-3 flex flex-wrap gap-3">
         <Field label="Tono" className="!mb-0"><Select value={prefs.waTone} onChange={(e) => setPrefs({ waTone: e.target.value as typeof prefs.waTone })}><option value="cercano">Cercano</option><option value="formal">Formal</option><option value="breve">Muy breve</option></Select></Field>

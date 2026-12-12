@@ -278,12 +278,12 @@ export default function HomePage() {
       )}
 
       {pendingRuns > 0 && (
-        <Banner tone="info" icon="pending_actions" action={<Link to="/historial"><Button size="sm">Ver</Button></Link>}>
+        <Banner tone="info" icon="pending_actions" action={<Link to="/historial"><Button size="sm" variant="text">Ver</Button></Link>}>
           <b>Tienes {pendingRuns === 1 ? 'una publicación a medias' : `${pendingRuns} publicaciones a medias`}.</b> Puedes reanudarla desde el Historial.
         </Banner>
       )}
       {runningT && (
-        <Banner tone="info" icon="progress_activity" action={<Link to="/comentarios"><Button size="sm">Ver</Button></Link>}>
+        <Banner tone="info" icon="progress_activity" action={<Link to="/comentarios"><Button size="sm" variant="text">Ver</Button></Link>}>
           <b>Extrayendo comentarios:</b> {runs.length > 1 ? `${runs.length} seguimientos en paralelo` : <>«{runningT.name}» · {trackProgress(runningT).pct} %</>}
         </Banner>
       )}
@@ -349,7 +349,7 @@ export default function HomePage() {
               <ul className="mb-2 space-y-0.5">{topRivals.map((c) => <li key={c.id} className="flex items-center gap-2 text-sm"><Icon name="storefront" className="!text-[16px] text-text-2" /><span className="flex-1 truncate">{c.name}</span><span className="text-xs text-text-2 tabular-nums">{c.mentions ? `${fmtNum(c.mentions)} ${c.mentions === 1 ? 'mención' : 'menciones'}` : c.provinces.slice(0, 2).join(', ')}</span></li>)}</ul>
             )}
             <div className="flex flex-wrap gap-1">
-              <Button size="sm" icon="radar" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Análisis</Button>
+              <Button size="sm" variant="tonal" icon="radar" onClick={() => { setRun({ tab: 'new' }); nav('/competencia') }}>Análisis</Button>
               {pendingRivals > 0 && <Button size="sm" variant="tonal" icon="fact_check" onClick={() => { setRun({ tab: 'comps' }); nav('/competencia') }}>Revisar {pendingRivals}</Button>}
               {lastComp && <Button size="sm" variant="text" icon="history" onClick={() => nav('/historial?tab=comp')}>Informes</Button>}
             </div>
@@ -367,7 +367,7 @@ export default function HomePage() {
               {!!infProv.length && <div>Por provincia: {infProv.map(([p, k], i) => <span key={p}>{i ? ' · ' : ''}{p} <b className="font-medium text-text tabular-nums">{k}</b></span>)}</div>}
             </div>}
             <div className="flex flex-wrap gap-1">
-              <Button size="sm" icon="campaign" onClick={() => { setRun({ tab: 'infl' }); nav('/competencia') }}>{infAct.length ? 'Ver influencers' : 'Buscar influencers'}</Button>
+              <Button size="sm" variant="tonal" icon="campaign" onClick={() => { setRun({ tab: 'infl' }); nav('/competencia') }}>{infAct.length ? 'Ver influencers' : 'Buscar influencers'}</Button>
             </div>
           </Card>
         </div>
