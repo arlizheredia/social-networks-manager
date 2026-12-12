@@ -34,7 +34,6 @@ function Analyses({ brand }: { brand: string }) {
   const comps = useCompetition((s) => s.competitors)
   const webSearch = useCompetition((s) => s.webSearch)
   const adLibrary = useCompetition((s) => s.adLibrary)
-  const telegram = useCompetition((s) => s.telegram)
   const hist = useCompHistory()
   useEffect(() => { if (!useCompHistory.getState().loaded) loadCompHistory() }, [])
   const aiReady = useAI((s) => s.installed)
@@ -137,7 +136,6 @@ function Analyses({ brand }: { brand: string }) {
         <CardHead title="Opciones de las actualizaciones" />
         <Switch label="Buscar en Internet" sub={ext ? `La extensión busca en Google, despacio y sin repetir búsquedas de los últimos 7 días, a ${brand} y a la competencia de cada provincia, lee los sitios encontrados y la IA completa las fichas. Los competidores nuevos quedan por confirmar.` : 'Necesita la extensión de Chrome (Ajustes › Extensión).'} checked={webSearch && !!ext} onChange={(v) => setComp({ webSearch: v })} />
         <Switch label="Biblioteca de anuncios (Facebook e Instagram)" sub={ext ? 'Busca los anuncios activos de cada competidor y anunciantes nuevos de combos: cuántos anuncios tiene, desde cuándo y qué ofertas y precios promociona.' : 'Necesita la extensión de Chrome (versión 2.3.6 o superior).'} checked={adLibrary && !!ext && webSearch} onChange={(v) => setComp({ adLibrary: v, ...(v ? { webSearch: true } : {}) })} />
-        <Switch label="Canales de Telegram" sub={ext ? 'Busca los canales públicos de la competencia (y de combos en tus provincias) y lee su catálogo: combos y precios publicados.' : 'Necesita la extensión de Chrome.'} checked={telegram && !!ext && webSearch} onChange={(v) => setComp({ telegram: v, ...(v ? { webSearch: true } : {}) })} />
         <p className="mt-2 text-xs text-text-2">Además, la IA busca a la competencia en los comentarios de tus seguimientos desde el inicio de cada análisis ({comps.length ? countTxt(comps.length, 'competidor detectado', 'competidores detectados') : 'aún sin competidores detectados'}). Si Google pide una verificación, la pestaña se abrirá al frente: resuélvela y la búsqueda seguirá sola.</p>
       </Card>
     </div>

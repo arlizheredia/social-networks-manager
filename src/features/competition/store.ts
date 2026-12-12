@@ -175,7 +175,7 @@ export const useCompetition = create<CompState>()(persist(() => ({
   // canales de Telegram: desactivados por defecto (se activan en Opciones de las actualizaciones)
   telegram: false as boolean,
 }), {
-  name: 'snm.competition', version: 10, storage: lazyStorage(),
+  name: 'snm.competition', version: 11, storage: lazyStorage(),
   migrate: (p0, v) => {
     const p = { analyses: [], ignored: [], webSearch: true, adLibrary: true, telegram: false, ...(p0 as object) } as unknown as CompState
     // los canales de Telegram pasan a estar desactivados por defecto (también en las copias guardadas antes)
@@ -184,6 +184,8 @@ export const useCompetition = create<CompState>()(persist(() => ({
     if (v < 9) p.adLibrary = false
     // la Biblioteca de anuncios vuelve a estar activada por defecto (ofertas pagadas de la competencia; una sola vez)
     if (v < 10) p.adLibrary = true
+    // la búsqueda en canales de Telegram se quitó de las opciones: queda desactivada para todos
+    if (v < 11) p.telegram = false
     // la periodicidad por defecto pasa a semanal: los análisis creados con el valor anterior (cada 2 semanas) se actualizan
     if (v < 7) p.analyses = (p.analyses || []).map((a) => (!a.every || a.every === '2weeks' ? { ...a, every: 'week' as const } : a))
     // antes el valor inicial era solo Santiago y Guantánamo: pasa a todo el oriente
