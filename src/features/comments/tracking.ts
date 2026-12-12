@@ -772,7 +772,9 @@ export async function runTracking(tid: string, o: { /** en segundo plano (lectur
     const pc = await DB.pc(p.id).catch(() => ({ comments: [] as RawComment[], cursor: undefined }))
     const knownKeys = new Set(pc.comments.map(resKey))
     // publicación antigua (más días que los de Ajustes): deja de seguirse; sus comentarios guardados se conservan
-    const age = isReviewsUrl(p.url) ? null : postAgeDays(p, pc.comments), maxAge = maxAgeDays()
+    // (salvo que el usuario haya pedido seguirla igualmente: «Seguir aunque pase el límite»)
+    const cur = useTR.getState().posts.find((x) => x.id === p.id) || p
+    const age = isReviewsUrl(p.url) || cur.keepAge ? null : postAgeDays(p, pc.comments), maxAge = maxAgeDays()
     if (age != null && age > maxAge) {
       Object.assign(it, { status: 'skipped', phase: '', error: '', aged: { days: age, max: maxAge }, note: `Publicada hace ${age} días: ya no se sigue (más de ${maxAge} días; se cambia en Ajustes › Comentarios). Sus comentarios guardados se conservan.` })
       delete it.retry

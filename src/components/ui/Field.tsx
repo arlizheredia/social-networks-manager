@@ -38,7 +38,7 @@ export function Select({ className, children, ...rest }: ComponentProps<'select'
 }
 
 /** Interruptor Material 3 (sin texto). Para un interruptor con etiqueta, usar Switch. */
-export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+export function Toggle({ checked, onChange, label, disabled, small }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; /** más pequeño, para una línea de texto */ small?: boolean }) {
   return (
     <button
       type="button"
@@ -51,6 +51,7 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
       className={cn(
         'relative inline-flex h-8 w-13 shrink-0 items-center rounded-full border-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40',
         checked ? 'border-primary bg-primary' : 'border-outline bg-surface-3',
+        small && '-my-1.5 -mr-4 origin-left scale-[.7]',
       )}
     >
       <span className={cn('absolute rounded-full transition-all duration-150', checked ? 'left-[22px] size-6 bg-on-primary' : 'left-1.5 size-4 bg-outline')} />
