@@ -1,5 +1,5 @@
 /** Estadísticas, equipo y pendientes, enfoque por IA y modelo de informe (portado de Social Comments Analyzer). */
-import { dot, embed } from '@/features/ai/engine'
+import { embed, sim } from '@/features/ai/engine'
 import { normName } from './db'
 import { getPrefs } from './prefs'
 import { COMMERCE_RE, ENTITY_STOP, brandIn, brandKeys, focusName, focusSubj, phraseNotName } from './normalize'
@@ -150,7 +150,7 @@ export async function focusMatch(list: Comment[], q: string, onProg?: (a: number
   if (need.length) {
     const [qv] = await embed([focusSubj(q)], 'query')
     const vs = await embed(need.map((c) => c.text), 'passage', onProg)
-    need.forEach((c, i) => { if (dot(qv, vs[i]) >= FOCUS_TH) keys.add(fkey(c)) })
+    need.forEach((c, i) => { if (sim(qv, vs[i]) >= FOCUS_TH) keys.add(fkey(c)) })
   }
   const byId = new Map(list.map((c) => [c.id, c]))
   list.forEach((c) => { if (!c.isTeam && (c.teamAnswered || c.brandStance || (implicit && c.aboutBrand))) keys.add(fkey(c)) })
@@ -175,7 +175,7 @@ export async function semanticScores(list: Comment[], q: string, onProg?: (a: nu
   const vs = await embed(items.map((c) => c.text), 'passage', onProg)
   const qn = normName(q).split(/\s+/).filter((w) => w.length > 2)
   const scores = new Map<string, number>()
-  items.forEach((c, i) => { let s = dot(qv, vs[i]); const t = normName(c.text); if (qn.length && qn.every((w) => t.includes(w))) s = Math.max(s, 0.99); scores.set(c.id, s) })
+  items.forEach((c, i) => { let s = sim(qv, vs[i]); const t = normName(c.text); if (qn.length && qn.every((w) => t.includes(w))) s = Math.max(s, 0.99); scores.set(c.id, s) })
   return scores
 }
 

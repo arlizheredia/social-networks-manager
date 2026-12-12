@@ -1,18 +1,22 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Banner, Button, Dialog, Icon, toast, confirmBox } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { download } from '@/lib/util'
-import { AI_MODELS, AI_PACK, exportPack, installFromFile, installFromFolder, installFromInternet, uninstall, useAI } from './engine'
+import { AI_PACK, AI_TIERS, chooseTier, exportPack, hasGpu, installFromFile, installFromFolder, installFromInternet, tierMb, uninstall, useAI, type AITier } from './engine'
 
-/** Panel único de la IA de la app: instalar (Internet o archivo), exportar paquete y desinstalar. */
+const fmtMb = (mb: number) => (mb >= 1000 ? `${(mb / 1000).toFixed(1).replace('.', ',')} GB` : `${Math.round(mb)} MB`)
+
+/** Panel único de la IA de la app: elegir el nivel (ligera o recomendada), instalar (Internet o archivo), exportar y desinstalar. */
 export function AIPanel() {
-  const { installed, busy, pct, mb, step, error, mode } = useAI()
+  const { have, tier, want, busy, pct, mb, step, error, mode } = useAI()
   const fileRef = useRef<HTMLInputElement>(null)
   const dirRef = useRef<HTMLInputElement>(null)
   const [exporting, setExporting] = useState<number | null>(null)
+  const [gpu, setGpu] = useState<boolean | null>(null)
+  useEffect(() => { hasGpu().then(setGpu) }, [])
 
-  const net = async () => {
-    try { await installFromInternet(); toast('IA instalada: ya puedes usar todas las funciones', 'auto_awesome') }
+  const net = async (t: AITier) => {
+    try { await installFromInternet(t); toast(`IA ${AI_TIERS[t].name.toLowerCase()} instalada: ya puedes usar todas las funciones`, 'auto_awesome') }
     catch (e) { toast((e as Error).message) }
   }
   const file = async (f?: File) => {
@@ -25,63 +29,84 @@ export function AIPanel() {
     try { await installFromFolder([...list]); toast('IA instalada desde la carpeta, sin usar Internet', 'auto_awesome') }
     catch (e) { toast((e as Error).message) }
   }
-  const exp = async () => {
+  const exp = async (t: AITier) => {
     setExporting(0)
-    try { download(AI_PACK.name, await exportPack((x) => setExporting(Math.round(x * 100))), 'application/zip'); toast('Paquete de IA exportado') }
+    try { download(AI_PACK.name(t), await exportPack((x) => setExporting(Math.round(x * 100)), t), 'application/zip'); toast('Paquete de IA exportado') }
     catch (e) { toast((e as Error).message) }
     finally { setExporting(null) }
   }
-  const del = async () => {
-    if (await confirmBox('¿Desinstalar la IA?', 'Se borrarán los modelos de este navegador (≈ 620 MB). Podrás volver a instalarla cuando quieras.', 'Desinstalar', true)) { await uninstall(); toast('IA desinstalada') }
+  const del = async (t: AITier) => {
+    const other = (Object.keys(AI_TIERS) as AITier[]).find((x) => x !== t && have[x])
+    if (await confirmBox(`¿Desinstalar la IA ${AI_TIERS[t].name.toLowerCase()}?`, `Se borrarán sus modelos de este navegador (≈ ${fmtMb(tierMb(t, gpu !== false))}).${other ? ` La app pasará a usar la IA ${AI_TIERS[other].name.toLowerCase()}.` : ' Podrás volver a instalarla cuando quieras.'}`, 'Desinstalar', true)) { await uninstall(t); toast('IA desinstalada') }
   }
 
   return (
     <div className="space-y-4">
       <p className="leading-6 text-text-2">
-        Una sola IA para toda la app: busca comentarios por significado, prepara informes, sugiere respuestas, redacta el mensaje para WhatsApp y mejora el texto de tus publicaciones.
-        Es <b className="font-medium text-text">gratuita, funciona sin conexión</b> y nada sale de tu navegador. Se instala una vez (≈ 620 MB).
+        Una sola IA para toda la app: busca comentarios por significado, responde preguntas sobre ellos, prepara informes, sugiere respuestas, redacta el mensaje para WhatsApp y mejora el texto de tus publicaciones.
+        Es <b className="font-medium text-text">gratuita, funciona sin conexión</b> y nada sale de tu navegador. Elige el nivel:
       </p>
-      {/* qué modelos componen la IA */}
-      <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2 text-sm">
-        {AI_MODELS.map((m) => (
-          <div key={m.id} className="flex items-center gap-3 px-4 py-2.5">
-            <Icon name={m.role === 'Redacción' ? 'edit_note' : 'manage_search'} className="text-primary" />
-            <div className="min-w-0 flex-1"><div className="font-medium">{m.name}</div><div className="text-xs text-text-2">{m.role} · <a href={`https://huggingface.co/${m.id}`} target="_blank" rel="noopener">{m.id}</a></div></div>
-            <span className="text-xs text-text-2">≈ {m.mb} MB</span>
-          </div>
-        ))}
+      {want !== tier && have[tier] && !busy && (
+        <Banner tone="info" icon="info">Elegiste la IA {AI_TIERS[want].name.toLowerCase()}, pero aún no está instalada: mientras tanto se usa la {AI_TIERS[tier].name.toLowerCase()}.</Banner>
+      )}
+      <div className="space-y-3">
+        {(['recomendada', 'ligera'] as AITier[]).map((t) => {
+          const d = AI_TIERS[t], inUse = have[t] && tier === t
+          return (
+            <div key={t} className={cn('rounded-2xl border p-4', inUse ? 'border-primary bg-primary-container/30' : 'border-outline-2')}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Icon name={t === 'recomendada' ? 'rocket_launch' : 'bolt'} className="text-primary" />
+                <span className="font-medium">IA {d.name.toLowerCase()}</span>
+                {t === 'recomendada' && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-medium text-on-primary">Recomendada</span>}
+                {inUse ? <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">En uso</span>
+                  : have[t] ? <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-text-2">Instalada</span> : null}
+                <span className="ml-auto text-xs text-text-2">≈ {fmtMb(tierMb(t, gpu !== false))}</span>
+              </div>
+              <p className="mt-1 text-[13px] text-text-2">{d.desc}</p>
+              <div className="mt-2 space-y-1 text-xs">
+                {[d.sem, d.llm].map((m) => (
+                  <div key={m.id} className="flex items-center gap-2">
+                    <Icon name={m.role === 'Redacción' ? 'edit_note' : 'manage_search'} className="!text-[16px] text-text-2" />
+                    <span className="font-medium">{m.name}</span>
+                    <span className="text-text-2">· {m.role} · <a href={`https://huggingface.co/${m.id}`} target="_blank" rel="noopener">{m.id}</a></span>
+                  </div>
+                ))}
+              </div>
+              {t === 'recomendada' && gpu === false && !have[t] && (
+                <p className="mt-2 flex items-start gap-1.5 text-xs text-warn"><Icon name="warning" className="!text-[16px]" />Este navegador no tiene tarjeta gráfica compatible (WebGPU): la IA recomendada funcionará, pero lenta. En este equipo conviene la ligera.</p>
+              )}
+              {!busy && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!have[t] && <Button size="sm" icon="cloud_download" variant={t === 'recomendada' ? 'filled' : 'tonal'} onClick={() => net(t)}>Instalar desde Internet</Button>}
+                  {have[t] && !inUse && <Button size="sm" icon="check" onClick={() => chooseTier(t).then(() => toast(`Ahora se usa la IA ${d.name.toLowerCase()}`, 'auto_awesome'))}>Usar esta</Button>}
+                  {have[t] && <Button size="sm" variant="outlined" icon="ios_share" onClick={() => exp(t)} disabled={exporting != null}>{exporting != null ? `Preparando… ${exporting} %` : 'Exportar paquete para otro equipo'}</Button>}
+                  {have[t] && <Button size="sm" variant="text" icon="delete" onClick={() => del(t)}>Desinstalar</Button>}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
-      {installed && !busy ? (
-        <Banner tone="ok" icon="auto_awesome"><b>La IA está instalada</b> en este navegador y lista para usar.</Banner>
-      ) : busy ? (
+      {busy ? (
         <div className="rounded-2xl bg-surface-2 p-4">
           <div className="mb-2 flex items-center gap-2 font-medium"><Icon name="downloading" className="text-primary" />{mode === 'file' ? 'Instalando sin Internet' : 'Instalando la IA'}… {pct} %</div>
           <div className="h-2 overflow-hidden rounded-full bg-primary-container"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${pct}%` }} /></div>
           <div className="mt-2 text-xs text-text-2">{step}{mb[1] ? ` · ${Math.round(mb[0])} de ${Math.round(mb[1])} MB` : ''}. Puedes seguir usando la app mientras tanto.</div>
         </div>
       ) : (
-        <div className="space-y-5">
-          {error && <Banner tone="err">{error}</Banner>}
-          <Option icon="cloud_download" title="Instalar desde Internet" text="Descarga los modelos (≈ 620 MB) una sola vez." badge="Recomendado" primary onClick={net} />
-          <div>
-            <div className="mb-2 px-1 text-xs font-medium tracking-wide text-text-2 uppercase">Sin Internet</div>
-            <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
-              <Option flat icon="folder_zip" title="Desde un archivo .zip" text="El paquete de IA, tal como se descarga." onClick={() => fileRef.current?.click()} />
-              <Option flat icon="folder_open" title="Desde una carpeta" text="El paquete descomprimido o los modelos de Hugging Face." onClick={() => dirRef.current?.click()} />
-            </div>
-            <p className="mt-2 px-1 text-xs text-text-2">¿No tienes el paquete? <a href={AI_PACK.url}>Descárgalo aquí</a> y llévalo al equipo sin conexión.</p>
+        <div>
+          {error && <Banner tone="err" className="mb-3">{error}</Banner>}
+          <div className="mb-2 px-1 text-xs font-medium tracking-wide text-text-2 uppercase">Sin Internet</div>
+          <div className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
+            <Option flat icon="folder_zip" title="Desde un archivo .zip" text="El paquete de IA (ligera o recomendada), tal como se exporta o se descarga." onClick={() => fileRef.current?.click()} />
+            <Option flat icon="folder_open" title="Desde una carpeta" text="El paquete descomprimido o los modelos de Hugging Face." onClick={() => dirRef.current?.click()} />
           </div>
+          <p className="mt-2 px-1 text-xs text-text-2">¿No tienes el paquete? <a href={AI_PACK.url}>Descarga el de la IA ligera</a>. El de la recomendada se crea con «Exportar paquete» en un equipo que ya la tenga instalada.</p>
         </div>
       )}
       <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={(e) => { file(e.target.files?.[0]); e.target.value = '' }} />
       {/* webkitdirectory: el navegador permite elegir una carpeta completa */}
       <input ref={dirRef} type="file" hidden multiple {...{ webkitdirectory: '', directory: '' }} onChange={(e) => { folder(e.target.files); e.target.value = '' }} />
-      {installed && !busy && (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outlined" icon="ios_share" onClick={exp} disabled={exporting != null}>{exporting != null ? `Preparando… ${exporting} %` : 'Exportar paquete para otro equipo'}</Button>
-          <Button variant="text" icon="delete" onClick={del}>Desinstalar</Button>
-        </div>
-      )}
     </div>
   )
 }

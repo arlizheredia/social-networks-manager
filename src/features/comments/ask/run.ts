@@ -3,7 +3,7 @@
  * comentario y arma el resumen, la tabla, las barras y los comentarios de ejemplo. La IA solo ayuda a entender la
  * pregunta (búsqueda por significado) y, si se quiere, a redactar el resumen con esas mismas cifras.
  */
-import { aiAuto, dot, embed, generate } from '@/features/ai/engine'
+import { aiAuto, embed, generate, sim } from '@/features/ai/engine'
 import { checkAI } from '@/features/ai/guard'
 import { activity, impactOf, semanticScores } from '../analysis'
 import { ASPECTS, type AspectKey } from '../aspects'
@@ -292,7 +292,7 @@ async function metricByMeaning(q: string): Promise<Metric | null> {
       exVecs = pairs.map((x, i) => ({ metric: x.metric, v: vs[i] }))
     }
     const [qv] = await embed([q], 'query')
-    const sc = exVecs.map((x) => ({ m: x.metric, s: dot(qv, x.v) })).sort((a, b) => b.s - a.s)
+    const sc = exVecs.map((x) => ({ m: x.metric, s: sim(qv, x.v) })).sort((a, b) => b.s - a.s)
     return sc[0] && sc[0].s >= 0.86 ? sc[0].m : null
   } catch { return null }
 }

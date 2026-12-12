@@ -7,7 +7,7 @@
 type Try = { dtype: string; device?: string }
 type Msg =
   | { id: number; type: 'load'; kind: 'llm' | 'sem'; model: string; task: string; tries: Try[]; lib: string }
-  | { id: number; type: 'embed'; model: string; tries: Try[]; lib: string; texts: string[] }
+  | { id: number; type: 'embed'; model: string; tries: Try[]; lib: string; texts: string[]; /** el modelo da el vector final (sentence_embedding) */ pooled?: boolean }
   | { id: number; type: 'gen'; model: string; tries: Try[]; lib: string; messages: { role: string; content: string }[]; opts: Record<string, any> }
 
 let T: any = null
@@ -64,8 +64,18 @@ async function handle(m: Msg) {
     } else if (m.type === 'embed') {
       const pipe = await load('sem', m.model, 'feature-extraction', m.tries, m.lib, id), out: number[][] = []
       for (let i = 0; i < m.texts.length; i += 8) {
-        const r = await pipe(m.texts.slice(i, i + 8), { pooling: 'mean', normalize: true })
-        out.push(...r.tolist()); r.dispose?.()
+        const batch = m.texts.slice(i, i + 8)
+        if (m.pooled) {
+          // EmbeddingGemma: su salida «sentence_embedding» ya incluye la agrupación y sus capas de proyección
+          const inp = pipe.tokenizer(batch, { padding: true, truncation: true })
+          const r = await pipe.model(inp)
+          const v: number[][] = r.sentence_embedding.tolist()
+          out.push(...v.map((x) => { const n = Math.hypot(...x) || 1; return x.map((y) => y / n) }))
+          for (const k of Object.keys(r)) r[k]?.dispose?.()
+        } else {
+          const r = await pipe(batch, { pooling: 'mean', normalize: true })
+          out.push(...r.tolist()); r.dispose?.()
+        }
         post({ id, type: 'step', a: Math.min(m.texts.length, i + 8), b: m.texts.length })
       }
       post({ id, type: 'done', result: out })

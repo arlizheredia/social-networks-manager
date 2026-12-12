@@ -17,7 +17,7 @@ import { lazyStorage, syncAcrossTabs } from '@/lib/lazyStorage'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { normL, sentiment } from '@/features/comments/text'
-import { aiAuto, dot, embed, generate, parseJsonLoose } from '@/features/ai/engine'
+import { aiAuto, embed, generate, parseJsonLoose, sim as simOf } from '@/features/ai/engine'
 import { brandIn, brandKeys } from '@/features/comments/normalize'
 import { gather } from '@/features/comments/report'
 import { addPosts, saveTracking, runTracking, useTR } from '@/features/comments/tracking'
@@ -986,7 +986,7 @@ export async function semanticBoost(list: Influencer[], objective: string) {
     const [q] = await embed([objective], 'query')
     const vs = await embed(list.map((x) => [x.category, x.bio, ...x.evidence.map((e) => e.text)].filter(Boolean).join(' ').slice(0, 500) || x.name), 'passage')
     // por encima de 0,78 de parecido, se suma a la puntuación (hasta 15 puntos)
-    return list.map((x, i) => { const sim = dot(q, vs[i]); const y = rescore({ ...x, sim }); return sim > 0.78 ? { ...y, score: Math.min(100, y.score + Math.min(15, Math.round((sim - 0.78) * 100))) } : y })
+    return list.map((x, i) => { const sim = simOf(q, vs[i]); const y = rescore({ ...x, sim }); return sim > 0.78 ? { ...y, score: Math.min(100, y.score + Math.min(15, Math.round((sim - 0.78) * 100))) } : y })
   } catch { return list }
 }
 
