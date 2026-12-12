@@ -14,6 +14,8 @@ export function AIPanel() {
   const [exporting, setExporting] = useState<number | null>(null)
   const [gpu, setGpu] = useState<boolean | null>(null)
   useEffect(() => { hasGpu().then(setGpu) }, [])
+  // acordeón: un nivel abierto a la vez; al abrir, el que está en uso (o la recomendada si no hay ninguno instalado)
+  const [openT, setOpenT] = useState<AITier | null>(() => (have.ligera || have.recomendada ? tier : 'recomendada'))
 
   const net = async (t: AITier) => {
     try { await installFromInternet(t); toast(`IA ${AI_TIERS[t].name.toLowerCase()} instalada: ya puedes usar todas las funciones`, 'auto_awesome') }
@@ -53,16 +55,18 @@ export function AIPanel() {
         {(['recomendada', 'ligera'] as AITier[]).map((t) => {
           const d = AI_TIERS[t], inUse = have[t] && tier === t
           return (
-            <div key={t} className={cn('rounded-2xl border p-4', inUse ? 'border-primary bg-primary-container/30' : 'border-outline-2')}>
-              <div className="flex flex-wrap items-center gap-2">
+            <div key={t} className={cn('overflow-hidden rounded-2xl border', inUse ? 'border-primary bg-primary-container/30' : 'border-outline-2')}>
+              <button type="button" aria-expanded={openT === t} onClick={() => setOpenT(openT === t ? null : t)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-text/5">
                 <Icon name={t === 'recomendada' ? 'rocket_launch' : 'bolt'} className="text-primary" />
                 <span className="font-medium">IA {d.name.toLowerCase()}</span>
                 {t === 'recomendada' && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-medium text-on-primary">Recomendada</span>}
                 {inUse ? <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">En uso</span>
                   : have[t] ? <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-text-2">Instalada</span> : null}
                 <span className="ml-auto text-xs text-text-2">≈ {fmtMb(tierMb(t, gpu !== false))}</span>
-              </div>
-              <p className="mt-1 text-[13px] text-text-2">{d.desc}</p>
+                <Icon name="expand_more" className={cn('text-text-2 transition-transform duration-200', openT === t && 'rotate-180')} />
+              </button>
+              {openT === t && <div className="px-4 pb-4">
+              <p className="text-[13px] text-text-2">{d.desc}</p>
               <div className="mt-2 space-y-1 text-xs">
                 {[d.sem, d.llm].map((m) => (
                   <div key={m.id} className="flex items-center gap-2">
@@ -83,6 +87,7 @@ export function AIPanel() {
                   {have[t] && <Button size="sm" variant="text" icon="delete" onClick={() => del(t)}>Desinstalar</Button>}
                 </div>
               )}
+              </div>}
             </div>
           )
         })}
@@ -150,7 +155,7 @@ export function NeedsAI({ what }: { what: string }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Banner tone="info" icon="auto_awesome" action={<Button size="sm" variant="tonal" onClick={() => setOpen(true)}>Instalar IA</Button>}>
+      <Banner tone="info" icon="auto_awesome" action={<Button size="sm" variant="text" onClick={() => setOpen(true)}>Instalar IA</Button>}>
         {what} necesita la IA de la app (gratuita y local). Se instala una sola vez.
       </Banner>
       <AIDialog open={open} onClose={() => setOpen(false)} />
