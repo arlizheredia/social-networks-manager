@@ -449,7 +449,10 @@ export function trackProgress(t: Tracking) {
   })
   const comments = ids.reduce((s, id) => { const it = t.items[id]; if (!it) return s; return s + (it.status === 'running' ? Math.max(it.count || 0, it.saved || 0) : it.count || it.saved || 0) }, 0)
   const raw = Math.round(((done + frac) / n) * 100)
-  return { pct: hasRunning ? Math.min(99, raw) : Math.min(100, raw), done, n: ids.length, comments, errors: ids.filter((id) => t.items[id]?.status === 'error').length }
+  // extraídos en la vuelta actual: los leídos de las publicaciones ya terminadas y los que lleva la que está en curso
+  const roundRead = ids.reduce((s, id) => { const it = t.items[id]; return !it ? s : s + (it.read || 0) + (it.status === 'running' ? it.count || 0 : 0) }, 0)
+  const roundNew = ids.reduce((s, id) => s + (t.items[id]?.newCount || 0), 0)
+  return { pct: hasRunning ? Math.min(99, raw) : Math.min(100, raw), done, n: ids.length, comments, roundRead, roundNew, errors: ids.filter((id) => t.items[id]?.status === 'error').length }
 }
 /** Última actualización del seguimiento (la última vuelta de extracción), o su creación si aún no se ha extraído. */
 export const trackTs = (t: Tracking) => Date.parse(t.rounds?.[t.rounds.length - 1]?.at || t.finishedAt || t.startedAt || t.createdAt || '') || Date.parse((t.date || '') + 'T12:00:00') || 0
@@ -548,6 +551,8 @@ function extExtract(url: string, onProgress: (m: Record<string, unknown>) => voi
           } catch { /* */ }
           m = { ...m, note: '' }
         }
+        // (si la extensión no dice cuántos lleva, cuentan los que ya han llegado por lotes: así se ve el avance)
+        if (m.count == null && job.acc.length) m = { ...m, count: job.acc.length }
         onProgress(m)
       },
     }
@@ -610,7 +615,7 @@ async function storeResult(t: Tracking, p: Post, parsed: Parsed, method: string,
   }
   const { fresh, total } = await DB.saveResult({ key: t.id + '|' + p.id, tid: t.id, postId: p.id, date: t.date, meta, extractedAt: new Date().toISOString(), method, partial: !!partial }, comments, { cursor: !partial })
   const it = t.items[p.id]
-  Object.assign(it, { status: 'done', count: total, saved: total, newCount: (it.newCount || 0) + fresh, method, finishedAt: new Date().toISOString(), partial: !!partial, error: '' })
+  Object.assign(it, { status: 'done', count: total, saved: total, newCount: (it.newCount || 0) + fresh, read: (it.read || 0) + parsed.comments.length, method, finishedAt: new Date().toISOString(), partial: !!partial, error: '' })
   let ch = false
   if (meta.title && !p.title) { p.title = String(meta.title).replace(/\s+/g, ' ').slice(0, 140); ch = true }
   if (meta.postAuthor && !p.author) { p.author = meta.postAuthor; ch = true }
@@ -732,7 +737,7 @@ export async function runTracking(tid: string, o: { /** en segundo plano (lectur
   if (!t) return
   // el seguimiento es continuo: si la última vuelta terminó, empieza otra (solo traerá los comentarios nuevos)
   const fresh = t.status === 'done' || t.status === 'draft' || !t.postIds.some((id) => ['pending', 'running', 'error'].includes(t.items[id]?.status))
-  if (fresh) t.postIds.forEach((id) => { const it = (t.items[id] ||= { status: 'pending', count: 0 }); Object.assign(it, { status: 'pending', newCount: 0, error: '', partial: false }); delete it.diag })
+  if (fresh) t.postIds.forEach((id) => { const it = (t.items[id] ||= { status: 'pending', count: 0 }); Object.assign(it, { status: 'pending', newCount: 0, read: 0, error: '', partial: false }); delete it.diag })
   const pend = t.postIds.map((id) => st.posts.find((p) => p.id === id)).filter((p): p is Post => !!p && !['done', 'skipped'].includes(t.items[p.id]?.status))
   if (!useExtension.getState().extractor && pend.length) { toast('Para extraer automáticamente necesitas la extensión de Chrome (Ajustes › Extensión).'); return }
   await refreshSessions()

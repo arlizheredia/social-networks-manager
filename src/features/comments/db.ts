@@ -16,6 +16,8 @@ export interface TrackItem {
   jobId?: string
   /** comentarios nuevos encontrados en la última vuelta */
   newCount?: number
+  /** comentarios leídos de esta publicación en la vuelta actual (para mostrar lo extraído hasta el momento) */
+  read?: number
   /** cómo se extrajo en la última vuelta: todos (primera vez) o solo los nuevos (continuación) */
   mode?: 'full' | 'catch' | 'inc'
   /** quedan comentarios antiguos por extraer (se alcanzó el cupo de esta extracción) */
