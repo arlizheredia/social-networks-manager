@@ -10,11 +10,11 @@ import { copyText, download } from '@/lib/util'
 import { uid } from '../db'
 import { useTR } from '../tracking'
 import { loadAutoData, type AutoData, type AutoPost } from '../auto/load'
-import { foldText, isComplaint, measure, parseKeywords, pctTxt, tryComment, type AutoResult, type Item } from '../auto/measure'
+import { bestKeywords, foldText, isComplaint, measure, parseKeywords, pctTxt, tryComment, type AutoResult, type Item } from '../auto/measure'
 import { detectProposals, type Proposal } from '../auto/detect'
 import { validateAuto, withoutTilde, type Issue } from '../auto/validate'
 import { blankAuto, duplicateAuto, exportAutos, ignoreProposal, importAutos, insertNew, metaName, moveAuto, restoreProposals, saveAuto, setRaffle, setStatus, useAutos } from '../auto/store'
-import { SCOPE_TXT, STATUS_TXT, type Automation, type AutoPriority, type AutoScope, type AutoStatus, type RaffleCfg } from '../auto/types'
+import { MAX_KEYWORDS, SCOPE_TXT, STATUS_TXT, type Automation, type AutoPriority, type AutoScope, type AutoStatus, type RaffleCfg } from '../auto/types'
 
 const n = (x: number) => x.toLocaleString('es')
 const pl = (x: number, one: string, many: string) => `${n(x)} ${x === 1 ? one : many}`
@@ -319,6 +319,7 @@ function Detail({ a, r, total, needs, names, posts, onEdit }: { a: Automation; r
       <div className="flex flex-wrap gap-2">
         {a.status !== 'aprobada' && a.status !== 'descartada' && <Button size="sm" icon="check" onClick={async () => {
           const q = r?.complaints.length || 0
+          if (a.keywords.length > MAX_KEYWORDS) { toast(`Tiene ${a.keywords.length} palabras clave: deja como máximo ${MAX_KEYWORDS} antes de aprobarla`); return }
           if (!a.keywords.length && a.scope !== 'mensajes' && a.scope !== 'publicaciones') { toast('Añade palabras clave antes de aprobarla'); return }
           const why = [q && `Respondería ${pl(q, 'comentario que parece una queja', 'comentarios que parecen quejas')}. El revisor tendrá que estar pendiente de ellos.`, ...issues.filter((x) => x.level === 'error').map((x) => x.text)].filter(Boolean).join('\n\n')
           if (why && !(await confirmBox(`¿Aprobar ${a.code}?`, why, 'Aprobar de todos modos'))) return
@@ -381,7 +382,8 @@ function Editor({ a, isNew, list, items, raffles, posts, onClose }: { a: Automat
   const issues = validateAuto(draft, useAutos.getState().list)
   const plain = withoutTilde(draft.keywords).filter((k) => !draft.keywords.some((x) => x.toLowerCase() === k))
   const close = async () => { if (!dirty || (await confirmBox('¿Cerrar sin guardar?', 'Se perderán los cambios de esta automatización.', 'Cerrar sin guardar', true))) onClose() }
-  const can = !!d.name.trim() && /^K24-\d{2,}$/.test(d.code) && !useAutos.getState().list.some((x) => x.id !== a.id && x.code === d.code)
+  const over = draft.keywords.length > MAX_KEYWORDS
+  const can = !over && !!d.name.trim() && /^K24-\d{2,}$/.test(d.code) && !useAutos.getState().list.some((x) => x.id !== a.id && x.code === d.code)
   return (
     <Dialog open wide onClose={close} title={isNew ? 'Nueva automatización' : `Editar ${a.code}`}
       actions={<><Button variant="text" onClick={close}>Cancelar</Button><Button icon="save" disabled={!can || (!dirty && !isNew)} onClick={() => { saveAuto({ ...draft, name: d.name.trim() }); toast(`${d.code} guardada, en prueba`, 'science'); onClose() }}>Guardar en prueba</Button></>}>
@@ -391,8 +393,13 @@ function Editor({ a, isNew, list, items, raffles, posts, onClose }: { a: Automat
         <Field label="Nombre" hint={d.name.trim() ? `En Meta: ${metaName(d)}` : undefined}><Input autoFocus={isNew} maxLength={80} placeholder="Ej.: Horario de atención" value={d.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label="Prioridad"><Select value={d.priority} onChange={(e) => set({ priority: e.target.value as AutoPriority })}>{['Alta', 'Media', 'Baja'].map((x) => <option key={x}>{x}</option>)}</Select></Field>
       </div>
-      <Field label="Palabras clave" hint="Separadas por comas. Cada una debe aparecer entera en el comentario; las tildes y mayúsculas no cuentan aquí, pero en Meta conviene ponerlas con y sin tilde."><Textarea rows={3} value={kw} onChange={(e) => setKw(e.target.value)} placeholder="horario, a que hora abren, a qué hora abren" /></Field>
-      {!!plain.length && <Button size="sm" variant="text" icon="spellcheck" className="-mt-2 mb-3" onClick={() => setKw([...draft.keywords, ...plain].join(', '))}>{`Añadir sin tilde: ${plain.slice(0, 3).join(', ')}${plain.length > 3 ? '…' : ''}`}</Button>}
+      <Field label={<>Palabras clave <span className={cn('font-normal', over ? 'text-error' : 'text-text-2')}>· {draft.keywords.length} de {MAX_KEYWORDS}</span></>} hint={over ? `Sobran ${draft.keywords.length - MAX_KEYWORDS}: el máximo es ${MAX_KEYWORDS}.` : 'Separadas por comas. Cada una debe aparecer entera en el comentario. Escríbelas sin tilde, como se suele escribir desde el móvil.'}><Textarea rows={3} value={kw} onChange={(e) => setKw(e.target.value)} placeholder="horario, a que hora abren, a qué hora abren" /></Field>
+      {(over || !!plain.length) && (
+        <div className="-mt-2 mb-3 flex flex-wrap gap-1">
+          {over && <Button size="sm" variant="tonal" icon="filter_alt" onClick={() => setKw(bestKeywords(draft, items, raffles).join(', '))}>{`Dejar las ${MAX_KEYWORDS} que más cubren`}</Button>}
+          {!!plain.length && <Button size="sm" variant="text" icon="spellcheck" onClick={() => setKw([...new Set(draft.keywords.map((k) => withoutTilde([k])[0] ?? k))].join(', '))}>Escribirlas sin tilde</Button>}
+        </div>
+      )}
       <Field label="Dónde se activa"><Select value={d.scope} onChange={(e) => set({ scope: e.target.value as AutoScope })}>{(Object.keys(SCOPE_TXT) as AutoScope[]).map((k) => <option key={k} value={k}>{SCOPE_TXT[k]}</option>)}</Select></Field>
       {d.scope === 'publicaciones' && (
         <Field label="Publicaciones">

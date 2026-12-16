@@ -10,7 +10,7 @@ import type { TeamMember } from '../prefs'
 import { intentOf } from '../replies'
 import { normL } from '../text'
 import type { RawComment, Sentiment } from '../types'
-import type { Automation, AutoScope, RaffleCfg } from './types'
+import { MAX_KEYWORDS, type Automation, type AutoScope, type RaffleCfg } from './types'
 
 /** Texto comparable: minúsculas, sin tildes, signos ni emojis, con las palabras separadas por un espacio. */
 export const foldText = (s: unknown) => normL(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
@@ -164,6 +164,25 @@ export function measure(items: Item[], autos: Automation[], raffles: Record<stri
       overlaps: [...x.ov].map(([id, n]) => ({ id, n })).sort((a, b) => b.n - a.n),
     }])),
   }
+}
+
+/**
+ * Las palabras clave que se quedan cuando hay más del máximo: primero las que más comentarios nuevos cubren y, si sobra
+ * sitio, las demás en su orden. Se saltan las que otra ya incluye («caja» vale por «caja 1») y las repetidas con tilde.
+ */
+export function bestKeywords(a: Pick<Automation, 'keywords' | 'scope' | 'postIds'>, items: Item[], raffles: Record<string, RaffleCfg>, max = MAX_KEYWORDS): string[] {
+  const all = compile(a), uniq = all.filter((x, i) => all.findIndex((y) => y.f === x.f) === i)
+  const core = uniq.filter((x) => !uniq.some((y) => y !== x && x.f.includes(y.f)))
+  // sin tilde, si está escrita de las dos maneras
+  const word = (f: string) => all.filter((x) => x.f === f).map((x) => x.k).sort((x, y) => (/[áéíóúü]/i.test(x) ? 1 : 0) - (/[áéíóúü]/i.test(y) ? 1 : 0))[0]
+  let rest = items.filter((it) => inScope(a, it, raffles)), left = core
+  const keep: string[] = []
+  while (left.length && keep.length < max) {
+    let best = left[0], n = -1
+    for (const x of left) { const c = rest.filter((it) => it.t.includes(x.f)).length; if (c > n) { best = x; n = c } }
+    keep.push(best.f); left = left.filter((x) => x !== best); rest = rest.filter((it) => !it.t.includes(best.f))
+  }
+  return core.filter((x) => keep.includes(x.f)).map((x) => word(x.f))
 }
 
 /** Prueba un comentario suelto: qué automatizaciones se activarían, en orden (la primera es la que responde). */

@@ -10,6 +10,9 @@ export type AutoPriority = 'Alta' | 'Media' | 'Baja'
  */
 export type AutoScope = 'todas' | 'fuera-sorteos' | 'salvo-sorteos-abiertos' | 'sorteos-abiertos' | 'sorteos-cerrados' | 'publicaciones' | 'mensajes'
 
+/** Máximo de palabras clave por automatización (regla del equipo). */
+export const MAX_KEYWORDS = 10
+
 export interface Automation {
   id: string
   /** Código de la convención: K24-NN. */

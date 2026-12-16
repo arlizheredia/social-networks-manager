@@ -3,7 +3,7 @@
  * una pregunta, sin cebo de interacción, sin enlaces en público, atemporal, y con palabras clave que no salten con quejas.
  */
 import { foldText } from './measure'
-import type { Automation } from './types'
+import { MAX_KEYWORDS, type Automation } from './types'
 
 export interface Issue { level: 'error' | 'aviso'; field: 'publicReply' | 'privateReply' | 'keywords'; text: string }
 
@@ -49,6 +49,7 @@ export function validateAuto(a: Automation, list: Automation[] = []): Issue[] {
 
   const ks = a.keywords.map((k) => ({ k, f: foldText(k) })), lower = new Set(a.keywords.map((k) => k.toLowerCase()))
   if (!ks.length && a.scope !== 'mensajes') add('error', 'keywords', 'No tiene palabras clave.')
+  if (ks.length > MAX_KEYWORDS) add('error', 'keywords', `Tiene ${ks.length} palabras clave: el máximo es ${MAX_KEYWORDS}.`)
   const bad = ks.filter((x) => ACCUSE.test(x.f)), neutral = ks.filter((x) => NEUTRAL.has(x.f) || x.f.length < 3)
   if (bad.length) add('error', 'keywords', `Salta con quejas o acusaciones, que responde el revisor: ${bad.map((x) => x.k).join(', ')}.`)
   if (neutral.length) add('aviso', 'keywords', `Demasiado generales, salen también en quejas y charla: ${neutral.map((x) => x.k).join(', ')}.`)

@@ -1,6 +1,6 @@
 /** Propuestas detectadas en los comentarios sin cubrir y revisión de las fichas con las reglas del equipo. */
 import { describe, expect, it } from 'vitest'
-import { customerItems, measure } from '@/features/comments/auto/measure'
+import { bestKeywords, customerItems, measure } from '@/features/comments/auto/measure'
 import { detectProposals } from '@/features/comments/auto/detect'
 import { insertNew } from '@/features/comments/auto/store'
 import { endsInQuestion, validateAuto } from '@/features/comments/auto/validate'
@@ -32,6 +32,19 @@ describe('Propuestas detectadas', () => {
     const [p] = detectProposals(items(many(8, 'me encantaria', 's'), many(2, 'me encantaria', 'p')), [own], R, posts)
     expect(p).toMatchObject({ kind: 'ampliar', gain: 8, people: 8 })
     expect(p.samples).toHaveLength(8)
+  })
+  it('nunca propone más de 10 palabras clave: amplía hasta donde cabe y, si está llena, propone otra', () => {
+    const xs = items(...['me gustaria', 'me encantaria', 'me interesa', 'lo necesito'].map((t, i) => many(6 - i, t, 's')))
+    const own = (n: number) => mk('K24-07', { scope: 'sorteos-abiertos', keywords: ['participo', 'quiero participar', ...Array.from({ length: n - 2 }, (_, i) => 'palabra' + i)] })
+    expect(detectProposals(xs, [own(8)], R, posts)[0]).toMatchObject({ kind: 'ampliar', adds: ['me gustaria', 'me encantaria'], gain: 11 })
+    expect(detectProposals(xs, [own(10)], R, posts)[0].kind).toBe('nueva')
+    expect(detectProposals(items(...Array.from({ length: 14 }, (_, i) => many(4, 'respuesta' + String.fromCharCode(97 + i) + 'x', 'p'))), [], R, posts).every((p) => p.auto.keywords.length <= 10)).toBe(true)
+  })
+  it('al recortar se quedan las que más cubren, sin las que otra ya incluye ni la versión con tilde', () => {
+    const xs = items(many(5, 'caja 1', 'p'), many(3, 'ojala', 'p'), many(1, 'suerte', 'p'))
+    const a = mk('A', { keywords: ['caja 1', 'suerte', 'ojalá', 'ojala', 'caja', 'nada'] })
+    expect(bestKeywords(a, xs, R, 2)).toEqual(['ojala', 'caja'])
+    expect(bestKeywords(a, xs, R, 10)).toEqual(['suerte', 'ojala', 'caja', 'nada'])
   })
   it('reconoce la dinámica de una publicación', () => {
     const [p] = detectProposals(items(many(6, 'fueron los soldados', 'p'), many(4, 'el uniforme verde claro', 'p')), [], R, posts)
@@ -71,6 +84,7 @@ describe('Revisión con las reglas', () => {
     expect(txt({ publicReply: '¡Gracias!' })).toMatch(/no termina en una pregunta/)
   })
   it('palabras clave: quejas, neutras, sin tilde y repetidas en otra', () => {
+    expect(txt({ keywords: Array.from({ length: 11 }, (_, i) => 'arroz ' + i) })).toMatch(/11 palabras clave: el máximo es 10/)
     expect(txt({ keywords: ['estafa'] })).toMatch(/quejas o acusaciones/)
     expect(txt({ keywords: ['servicio'] })).toMatch(/Demasiado generales/)
     expect(txt({ keywords: ['teléfono'] })).toMatch(/sin tilde: telefono/)

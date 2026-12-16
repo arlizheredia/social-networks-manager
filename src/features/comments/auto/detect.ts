@@ -10,7 +10,7 @@
 import { STOP } from '../text'
 import { inScope, measure, type Item } from './measure'
 import { blankAuto } from './store'
-import type { Automation, AutoScope, RaffleCfg } from './types'
+import { MAX_KEYWORDS, type Automation, type AutoScope, type RaffleCfg } from './types'
 
 export interface Proposal {
   /** identifica la propuesta para poder ignorarla */
@@ -55,15 +55,15 @@ export const MIN_PEOPLE = 5
 const people = (xs: Item[]) => new Set(xs.map((x) => x.author)).size
 const pad = (s: string) => ' ' + s + ' '
 
-/** Las frases que de verdad aportan: cada una debe cubrir al menos dos comentarios que las anteriores no cubren. */
-function pick(phrases: string[], items: Item[], min = 2): { keys: string[]; got: Item[] } {
+/** Las frases que de verdad aportan (las que caben): cada una cubre al menos dos comentarios que las anteriores no cubren. */
+function pick(phrases: string[], items: Item[], min = 2, max = MAX_KEYWORDS): { keys: string[]; got: Item[] } {
   let rest = items
   const keys: string[] = [], got: Item[] = []
   const left = new Set(phrases)
   for (;;) {
     let best = '', hit: Item[] = []
     for (const p of left) { const h = rest.filter((x) => x.t.includes(pad(p))); if (h.length > hit.length || (h.length === hit.length && h.length && p.length > best.length)) { best = p; hit = h } }
-    if (hit.length < min) return { keys, got }
+    if (hit.length < min || keys.length >= max) return { keys, got }
     left.delete(best); keys.push(best); got.push(...hit)
     const s = new Set(hit)
     rest = rest.filter((x) => !s.has(x))
@@ -128,7 +128,7 @@ export function detectProposals(items: Item[], list: Automation[], raffles: Reco
     if (keys.length < 2 || people(got) < MIN_PEOPLE) continue
     const label = posts.find((p) => p.id === postId)?.label || 'publicación'
     push({ key: 'dinamica:' + postId, kind: 'dinamica', gain: got.length, auto: make({
-      name: `Dinámica: ${label}`.slice(0, 80), scope: 'publicaciones', postIds: [postId], keywords: keys.slice(0, 12),
+      name: `Dinámica: ${label}`.slice(0, 80), scope: 'publicaciones', postIds: [postId], keywords: keys,
       purpose: 'Responder a quienes contestan la pregunta de esta publicación.', importance: 'Son personas que ya están conversando con la marca: una respuesta rápida multiplica la interacción.',
       publicReply: '¡Gracias por participar en la dinámica! 🧡 Nos encanta leerte. ¿Desde dónde nos escribes?', measure: 'Respuestas a la dinámica respondidas y comentarios nuevos que genera.', notes: 'Solo para esta publicación. Apágala cuando la dinámica pierda actividad.',
     }) }, got)
@@ -136,15 +136,16 @@ export function detectProposals(items: Item[], list: Automation[], raffles: Reco
   }
 
   for (const t of THEMES) {
-    const { keys, got } = pick(t.phrases, pool)
+    let { keys, got } = pick(t.phrases, pool)
     if (!keys.length || people(got) < MIN_PEOPLE) continue
     // ¿ya hay una de este tema que actúe donde están estos comentarios?
-    const own = live.find((a) => a.scope !== 'publicaciones' && a.scope !== 'mensajes' && a.keywords.filter((k) => t.same.test(pad(k.toLowerCase()).trim().normalize('NFD').replace(/\p{M}/gu, ''))).length >= 2
+    // (si ya tiene el máximo de palabras clave no se puede ampliar: se propone otra)
+    const own = live.find((a) => a.keywords.length < MAX_KEYWORDS && a.scope !== 'publicaciones' && a.scope !== 'mensajes' && a.keywords.filter((k) => t.same.test(pad(k.toLowerCase()).trim().normalize('NFD').replace(/\p{M}/gu, ''))).length >= 2
       && got.filter((x) => inScope(a, x, raffles)).length / got.length >= 0.7)
     if (own) {
       // solo lo de las publicaciones donde actúa: lo demás no lo cubriría, aunque se amplíe
-      const mine = got.filter((x) => inScope(own, x, raffles))
-      const adds = keys.filter((k) => mine.some((x) => x.t.includes(pad(k))))
+      const { keys: adds, got: mine } = pick(t.phrases, got.filter((x) => inScope(own, x, raffles)), 2, MAX_KEYWORDS - own.keywords.length)
+      got = mine; keys = adds
       if (people(mine) >= MIN_PEOPLE) push({ key: `ampliar:${own.code}:${t.key}`, kind: 'ampliar', gain: mine.length, adds, auto: { ...own, keywords: [...own.keywords, ...adds] } }, mine)
     } else {
       const scope = scopeFor(got, raffles)
