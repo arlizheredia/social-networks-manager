@@ -17,7 +17,7 @@ export async function collectBackup() {
     publisher: { groups: p.groups, history: p.history, templates: p.templates, settings: p.settings },
     comments: { prefs: getPrefs(), db: await DB.exportAll() },
     influencers: useInfluencers.getState().list,
-    automations: { list: useAutos.getState().list, raffles: useAutos.getState().raffles },
+    automations: { list: useAutos.getState().list, raffles: useAutos.getState().raffles, ignored: useAutos.getState().ignored },
     competition: await (async () => { const reports = await allCompReports(); const c = useCompetition.getState(); return { competitors: c.competitors, brand: c.brand, provinces: c.provinces, reports } })(),
   }
 }

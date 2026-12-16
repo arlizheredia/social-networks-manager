@@ -29,8 +29,8 @@ export interface Automation {
   measure: string
   /** De carácter general (comprar, información, agradecer…): las nuevas se colocan delante de ellas. */
   general?: boolean
-  /** inicial: importada de un archivo · usuario: creada a mano */
-  origin: 'inicial' | 'usuario'
+  /** inicial: importada de un archivo · usuario: creada a mano · detectada: propuesta a partir de los comentarios */
+  origin: 'inicial' | 'usuario' | 'detectada'
   createdAt?: string
   /** Última edición del usuario (sin fecha: tal como vino del archivo). */
   updatedAt?: string

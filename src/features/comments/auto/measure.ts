@@ -98,7 +98,7 @@ const closedTs = (r?: RaffleCfg) => {
   // solo el día: cierra al terminar ese día
   return Date.parse(/T/.test(r.closed) ? r.closed : r.closed + 'T23:59:59') || 0
 }
-function inScope(a: Pick<Automation, 'scope' | 'postIds'>, it: Pick<Item, 'postId' | 'ts'>, raffles: Record<string, RaffleCfg>): boolean {
+export function inScope(a: Pick<Automation, 'scope' | 'postIds'>, it: Pick<Item, 'postId' | 'ts'>, raffles: Record<string, RaffleCfg>): boolean {
   const r = raffles[it.postId], on = !!r?.on, end = closedTs(r), closed = on && !!end && it.ts > end
   const by: Record<AutoScope, () => boolean> = {
     todas: () => true, 'fuera-sorteos': () => !on, 'salvo-sorteos-abiertos': () => !on || closed,

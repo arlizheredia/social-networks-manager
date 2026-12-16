@@ -14,8 +14,10 @@ interface AutoState {
   list: Automation[]
   /** Publicaciones de sorteo corregidas por el usuario (las demás se deducen de su texto). */
   raffles: Record<string, RaffleCfg>
+  /** Propuestas detectadas que el usuario no quiere ver. */
+  ignored: string[]
 }
-export const useAutos = create<AutoState>()(persist(() => ({ list: [] as Automation[], raffles: {} as Record<string, RaffleCfg> }), {
+export const useAutos = create<AutoState>()(persist(() => ({ list: [] as Automation[], raffles: {} as Record<string, RaffleCfg>, ignored: [] as string[] }), {
   name: 'snm.automations', version: 1, storage: lazyStorage(),
 }))
 syncAcrossTabs('snm.automations', useAutos)
@@ -41,10 +43,11 @@ export const duplicateAuto = (a: Automation, list: Automation[]): Automation => 
 
 /**
  * Sitio de una nueva en el orden: detrás de las más concretas (sorteos, gas, saludos desde Oriente…), para no quitarles
- * comentarios, y delante de las generales (municipios, comprar, información y agradecimiento).
+ * comentarios, y delante de las generales (comprar, información, agradecer…). Una general va la última, antes de las de
+ * mensajes privados.
  */
 export function insertNew(list: Automation[], a: Automation): Automation[] {
-  const at = list.findIndex((x) => x.general)
+  const at = list.findIndex((x) => (a.general ? x.scope === 'mensajes' : x.general))
   return at < 0 ? [...list, a] : [...list.slice(0, at), a, ...list.slice(at)]
 }
 
@@ -68,6 +71,8 @@ export function moveAuto(id: string, dir: -1 | 1, visible: Set<string>) {
   list.splice(j, 0, x)
   useAutos.setState({ list })
 }
+export const ignoreProposal = (key: string) => useAutos.setState((s) => ({ ignored: [...new Set([...s.ignored, key])] }))
+export const restoreProposals = () => useAutos.setState({ ignored: [] })
 export const setRaffle = (postId: string, r: RaffleCfg) => useAutos.setState((s) => ({ raffles: { ...s.raffles, [postId]: r } }))
 
 /** Ficha leída de un archivo: solo los campos conocidos y con su tipo; null si no es una automatización. */
@@ -81,7 +86,7 @@ function cleanAuto(x: unknown): Automation | null {
     id: t(a.id, 80) || uid('auto_'), code, name: t(a.name, 80).trim(), priority: a.priority === 'Alta' || a.priority === 'Baja' ? a.priority : 'Media',
     status: a.status && Object.hasOwn(STATUS_TXT, a.status) ? a.status : 'propuesta', scope: a.scope && Object.hasOwn(SCOPE_TXT, a.scope) ? a.scope : 'todas',
     purpose: t(a.purpose), importance: t(a.importance), keywords: strs(a.keywords).slice(0, 500), publicReply: t(a.publicReply), privateReply: t(a.privateReply), notes: t(a.notes), measure: t(a.measure),
-    origin: a.origin === 'usuario' ? 'usuario' : 'inicial', ...(a.general ? { general: true } : {}), ...(strs(a.postIds).length ? { postIds: strs(a.postIds) } : {}),
+    origin: a.origin === 'usuario' || a.origin === 'detectada' ? a.origin : 'inicial', ...(a.general ? { general: true } : {}), ...(strs(a.postIds).length ? { postIds: strs(a.postIds) } : {}),
     ...(t(a.createdAt) ? { createdAt: a.createdAt } : {}), ...(t(a.updatedAt) ? { updatedAt: a.updatedAt } : {}), ...(t(a.approvedAt) ? { approvedAt: a.approvedAt } : {}),
   }
 }
@@ -100,7 +105,7 @@ function mergeAutos(input: unknown): { added: number; updated: number; kept: num
     else { list = list.map((x) => (x === old ? { ...a, id: old.id } : x)); r.updated++ }
   }
   // en una lista vacía se conserva el orden del archivo, que es el de prioridad
-  list = list.length ? fresh.reduce((l, a) => (a.general ? [...l, a] : insertNew(l, a)), list) : fresh
+  list = list.length ? fresh.reduce(insertNew, list) : fresh
   useAutos.setState({ list })
   return r
 }
@@ -119,5 +124,5 @@ export function restoreAutos(x: unknown) {
   const b = x as Partial<AutoState> | null
   if (!b || !Array.isArray(b.list)) return
   mergeAutos(b.list)
-  useAutos.setState((s) => ({ raffles: { ...(b.raffles || {}), ...s.raffles } }))
+  useAutos.setState((s) => ({ raffles: { ...(b.raffles || {}), ...s.raffles }, ignored: [...new Set([...s.ignored, ...(Array.isArray(b.ignored) ? b.ignored : [])])] }))
 }

@@ -7,10 +7,13 @@ import { useNavigate } from 'react-router'
 import { Banner, Button, Card, CardHead, Chip, Dialog, Empty, Field, Icon, IconButton, Input, MenuItem, Popover, Select, SkeletonList, Textarea, Toggle, confirmBox, toast } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { copyText, download } from '@/lib/util'
+import { uid } from '../db'
 import { useTR } from '../tracking'
 import { loadAutoData, type AutoData, type AutoPost } from '../auto/load'
 import { foldText, isComplaint, measure, parseKeywords, pctTxt, tryComment, type AutoResult, type Item } from '../auto/measure'
-import { blankAuto, duplicateAuto, exportAutos, importAutos, insertNew, metaName, moveAuto, saveAuto, setRaffle, setStatus, useAutos } from '../auto/store'
+import { detectProposals, type Proposal } from '../auto/detect'
+import { validateAuto, withoutTilde, type Issue } from '../auto/validate'
+import { blankAuto, duplicateAuto, exportAutos, ignoreProposal, importAutos, insertNew, metaName, moveAuto, restoreProposals, saveAuto, setRaffle, setStatus, useAutos } from '../auto/store'
 import { SCOPE_TXT, STATUS_TXT, type Automation, type AutoPriority, type AutoScope, type AutoStatus, type RaffleCfg } from '../auto/types'
 
 const n = (x: number) => x.toLocaleString('es')
@@ -23,7 +26,7 @@ const FILTERS: { id: Filter; label: string }[] = [{ id: 'activas', label: 'Todas
 const rafflesOf = (posts: AutoPost[], own: Record<string, RaffleCfg>) => Object.fromEntries(posts.map((p) => [p.id, own[p.id] ?? { on: p.raffle }]))
 
 export function Automations() {
-  const list = useAutos((s) => s.list), own = useAutos((s) => s.raffles)
+  const list = useAutos((s) => s.list), own = useAutos((s) => s.raffles), ignored = useAutos((s) => s.ignored)
   const { tracks, loaded } = useTR()
   const nav = useNavigate()
   const [data, setData] = useState<AutoData | null>(null)
@@ -64,6 +67,8 @@ export function Automations() {
   // las que compiten por responder, en su orden; las demás (descartadas o sin aprobar) se miden aparte
   const active = useMemo(() => list.filter((a) => (onlyApproved ? a.status === 'aprobada' : a.status !== 'descartada')), [list, onlyApproved])
   const m = useMemo(() => measure(items, active, raffles), [items, active, raffles])
+  // a partir de lo que no cubre ninguna de las no descartadas, aunque se esté simulando solo con las aprobadas
+  const found = useMemo(() => detectProposals(items, list, raffles, data?.posts || []), [items, list, raffles, data])
 
   if (!loaded || (!data && !error)) return <SkeletonList rows={4} />
   const shown = list.filter((a) => (filter === 'activas' ? a.status !== 'descartada' : a.status === filter))
@@ -101,6 +106,8 @@ export function Automations() {
           </>
         )}
       </Card>
+
+      {!!items.length && <Detected found={found} ignored={ignored} needs={m.needs} onReview={(p) => setEdit(p.kind === 'ampliar' ? p.auto : { ...p.auto, id: uid('auto_') })} />}
 
       {!!list.length && <TryCard active={active} />}
 
@@ -148,6 +155,60 @@ function Figure({ label, value, sub, warn }: { label: string; value: string; sub
   )
 }
 
+const KIND: Record<Proposal['kind'], { txt: string; icon: string; cls: string }> = {
+  nueva: { txt: 'Nueva', icon: 'add_circle', cls: 'bg-primary-container text-on-primary-container' },
+  ampliar: { txt: 'Ampliar', icon: 'playlist_add', cls: 'bg-success/15 text-success' },
+  dinamica: { txt: 'Dinámica de una publicación', icon: 'quiz', cls: 'bg-secondary-container text-on-secondary-container' },
+  frase: { txt: 'Frase repetida', icon: 'format_quote', cls: 'bg-surface-3 text-text-2' },
+}
+/** Propuestas a partir de los comentarios sin cubrir: se revisan en el editor antes de añadirlas. */
+function Detected({ found, ignored, needs, onReview }: { found: Proposal[]; ignored: string[]; needs: number; onReview: (p: Proposal) => void }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const list = found.filter((p) => !ignored.includes(p.key)), hidden = found.length - list.length
+  return (
+    <Card>
+      <CardHead title="Propuestas detectadas" sub="Lo que más se repite entre los comentarios que necesitan respuesta y ninguna automatización cubre. Las quejas no cuentan: las responde el revisor." />
+      {!list.length ? <p className="py-2 text-sm text-text-2">{hidden ? 'No hay más propuestas que las ignoradas.' : 'No hay nada que se repita lo suficiente para proponer una automatización.'}</p> : (
+        <ul className="divide-y divide-outline-2 overflow-hidden rounded-2xl border border-outline-2">
+          {list.map((p) => {
+            const k = KIND[p.kind], on = open === p.key
+            return (
+              <li key={p.key}>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-2">
+                  <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : p.key)} className="flex min-w-[min(100%,16rem)] flex-1 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-text/5">
+                    <Icon name={k.icon} className="text-primary" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-sm font-medium">{p.kind === 'frase' ? `«${p.auto.keywords[0]}»` : p.kind === 'ampliar' ? `${p.auto.code} · ${p.auto.name}` : p.auto.name}</span><span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', k.cls)}>{k.txt}</span></span>
+                      <span className="block text-xs text-text-2">Cubriría {pl(p.gain, 'comentario', 'comentarios')} más ({pctTxt(p.gain, needs)} de los que necesitan respuesta) · {pl(p.people, 'persona', 'personas')}</span>
+                      <span className="block truncate text-xs text-text-2">{p.adds ? 'Añadir: ' : 'Palabras: '}{(p.adds || p.auto.keywords).join(', ')}</span>
+                    </span>
+                  </button>
+                  <div className="ml-auto flex items-center gap-1 pb-2 sm:pb-0">
+                    <Button size="sm" variant="tonal" icon="rate_review" onClick={() => onReview(p)}>Revisar</Button>
+                    <IconButton icon="visibility_off" label={`Ignorar la propuesta: ${p.auto.name}`} onClick={() => { ignoreProposal(p.key); toast('Propuesta ignorada', 'visibility_off') }} />
+                  </div>
+                </div>
+                {on && <div className="border-t border-outline-2 bg-surface-2/40 px-4 pt-1 pb-3"><p className="pt-2 text-xs text-text-2">{SCOPE_TXT[p.auto.scope]}.</p><Samples title="Comentarios que cubriría" items={p.samples} /></div>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {hidden > 0 && <Button size="sm" variant="text" className="mt-2" icon="visibility" onClick={restoreProposals}>{`Volver a mostrar ${pl(hidden, 'ignorada', 'ignoradas')}`}</Button>}
+    </Card>
+  )
+}
+
+/** Lo que no cumple las reglas del equipo o las normas de Meta. */
+function Issues({ issues, ok }: { issues: Issue[]; ok?: boolean }) {
+  if (!issues.length) return ok ? <p className="flex items-center gap-1.5 text-xs text-success"><Icon name="verified" className="!text-[16px]" />Cumple las reglas del equipo y las normas de Meta que revisa la app.</p> : null
+  return (
+    <ul className="space-y-1">
+      {[...issues].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1)).map((x) => <li key={x.text} className={cn('flex items-start gap-1.5 text-xs', x.level === 'error' ? 'text-error' : 'text-warn')}><Icon name={x.level === 'error' ? 'error' : 'warning'} className="!text-[16px]" /><span><b className="font-medium">{x.level === 'error' ? 'Corregir: ' : 'Revisar: '}</b>{x.text}</span></li>)}
+    </ul>
+  )
+}
+
 function ExcludedNote({ data }: { data: AutoData }) {
   const x = data.excluded
   return (
@@ -187,6 +248,7 @@ function Row({ a, r, total, needs, names, posts, open, onToggle, onEdit, first, 
   a: Automation; r?: AutoResult; total: number; needs: number; names: Automation[]; posts: AutoPost[]; open: boolean; onToggle: () => void; onEdit: (a: Automation) => void; first: boolean; last: boolean; onMove: (d: -1 | 1) => void
 }) {
   const answered = r?.answered.length ?? 0, p = total ? (answered / total) * 100 : 0
+  const errs = validateAuto(a, names).filter((x) => x.level === 'error').length
   const none = a.scope === 'mensajes' ? 'No se mide: responde mensajes privados, no comentarios'
     : !r ? (a.status === 'descartada' ? 'Descartada: no entra en la simulación' : 'Sin aprobar: no entra en esta simulación')
       : a.scope === 'publicaciones' && !a.postIds?.length ? 'Plantilla: duplícala y elige su publicación para medirla' : !a.keywords.length ? 'Sin palabras clave' : ''
@@ -196,7 +258,7 @@ function Row({ a, r, total, needs, names, posts, open, onToggle, onEdit, first, 
         <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-text/5">
           <Icon name="expand_more" className={cn('text-text-2 transition-transform duration-200', open && 'rotate-180')} />
           <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-sm font-medium">{a.code} · {a.name}</span><span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', STATUS_CLS[a.status])}>{STATUS_TXT[a.status]}</span><span className="text-xs text-text-2">Prioridad {a.priority.toLowerCase()}</span></span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-sm font-medium">{a.code} · {a.name}</span><span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', STATUS_CLS[a.status])}>{STATUS_TXT[a.status]}</span><span className="text-xs text-text-2">Prioridad {a.priority.toLowerCase()}</span>{!none && errs > 0 && <span className="text-xs text-error">{pl(errs, 'corrección pendiente', 'correcciones pendientes')}</span>}</span>
             {none ? <span className="block text-xs text-text-2">{none}</span> : (
               <span className="mt-1 flex items-center gap-2 text-xs text-text-2">
                 <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-surface-3 sm:w-40"><span className="block h-full rounded-full bg-primary" style={{ width: `${Math.min(100, p)}%` }} /></span>
@@ -226,6 +288,7 @@ function Row({ a, r, total, needs, names, posts, open, onToggle, onEdit, first, 
 }
 
 function Detail({ a, r, total, needs, names, posts, onEdit }: { a: Automation; r?: AutoResult; total: number; needs: number; names: Automation[]; posts: AutoPost[]; onEdit: (a: Automation) => void }) {
+  const issues = validateAuto(a, names)
   const inNeeds = r ? r.answered.filter((x) => x.needs).length : 0
   return (
     <div className="space-y-4 border-t border-outline-2 bg-surface-2/40 px-4 py-4 text-sm">
@@ -242,6 +305,7 @@ function Detail({ a, r, total, needs, names, posts, onEdit }: { a: Automation; r
         <Message label="Respuesta pública" text={a.publicReply} />
         <Message label="Mensaje privado" text={a.privateReply} />
       </div>
+      <Issues issues={issues} ok />
       {a.notes && <Info label="Notas">{a.notes}</Info>}
       {a.measure && <Info label="Cómo medir en Meta">{a.measure}</Info>}
       {r && (
@@ -256,7 +320,8 @@ function Detail({ a, r, total, needs, names, posts, onEdit }: { a: Automation; r
         {a.status !== 'aprobada' && a.status !== 'descartada' && <Button size="sm" icon="check" onClick={async () => {
           const q = r?.complaints.length || 0
           if (!a.keywords.length && a.scope !== 'mensajes' && a.scope !== 'publicaciones') { toast('Añade palabras clave antes de aprobarla'); return }
-          if (q && !(await confirmBox(`¿Aprobar ${a.code}?`, `Respondería ${pl(q, 'comentario que parece una queja', 'comentarios que parecen quejas')}. El revisor tendrá que estar pendiente de ellos.`, 'Aprobar'))) return
+          const why = [q && `Respondería ${pl(q, 'comentario que parece una queja', 'comentarios que parecen quejas')}. El revisor tendrá que estar pendiente de ellos.`, ...issues.filter((x) => x.level === 'error').map((x) => x.text)].filter(Boolean).join('\n\n')
+          if (why && !(await confirmBox(`¿Aprobar ${a.code}?`, why, 'Aprobar de todos modos'))) return
           setStatus(a.id, 'aprobada'); toast(`${a.code} aprobada`, 'check_circle')
         }}>Aprobar</Button>}
         {a.status === 'aprobada' && <Button size="sm" variant="outlined" icon="undo" onClick={() => setStatus(a.id, 'prueba')}>Quitar aprobación</Button>}
@@ -311,7 +376,10 @@ function Editor({ a, isNew, list, items, raffles, posts, onClose }: { a: Automat
     const m = measure(items, sim, raffles), before = measure(items, list, raffles)
     return { me: m.by.get(a.id)!, total: m.total, gain: m.covered - before.covered }
   }, [key, a, list, items, raffles])
-  const dirty = JSON.stringify(draft) !== JSON.stringify(a)
+  // (al ampliar una existente, la ficha llega ya con las palabras nuevas: se compara con la guardada)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(useAutos.getState().list.find((x) => x.id === a.id) ?? a)
+  const issues = validateAuto(draft, useAutos.getState().list)
+  const plain = withoutTilde(draft.keywords).filter((k) => !draft.keywords.some((x) => x.toLowerCase() === k))
   const close = async () => { if (!dirty || (await confirmBox('¿Cerrar sin guardar?', 'Se perderán los cambios de esta automatización.', 'Cerrar sin guardar', true))) onClose() }
   const can = !!d.name.trim() && /^K24-\d{2,}$/.test(d.code) && !useAutos.getState().list.some((x) => x.id !== a.id && x.code === d.code)
   return (
@@ -324,6 +392,7 @@ function Editor({ a, isNew, list, items, raffles, posts, onClose }: { a: Automat
         <Field label="Prioridad"><Select value={d.priority} onChange={(e) => set({ priority: e.target.value as AutoPriority })}>{['Alta', 'Media', 'Baja'].map((x) => <option key={x}>{x}</option>)}</Select></Field>
       </div>
       <Field label="Palabras clave" hint="Separadas por comas. Cada una debe aparecer entera en el comentario; las tildes y mayúsculas no cuentan aquí, pero en Meta conviene ponerlas con y sin tilde."><Textarea rows={3} value={kw} onChange={(e) => setKw(e.target.value)} placeholder="horario, a que hora abren, a qué hora abren" /></Field>
+      {!!plain.length && <Button size="sm" variant="text" icon="spellcheck" className="-mt-2 mb-3" onClick={() => setKw([...draft.keywords, ...plain].join(', '))}>{`Añadir sin tilde: ${plain.slice(0, 3).join(', ')}${plain.length > 3 ? '…' : ''}`}</Button>}
       <Field label="Dónde se activa"><Select value={d.scope} onChange={(e) => set({ scope: e.target.value as AutoScope })}>{(Object.keys(SCOPE_TXT) as AutoScope[]).map((k) => <option key={k} value={k}>{SCOPE_TXT[k]}</option>)}</Select></Field>
       {d.scope === 'publicaciones' && (
         <Field label="Publicaciones">
@@ -340,6 +409,7 @@ function Editor({ a, isNew, list, items, raffles, posts, onClose }: { a: Automat
       </div>
       <Field label="Respuesta pública" hint="Corta, sin enlaces y terminada en una pregunta."><Textarea rows={3} value={d.publicReply} onChange={(e) => set({ publicReply: e.target.value })} /></Field>
       <Field label="Mensaje privado" hint="Opcional. Meta solo permite uno por comentario, así que debe ir completo."><Textarea rows={6} value={d.privateReply} onChange={(e) => set({ privateReply: e.target.value })} /></Field>
+      <div className="mb-4 rounded-2xl bg-surface-2 p-3" aria-live="polite"><div className="mb-1 text-xs font-medium text-text-2">Revisión</div><Issues issues={issues} ok /></div>
       <div className="grid gap-x-4 sm:grid-cols-2">
         <Field label="Propósito"><Textarea rows={3} value={d.purpose} onChange={(e) => set({ purpose: e.target.value })} /></Field>
         <Field label="Importancia"><Textarea rows={3} value={d.importance} onChange={(e) => set({ importance: e.target.value })} /></Field>
