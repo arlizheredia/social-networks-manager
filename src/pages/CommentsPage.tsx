@@ -6,6 +6,8 @@ import { TrackingPanel } from '@/features/comments/components/Tracking'
 import { Obtain } from '@/features/comments/components/Obtain'
 import { Summary } from '@/features/comments/components/Summary'
 import { CommentList } from '@/features/comments/components/CommentList'
+import { Automations } from '@/features/comments/components/Automations'
+import { useAutos } from '@/features/comments/auto/store'
 import { AskPanel } from '@/features/comments/components/AskPanel'
 import { clearExplore, filtered, focusPredicate, restoreExplore, setPeople, useExplore } from '@/features/comments/explore'
 import { focusName } from '@/features/comments/analysis'
@@ -14,7 +16,8 @@ import { usePrefs } from '@/features/comments/prefs'
 import { platName } from '@/features/comments/text'
 import { useTR } from '@/features/comments/tracking'
 
-type Tab = 'seguimiento' | 'explorar'
+type Tab = 'seguimiento' | 'explorar' | 'automatizaciones'
+const PATH: Record<Tab, string> = { seguimiento: '/comentarios', explorar: '/comentarios/explorar', automatizaciones: '/comentarios/automatizaciones' }
 
 function Explore() {
   const s = useExplore()
@@ -95,17 +98,20 @@ function Explore() {
 export default function CommentsPage() {
   const { pathname } = useLocation()
   const nav = useNavigate()
-  const tab: Tab = pathname.includes('/explorar') ? 'explorar' : 'seguimiento'
+  const tab: Tab = pathname.includes('/explorar') ? 'explorar' : pathname.includes('/automatizaciones') ? 'automatizaciones' : 'seguimiento'
   const running = useTR((s) => s.runs.length > 0)
   const n = useExplore((s) => s.comments.length)
+  const pend = useAutos((s) => s.list.filter((a) => a.status === 'propuesta').length)
   return (
     <div>
       <PageHead title="Comentarios" sub="Obtén, analiza y responde los comentarios de Facebook, Instagram y TikTok." />
-      <Tabs value={tab} onChange={(t) => nav(t === 'explorar' ? '/comentarios/explorar' : '/comentarios')} tabs={[
+      <Tabs value={tab} onChange={(t) => nav(PATH[t])} tabs={[
         { id: 'seguimiento', label: 'Seguimiento', icon: running ? 'progress_activity' : 'track_changes' },
         { id: 'explorar', label: 'Analizar y responder', short: 'Analizar', icon: 'insights', badge: n || undefined },
+        // por aprobar
+        { id: 'automatizaciones', label: 'Automatizaciones', short: 'Automat.', icon: 'smart_toy', badge: pend || undefined },
       ]} />
-      {tab === 'seguimiento' ? <TrackingPanel /> : <Explore />}
+      {tab === 'seguimiento' ? <TrackingPanel /> : tab === 'automatizaciones' ? <Automations /> : <Explore />}
     </div>
   )
 }
