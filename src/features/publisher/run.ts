@@ -4,13 +4,14 @@
  */
 import { create } from 'zustand'
 import { uid, copyText } from '@/lib/util'
-import { rememberDuration, typicalDuration } from '@/lib/eta'
+import { rememberDuration } from '@/lib/eta'
 import { wsleep, beep, fileToDataUrl } from '@/lib/timers'
 import { toast, confirmBox, alertBox } from '@/components/ui'
 import { publisherCommand, onPublisherProgress, useExtension } from '@/features/extension/bridge'
-import { getPub, setPub, mutateHistory, mutateGroups, SAFE, setLock } from './store'
+import { getPub, setPub, mutateHistory, mutateGroups, registerWarning } from './store'
 import { finalText, groupKey, parseFbUrl } from './fb'
-import { failedItems, gate, isRecent, reasonOf, RX_PEND, selectedGroups, hhmm } from './logic'
+import { versionAtLeast } from '@/features/comments/reviews'
+import { estimateMs, failedItems, gate, humanTimes, isRecent, shuffled, reasonOf, RX_PEND, selectedGroups, hhmm } from './logic'
 import { useMedia, clearMedia } from './media'
 import type { HistoryEntry, HistoryItem, Review } from './types'
 
@@ -39,15 +40,16 @@ export interface RunState {
 }
 
 /**
- * Tiempo de una difusión: lo que tarda cada grupo (en esta publicación o, al empezar, lo que suele tardar; si nunca se
- * hizo, la pausa de seguridad más unos 45 s de publicación) y lo que queda para los grupos pendientes.
+ * Tiempo de una difusión: lo que tarda cada grupo en esta publicación o, al empezar, la estimación con el ritmo de
+ * seguridad (pausas que varían, descansos y máximo por hora), y lo que queda para los grupos pendientes.
  */
 export function difusionTime(R: Pick<RunState, 'startedAt'>, e: HistoryEntry, pauseSec = getPub().settings.pause) {
   const start = R.startedAt || 0
   const doneAt = e.items.filter((i) => i.status !== 'pending' && i.at && i.at >= start).map((i) => i.at!).sort((a, b) => a - b)
   const pending = e.items.filter((i) => i.status === 'pending').length
-  const per = start && doneAt.length ? (doneAt[doneAt.length - 1] - start) / doneAt.length : typicalDuration('difusion') ?? pauseSec * 1000 + 45_000
-  return { per, pending, left: pending * per, done: doneAt.length }
+  const measured = start && doneAt.length ? (doneAt[doneAt.length - 1] - start) / doneAt.length : 0
+  const left = measured ? pending * measured : estimateMs(pending, pauseSec)
+  return { per: measured || (pending ? left / pending : estimateMs(1, pauseSec)), pending, left, done: doneAt.length }
 }
 
 /**
@@ -125,6 +127,15 @@ const autoLinkInText = () => getPub().settings.appendUrl || hasVisualMedia()
 export function runText(e: HistoryEntry, it: HistoryItem, forAuto = false) {
   return finalText(e.text, e.url, it.name, forAuto ? autoLinkInText() : true)
 }
+/** Versión de la extensión que sabe difundir compartiendo la publicación */
+export const SHARE_EXT_VERSION = '2.7.27'
+/** ¿Este envío se difunde compartiendo la publicación (abrirla › Compartir › Grupo › buscarlo › texto › Publicar)?
+    Solo con una publicación de Facebook y sin archivos adjuntos (al compartir no se pueden añadir). */
+export function viaShare(e: HistoryEntry, hasMedia: boolean, ext = useExtension.getState().publisher) {
+  if (getPub().settings.autoVia !== 'share' || hasMedia || !e.url) return false
+  const p = parseFbUrl(e.url)
+  return !!p.url && p.kind !== 'Página o perfil' && p.kind !== 'Evento' && !/\/groups\/[^/]+\/?$/.test(new URL(p.url).pathname) && versionAtLeast(ext, SHARE_EXT_VERSION)
+}
 const autoJobLink = (e: HistoryEntry) => (!e.url || autoLinkInText() || /\{enlace\}/i.test(e.text || '') ? '' : e.url)
 
 /* ---------- Estado persistente de la publicación a medias ---------- */
@@ -184,7 +195,8 @@ export async function startRun(fromHistId?: string) {
     const entry: HistoryEntry = {
       id: uid().slice(0, 36), date: Date.now(), ...(draft.name?.trim() ? { name: draft.name.trim() } : {}), url: r.url || '', text: draft.text, mediaCount: useMedia.getState().items.length,
       appendUrl: getPub().settings.appendUrl, ack: false,
-      items: groups.map((g) => ({ gid: g.id, name: g.name, url: g.url, notes: g.notes || '', status: 'pending', at: null })),
+      // en otro orden en cada difusión: una persona no recorre sus grupos siempre igual
+      items: shuffled(groups, Date.now()).map((g) => ({ gid: g.id, name: g.name, url: g.url, notes: g.notes || '', status: 'pending', at: null })),
     }
     // (sin límite: las difusiones no se borran solas)
     setPub((s) => ({ history: [entry, ...s.history] }))
@@ -302,8 +314,8 @@ export async function closeRun(force = false, id = S().front) {
 }
 
 export async function panicStop() {
-  if (!(await confirmBox('¿Facebook te ha mostrado un aviso?', 'Detendremos la publicación y bloquearemos nuevas publicaciones durante 24 horas para que tu cuenta se recupere. Tu progreso queda guardado en el Historial.', 'Detener y proteger', true))) return
-  setLock(Date.now() + SAFE.LOCK_H * 3600e3, 'Lo indicaste tú con «Facebook me mostró un aviso».')
+  if (!(await confirmBox('¿Facebook te ha mostrado un aviso?', 'Detendremos la publicación y bloquearemos nuevas publicaciones durante 24 horas (72 si ya hubo otro aviso esta semana) para que tu cuenta se recupere. Después se vuelve poco a poco. Tu progreso queda guardado en el Historial.', 'Detener y proteger', true))) return
+  registerWarning('Lo indicaste tú con «Facebook me mostró un aviso».')
   // el bloqueo vale para toda la cuenta: se detienen también las que están en segundo plano
   S().runs.forEach((x) => { if (x.autoRunning) patchId(x.entryId, { stop: true, userStop: true, stopMsg: 'Detenida para proteger tu cuenta.' }) })
   await closeRun(true)
@@ -370,7 +382,7 @@ export async function runAuto(id = S().front ?? '') {
   const toFiles = () => Promise.all(media.map(async (m) => ({ name: m.name, type: m.file.type || (m.type === 'image' ? 'image/png' : 'video/mp4'), data: await fileToDataUrl(m.file) })))
   // el progreso de la extensión es de la publicación que tiene el turno
   const off = onPublisherProgress((step) => { const r = RR(me); if (r && poster === me) set({ step, log: [...r.log, step].slice(-20) }) })
-  let blockAlert: { g: string; e: string } | null = null
+  let blockAlert: { g: string; e: string; h: number } | null = null
   const loadFails = new Map<string, number>()
 
   while (alive() && !cur().stop) {
@@ -414,8 +426,14 @@ export async function runAuto(id = S().front ?? '') {
       if (f.state === 'out') { release(); poster = null; if (await retryWait(me, 'No hay ninguna sesión de Facebook iniciada en este navegador.')) continue; break }
       set({ step: 'Preparando…' })
       if (!test) mutateHistory((hs) => { hs.find((h) => h.id === me)!.items[idx].inflight = Date.now() })
-      const res = await publisherCommand('post', {
+      // compartiendo: la publicación va como tarjeta, así que el texto no lleva el enlace
+      const share = viaShare(e, media.length > 0)
+      const res = await publisherCommand('post', share ? {
+        via: 'share', source: parseFbUrl(e.url).url, url: it.url, text: finalText(e.text, e.url, it.name, false), link: '', files: [], test, groupName: it.name, win: st.autoWin, notify: st.sysNotify,
+        ...humanTimes(Date.now() + idx, true),
+      } : {
         url: it.url, text: runText(e, it, true), link: autoJobLink(e), files: media.length ? await toFiles() : [], test, groupName: it.name, win: st.autoWin, notify: st.sysNotify,
+        ...humanTimes(Date.now() + idx),
       }, 300000)
       mutateHistory((hs) => { delete hs.find((h) => h.id === me)!.items[idx].inflight })
       const msgs = Array.isArray(res.messages) ? (res.messages as unknown[]).map((m) => String(m).slice(0, 400)).filter((m) => m && !TRANSIENT.test(m.trim())).slice(0, 5) : []
@@ -435,12 +453,12 @@ export async function runAuto(id = S().front ?? '') {
       const pendingApproval = !res.ok && !res.blocked && [err, ...msgs].some((m) => RX_PEND.test(m)) && !/no puedes publicar|you can'?t post|no eres miembro|not a member/i.test(err)
       if (res.ok || pendingApproval) mark('done', pendingApproval ? 'awaiting' : (res.review as Review) || undefined, undefined, me)
       else if (res.blocked) {
-        setLock(Date.now() + SAFE.LOCK_H * 3600e3, `«${err.slice(0, 300)}» (en ${it.name})`)
+        const h = registerWarning(`«${err.slice(0, 300)}» (en ${it.name})`)
         mutateHistory((hs) => { hs.find((h) => h.id === me)!.items[idx].error = err.slice(0, 200) })
-        set({ stop: true, stopMsg: `Facebook mostró un aviso: «${err.slice(0, 200)}». Se ha detenido todo y bloqueado 24 h para proteger tu cuenta.` })
+        set({ stop: true, stopMsg: `Facebook mostró un aviso: «${err.slice(0, 200)}». Se ha detenido todo y bloqueado ${h} h para proteger tu cuenta.` })
         // el bloqueo es de la cuenta: se detienen también las demás publicaciones
-        S().runs.forEach((x) => { if (x.entryId !== me && x.autoRunning) patchId(x.entryId, { stop: true, stopMsg: 'Detenida: Facebook mostró un aviso en otra publicación y se bloqueó 24 h para proteger tu cuenta.' }) })
-        blockAlert = { g: it.name, e: err.slice(0, 300) }
+        S().runs.forEach((x) => { if (x.entryId !== me && x.autoRunning) patchId(x.entryId, { stop: true, stopMsg: `Detenida: Facebook mostró un aviso en otra publicación y se bloqueó ${h} h para proteger tu cuenta.` }) })
+        blockAlert = { g: it.name, e: err.slice(0, 300), h }
         break
       } else if (['login', 'network', 'load'].includes(String(res.step)) || (res.step === 'ext' && /no está instalada|no está activa|Sin respuesta|Ya hay una publicación|Origen|no respondió/.test(err))) {
         if (res.step === 'login') useFb.setState({ state: 'out' })
@@ -486,7 +504,7 @@ export async function runAuto(id = S().front ?? '') {
     saveRunState(me)
   }
   if (blockAlert) {
-    alertBox('report', `Facebook mostró un aviso en «${blockAlert.g}»`, `«${blockAlert.e}»\n\nSe ha detenido la publicación y se ha bloqueado durante 24 horas para proteger tu cuenta. Tu progreso está guardado.`)
+    alertBox('report', `Facebook mostró un aviso en «${blockAlert.g}»`, `«${blockAlert.e}»\n\nSe ha detenido la publicación y se ha bloqueado durante ${blockAlert.h} horas para proteger tu cuenta. Después, el primer día se publicará en la mitad de grupos y el segundo, en tres cuartas partes.\n\nMientras tanto, si necesitas publicar, usa el modo asistido (la app abre el grupo y deja el texto listo, y tú pulsas «Publicar»). Tu progreso está guardado.`)
   }
 }
 

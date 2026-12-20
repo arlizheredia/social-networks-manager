@@ -6,7 +6,8 @@ import { useExtension } from '@/features/extension/bridge'
 import { parseFbUrl } from '@/features/publisher/fb'
 import { useMedia } from '@/features/publisher/media'
 import { setPub, updateSettings, usePublisher, SAFE, clamp } from '@/features/publisher/store'
-import { failedItems, hhmm, PACES, paceLabel, postLabel, reasonOf, selectedGroups, usage } from '@/features/publisher/logic'
+import { dayCapNow, estimateMs, failedItems, hhmm, PACES, paceLabel, postLabel, reasonOf, selectedGroups, usage } from '@/features/publisher/logic'
+import { fmtDur } from '@/lib/eta'
 import { autoActive, checkFb, clearForm, retryFailed, startRun, useRun } from '@/features/publisher/run'
 import { Editor } from '@/features/publisher/components/Editor'
 import { Media } from '@/features/publisher/components/Media'
@@ -140,12 +141,12 @@ export default function PublishPage() {
 
           <div className="sticky bottom-20 z-20 flex flex-col gap-3 rounded-3xl bg-surface-3 p-3 shadow-2 sm:flex-row sm:items-center sm:p-4 md:bottom-4">
             <div className="min-w-0 flex-1 text-sm">
-              {n ? <><b className="font-medium">{n} grupo{n > 1 ? 's' : ''}</b> · ≈ {Math.ceil((n * (25 + st.pause)) / 60)} min · hoy {used}/{st.dayCap}</> : <span className="text-text-2">Selecciona al menos un grupo de destino</span>}
+              {n ? <><b className="font-medium">{n} grupo{n > 1 ? 's' : ''}</b> · ≈ {fmtDur(estimateMs(n, st.pause))} · hoy {used}/{dayCapNow(state).cap}</> : <span className="text-text-2">Selecciona al menos un grupo de destino</span>}
               {n > 0 && !hasContent && <div className="text-xs text-error">Añade una URL, texto o archivos para empezar</div>}
               {n > 0 && hasContent && r.error && <div className="text-xs text-error">Revisa la URL de origen</div>}
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-2">
                 <label className="inline-flex max-w-full items-center gap-1">Pausa
-                  <Select className="!h-8 !w-auto min-w-0 !py-0 text-xs" value={st.pause} onChange={(e) => { updateSettings({ pause: clamp(e.target.value, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 30) }); toast(`Pausa entre grupos: ${paceLabel(+e.target.value)}`) }}>
+                  <Select className="!h-8 !w-auto min-w-0 !py-0 text-xs" value={st.pause} onChange={(e) => { updateSettings({ pause: clamp(e.target.value, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 120) }); toast(`Pausa media entre grupos: ${paceLabel(+e.target.value)}, variando al azar`) }}>
                     {[...new Set([...PACES, st.pause])].sort((a, b) => a - b).map((v) => <option key={v} value={v}>{paceLabel(v)}{v === SAFE.MIN_PAUSE ? ' (mínimo)' : ''}</option>)}
                   </Select>
                 </label>

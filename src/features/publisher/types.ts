@@ -15,6 +15,8 @@ export interface PubSettings {
   retries: number
   retryEvery: number
   sysNotify: boolean
+  /** cómo llega la publicación al grupo en modo automático: compartiéndola desde la publicación (como a mano) o escribiendo en el grupo */
+  autoVia: 'share' | 'group'
 }
 
 export interface Group {

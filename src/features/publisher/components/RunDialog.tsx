@@ -6,9 +6,9 @@ import { copyText, download } from '@/lib/util'
 import { beep } from '@/lib/timers'
 import { initials, parseFbUrl } from '../fb'
 import { useMedia, copyImage } from '../media'
-import { usePublisher } from '../store'
+import { SAFE, usePublisher } from '../store'
 import { deleteGroups } from '../groups'
-import { cleanErr, entryTitle, failedItems, gate, hhmm, reasonOf } from '../logic'
+import { cleanErr, dayCapNow, entryTitle, failedItems, gate, hhmm, reasonOf } from '../logic'
 import { clearForm, closeRun, confirmTestOk, difusionTime, setRunBg, showRun, continueAuto, jumpTo, mark, panicStop, retryFailed, retryNow, runText, stepOpen, stopAfterCurrent, useRun, type RunState } from '../run'
 import type { HistoryEntry } from '../types'
 
@@ -32,7 +32,8 @@ function Cooldown({ R, e }: { R: RunState; e: HistoryEntry }) {
   if (G.ok) return null
   const left = Math.max(0, Math.ceil((G.until - now) / 1000)), total = G.total || Math.max(1, (G.until - (now - 1000)) / 1000)
   const C = 2 * Math.PI * 62
-  const MSG = { pause: ['Pausa de seguridad', 'Espaciar las publicaciones evita que Facebook las considere spam. La pausa no se puede saltar.'], day: [`Límite diario alcanzado (${state.settings.dayCap})`, 'Has llegado al máximo de grupos en 24 horas. Tu progreso queda guardado y podrás reanudar desde el Historial.'], lock: ['Publicación bloqueada por seguridad', 'Facebook mostró un aviso. Deja descansar la cuenta antes de continuar.'] }[G.reason]
+  const { cap, warm } = dayCapNow(state, now)
+  const MSG = { pause: ['Pausa de seguridad', 'Espaciar las publicaciones, y no siempre igual, evita que Facebook las considere spam. La pausa no se puede saltar.'], break: ['Descanso', 'Tras varios grupos seguidos se hace un descanso, como haría una persona. Así Facebook no ve una racha de publicaciones de máquina.'], hour: [`Máximo por hora alcanzado (${SAFE.MAX_HOUR})`, 'Publicar en muchos grupos en poco tiempo es la señal de spam más clara. Se sigue sola en cuanto se pueda.'], day: [warm ? `Vuelta progresiva tras un aviso: hoy, ${cap} grupos` : `Límite diario alcanzado (${cap})`, warm ? 'Después de un bloqueo se vuelve poco a poco para no repetir el ritmo que provocó el aviso. Tu progreso queda guardado y podrás reanudar desde el Historial.' : 'Has llegado al máximo de grupos en 24 horas. Tu progreso queda guardado y podrás reanudar desde el Historial.'], lock: ['Publicación bloqueada por seguridad', 'Facebook mostró un aviso. Deja descansar la cuenta antes de continuar.'] }[G.reason]
   return (
     <div className="flex flex-col items-center gap-3 py-6 text-center">
       <div className="relative size-36">
@@ -41,10 +42,10 @@ function Cooldown({ R, e }: { R: RunState; e: HistoryEntry }) {
       </div>
       <h3 className="text-xl">{MSG[0]}</h3>
       <p className="max-w-md text-text-2">{MSG[1]}</p>
-      {G.reason !== 'pause' && <p>Podrás continuar: <b>{hhmm(G.until)}</b></p>}
+      {G.reason !== 'pause' && G.reason !== 'break' && <p>Podrás continuar: <b>{hhmm(G.until)}</b></p>}
       <p>Siguiente: <b>{e.items[R.idx]?.name}</b></p>
       <div className="flex flex-wrap justify-center gap-2">
-        {G.reason !== 'pause' && <Button variant="outlined" icon="schedule" onClick={() => closeRun(true)}>Continuar más tarde</Button>}
+        {(G.reason === 'day' || G.reason === 'lock') && <Button variant="outlined" icon="schedule" onClick={() => closeRun(true)}>Continuar más tarde</Button>}
         <Button variant="text" className="!text-error" icon="report" onClick={panicStop}>Facebook me mostró un aviso</Button>
       </div>
     </div>

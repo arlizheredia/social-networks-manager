@@ -28,7 +28,7 @@ describe('Tiempo de los procesos', () => {
     const t0 = Date.now() - 4 * 60_000
     const e = { items: [{ status: 'done', at: t0 + 60_000 }, { status: 'done', at: t0 + 120_000 }, { status: 'pending', at: null }, { status: 'pending', at: null }, { status: 'pending', at: null }] }
     expect(difusionTime({ startedAt: t0 }, e as never, 60)).toMatchObject({ per: 60_000, pending: 3, left: 180_000, done: 2 })
-    // sin ninguno hecho: la pausa más ~45 s
-    expect(difusionTime({ startedAt: Date.now() }, { items: [{ status: 'pending', at: null }] } as never, 60).left).toBe(105_000)
+    // sin ninguno hecho: la estimación con el ritmo de seguridad (un grupo: ~1 min)
+    expect(difusionTime({ startedAt: Date.now() }, { items: [{ status: 'pending', at: null }] } as never, 60).left).toBe(60_000)
   })
 })

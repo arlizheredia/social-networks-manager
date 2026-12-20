@@ -99,8 +99,21 @@ export const toggleStyle = (sel: string, k: StyleKey) => (isStyled(sel, k) ? uns
 export const todayLabel = () => new Date().toLocaleDateString('es', { day: 'numeric', month: 'long' })
 
 /** Sustituye {grupo}, {fecha} y {enlace}; añade el enlace al final si se pide y no está ya. */
+/**
+ * Variantes del texto: «{Hola|Buenas|Saludos}» se convierte en una de las opciones, distinta según el grupo (Facebook
+ * detecta el mismo texto repetido en muchos grupos). Para el mismo grupo sale siempre la misma.
+ */
+export function pickVariants(text: string, key: string) {
+  let n = 0
+  return text.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, body: string) => {
+    const opts = body.split('|'), h = [...(key + '#' + n++)].reduce((a, ch) => (Math.imul(a, 31) + ch.charCodeAt(0)) >>> 0, 7)
+    return opts[h % opts.length].trim()
+  })
+}
+export const hasVariants = (text: string) => /\{[^{}]*\|[^{}]*\}/.test(text)
+
 export function finalText(text: string, url: string, groupName: string | null, appendUrl: boolean) {
-  let t = text.replace(/\{grupo\}/gi, groupName ?? '{grupo}').replace(/\{fecha\}/gi, todayLabel()).replace(/\{enlace\}/gi, url)
+  let t = pickVariants(text, groupName ?? '').replace(/\{grupo\}/gi, groupName ?? '{grupo}').replace(/\{fecha\}/gi, todayLabel()).replace(/\{enlace\}/gi, url)
   if (url && appendUrl && !t.includes(url)) t = t.trimEnd() + (t.trim() ? '\n\n' : '') + url
   return t
 }

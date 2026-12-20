@@ -97,19 +97,27 @@ describe('Ajustes de publicación', () => {
 })
 
 describe('Valores por defecto de publicación', () => {
-  it('automática y 15 s de pausa', () => {
+  it('automática, 2 min de pausa media y 60 grupos al día', () => {
     const d = cleanSettings({})
     expect(d.autoMode).toBe(true)
-    expect(d.pause).toBe(15)
+    expect(d.pause).toBe(120)
+    expect(d.dayCap).toBe(60)
+    expect(cleanSettings({ pause: 15, dayCap: 500 })).toMatchObject({ pause: 60, dayCap: 80 })
     expect(d.autoTest).toBe(false)
     expect(cleanSettings({ autoMode: false, pause: 60 })).toMatchObject({ autoMode: false, pause: 60 })
   })
   it('migra los antiguos valores por defecto', async () => {
     const m = usePublisher.persist.getOptions().migrate!
     const out = (await m({ settings: { autoMode: false, pause: 30, autoWin: 'nofocus' } }, 2)) as unknown as { settings: Record<string, unknown> }
-    expect(out.settings).toMatchObject({ autoMode: true, autoTest: false, pause: 15 })
-    const keep = (await m({ settings: { autoMode: true, pause: 45 } }, 2)) as unknown as { settings: Record<string, unknown> }
-    expect(keep.settings.pause).toBe(45)
+    expect(out.settings).toMatchObject({ autoMode: true, autoTest: false, pause: 120 })
+    // v7: ritmo de persona y 60 al día; quien ya tenía una pausa mayor o un límite menor los conserva
+    const fast = (await m({ settings: { autoMode: true, pause: 15, dayCap: 500 } }, 6)) as unknown as { settings: Record<string, unknown> }
+    expect(fast.settings).toMatchObject({ pause: 120, dayCap: 60 })
+    // v8: la pausa por defecto de antes (150 s) pasa a 120 s; otra elegida se conserva
+    expect(((await m({ settings: { pause: 150 } }, 7)) as unknown as { settings: Record<string, unknown> }).settings.pause).toBe(120)
+    expect(((await m({ settings: { pause: 180 } }, 7)) as unknown as { settings: Record<string, unknown> }).settings.pause).toBe(180)
+    const calm = (await m({ settings: { autoMode: true, pause: 300, dayCap: 30 } }, 6)) as unknown as { settings: Record<string, unknown> }
+    expect(calm.settings).toMatchObject({ pause: 300, dayCap: 30 })
   })
 })
 

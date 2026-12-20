@@ -1,5 +1,6 @@
 /* Social Networks Manager · publicación en grupos y respuesta a comentarios (se ejecuta en facebook.com con la sesión del usuario).
- * Pasos: abrir «Escribe algo…», pegar el texto, adjuntar archivos, pulsar «Publicar» y comprobar el resultado.
+ * Pasos: abrir «Escribe algo…», pegar el texto, adjuntar archivos, pulsar «Publicar» y comprobar el resultado; o, al
+ * difundir compartiendo, «Compartir» en la publicación → «Grupo» → buscar el grupo → texto → «Publicar».
  * Si Facebook muestra un aviso de bloqueo o restricción, se detiene y lo comunica para que la app pare. */
 (() => {
   if (window.__fbpAuto) return;
@@ -84,6 +85,8 @@
     const grp = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=alert]')].filter(vis).map(msgText).find(t => t && RX.groupBlock.test(t));
     if (grp) return {ok: false, step: 'group', error: grp, messages: [grp]};
 
+    // unos segundos en el grupo antes de escribir, como quien lo mira antes de publicar (los decide la app; varían)
+    if (job.dwell) { progress('Mirando el grupo…'); await sleep(job.dwell); }
     progress('Abriendo el cuadro de publicación…');
     let d = composerDialog();
     if (!d) {
@@ -212,6 +215,8 @@
     if (grpMsg && vis(d)) return {ok: false, step: 'group', error: grpMsg, messages};
     // Facebook a veces deja el cuadro abierto aunque la publicación se haya hecho: sin aviso de bloqueo ni del grupo,
     // se considera publicada (normal). Se puede comprobar después con «Verificar» en el historial.
+    // y otros pocos segundos en la página tras publicar, antes de pasar al siguiente grupo
+    if (job.linger) { progress('Publicado. Un momento antes del siguiente…'); await sleep(job.linger); }
     if (!closed || vis(d)) return {ok: true, review, messages, unconfirmed: true};
     return {ok: true, review, messages};
   }
@@ -318,13 +323,158 @@
     return {image, title};
   }
 
+  /* ---- Difundir compartiendo la publicación, como se hace a mano ----
+     En la publicación de origen: «Compartir» → «Grupo» → buscar el grupo por su nombre → elegirlo → escribir el texto →
+     «Publicar». Cada paso busca los botones por su texto o su etiqueta (español o inglés); si uno no aparece, se detiene
+     y devuelve qué botones había, para poder ajustarlo. Ante un aviso de bloqueo de Facebook se detiene. */
+  const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const RXS = {
+    // «Compartir», «Compartir, 97 veces compartido», «Share, 97 shares»…; no «Compartir en un grupo»
+    share: /^(compartir|share)(,.*)?$|env[ií]a esto a tus amigos|send this to friends/i,
+    toGroup: /^(grupo|group|compartir en un grupo|share to a group|en un grupo|in a group)$/i,
+    more: /^(m[aá]s opciones|more options|m[aá]s|more)$/i,
+    search: /(buscar|search)/i,
+    send: /^(publicar|post|compartir|share|compartir ahora|share now)$/i,
+  };
+  const buttons = root => [...root.querySelectorAll('[role=button],[role=menuitem],[role=option],[role=listitem],[role=radio],button,a[role=link]')].filter(vis);
+  const seen = root => [...new Set(buttons(root).map(label).filter(t => t && t.length < 40))].slice(0, 25).join(', ');
+  const enabled = b => b.getAttribute('aria-disabled') !== 'true' && !b.disabled;
+  /* De los que coinciden, el más interior (el «Grupo» de la lista envuelve al botón «Compartir en un grupo», y hay que
+     pulsar el botón) y, entre ellos, mejor un botón de verdad. */
+  const pick = (root, rx) => {
+    const all = buttons(root).filter(b => rx.test(label(b)));
+    const inner = all.filter(b => !all.some(o => o !== b && b.contains(o)));
+    return inner.find(b => b.getAttribute('role') === 'button' || b.tagName === 'BUTTON') || inner[0] || null;
+  };
+  function typeInto(el, text) {
+    el.focus();
+    if (el.isContentEditable) {
+      // se pega una vez; el editor de Facebook tarda en mostrarlo, así que solo se escribe a mano si sigue vacío tras esperar
+      const dt = new DataTransfer(); dt.setData('text/plain', text); pasteInto(el, dt);
+      return waitFor(() => el.innerText.trim(), 2500, 200).then(ok => { if (!ok) { el.focus(); document.execCommand('insertText', false, text); } });
+    }
+    document.execCommand('selectAll', false); document.execCommand('insertText', false, text);
+    if (el.value !== text) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text); el.dispatchEvent(new Event('input', {bubbles: true})); }
+  }
+  async function share(job) {
+    if (/\/login|checkpoint/.test(location.pathname)) return {ok: false, step: 'login', blocked: /checkpoint/.test(location.pathname), error: 'Inicia sesión en Facebook en este navegador y vuelve a intentarlo.'};
+    progress('Abriendo la publicación…');
+    await waitFor(() => document.querySelector('[role=main],[role=dialog]'), 20000);
+    await sleep(400);
+    const pre = alertText();
+    if (pre) return {ok: false, blocked: true, step: 'load', error: pre, messages: [pre]};
+    if (job.dwell) { progress('Mirando la publicación…'); await sleep(job.dwell); }
+
+    // 1. «Compartir», en la publicación (la primera de la página o la del visor de fotos y vídeos)
+    progress('Pulsando «Compartir»…');
+    const scope = dialogs().find(d => buttons(d).some(b => RXS.share.test(label(b)))) || document.querySelector('[role=main]') || document.body;
+    // si hay varios (en los reels también están los siguientes), el que se ve en pantalla
+    const onScreen = b => { const r = b.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+    const shareBtn = await waitFor(() => { const all = buttons(scope).filter(b => RXS.share.test(label(b)) && enabled(b)); return all.find(onScreen) || all[0]; }, 15000);
+    if (!shareBtn) return {ok: false, step: 'share', error: `No se encontró el botón «Compartir» en la publicación (botones: ${seen(scope)})`};
+    const before = new Set(dialogs());
+    click(shareBtn);
+
+    // 2. «Grupo» en las opciones de compartir (a veces está tras «Más opciones»). La hoja de compartir tarda en cargar:
+    //    primero puede salir una ventana vacía con solo «Cerrar», o las opciones en otra ventana; se mira en todas las
+    //    nuevas hasta que aparezcan y, si no sale nada, se vuelve a pulsar «Compartir» una vez.
+    progress('Esperando las opciones de compartir…');
+    const sheets = () => [...dialogs(), ...document.querySelectorAll('[role=menu]')].filter(vis).filter(d => !before.has(d));
+    const sheet = () => sheets().pop() || document.body;
+    const findIn = rx => { for (const d of sheets().reverse()) { const b = pick(d, rx); if (b) return b; } return null; };
+    let toGroup = await waitFor(() => findIn(RXS.toGroup), 12000, 250);
+    if (!toGroup && !sheets().some(d => buttons(d).length > 2)) {
+      progress('Las opciones no aparecen: pulsando «Compartir» otra vez…');
+      for (const c of sheets()) { const x = pick(c, /^(cerrar|close)$/i); if (x) click(x); }
+      await sleep(600);
+      if (shareBtn.isConnected) click(shareBtn);
+      toGroup = await waitFor(() => findIn(RXS.toGroup), 12000, 250);
+    }
+    if (!toGroup) {
+      const more = findIn(RXS.more);
+      if (more) { click(more); toGroup = await waitFor(() => findIn(RXS.toGroup), 8000, 250); }
+    }
+    if (!toGroup) return {ok: false, step: 'share-group', error: `No apareció la opción «Grupo» al compartir (opciones: ${sheets().map(seen).filter(Boolean).join(' | ') || 'ninguna'})`};
+    progress('Eligiendo «Compartir en un grupo»…');
+    await sleep(300);
+    click(toGroup);
+
+    // 3. Buscar el grupo por su nombre y elegirlo
+    progress(`Buscando el grupo «${job.groupName}»…`);
+    const input = await waitFor(() => [...document.querySelectorAll('[role=dialog] input, [role=dialog] [role=combobox], [role=dialog] [role=searchbox]')].filter(vis).find(i => RXS.search.test(i.getAttribute('placeholder') || i.getAttribute('aria-label') || '') || i.type === 'search'), 10000);
+    if (!input) return {ok: false, step: 'share-search', error: `No apareció el buscador de grupos (botones: ${seen(sheet())})`};
+    await sleep(300);
+    // los resultados: cada fila de la lista es un botón con el nombre del grupo y «Grupo - Privado/Público» debajo;
+    // dentro lleva un enlace en la foto que abriría el grupo, así que se pulsa el botón de la fila, nunca el enlace
+    const box = input.closest('[role=dialog]') || document.body;
+    const rows = () => [...box.querySelectorAll('[role=list] [role=listitem]')].filter(vis)
+      .map(li => li.querySelector('[role=button]') || li).filter(b => !b.contains(input));
+    const rowName = b => fold((b.querySelector('span[dir=auto]') || {}).innerText || (b.innerText || '').split('\n').find(t => t.trim()) || '');
+    const firstBefore = rows()[0];
+    const nameBefore = firstBefore ? rowName(firstBefore) : null;
+    typeInto(input, job.groupName);
+    const want = fold(job.groupName);
+    // esperar a que la lista se actualice con la búsqueda (cambia la primera fila o aparece el grupo) y se asiente
+    await waitFor(() => { const r = rows(); return r.length && (rowName(r[0]) !== nameBefore || r.some(b => rowName(b) === want)); }, 12000, 400);
+    await sleep(700);
+    const list = rows();
+    // el primero de la lista; si el grupo con ese nombre exacto está más abajo, ese
+    const found = list.find(b => rowName(b) === want) || list[0] || null;
+    if (!found) return {ok: false, step: 'share-search', error: `No se encontró el grupo «${job.groupName}» al buscarlo para compartir (¿sigues siendo miembro?)`};
+    const chosen = (found.querySelector('span[dir=auto]') || {}).innerText || rowName(found);
+    progress(`Eligiendo el grupo «${chosen}»…`);
+    await sleep(300);
+    click(found);
+
+    // 4. El cuadro para escribir: el texto (la publicación compartida ya va como tarjeta)
+    progress('Escribiendo el texto…');
+    const d = await waitFor(() => dialogs().find(x => textboxIn(x) && buttons(x).some(b => RXS.send.test(label(b)))), 15000);
+    if (!d) return {ok: false, step: 'share-compose', error: `No se abrió el cuadro para escribir al compartir en el grupo (botones: ${seen(sheet())})`};
+    const tb = textboxIn(d);
+    await sleep(300);
+    if (job.text && job.text.trim()) {
+      await typeInto(tb, job.text.trimEnd());
+      await sleep(400);
+      if (!tb.innerText.trim()) return {ok: false, step: 'text', error: 'No se pudo escribir el texto'};
+    }
+    const btn = await waitFor(() => buttons(d).filter(b => RXS.send.test(label(b))).find(enabled), 15000);
+    if (!btn) return {ok: false, step: 'button', error: 'El botón «Publicar» no se activó'};
+    if (job.test) { progress('Modo prueba: revisa la ventana de Facebook. No se ha publicado nada.'); return {ok: true, test: true}; }
+
+    // 5. Publicar y comprobar
+    progress('Compartiendo…');
+    const existing = new Set([...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=alert],[role=status]')]);
+    click(btn);
+    const messages = [];
+    const collect = () => {
+      for (const n of document.querySelectorAll('[role=dialog],[role=alertdialog],[role=alert],[role=status]')) {
+        if (existing.has(n) || n === d || n.contains(d) || !vis(n)) continue;
+        const t = msgText(n);
+        if (t && !messages.includes(t)) messages.push(t);
+      }
+    };
+    let blockMsg = null;
+    const closed = await waitFor(() => { collect(); blockMsg = messages.find(m => RX.block.test(m)) || alertText(existing); return blockMsg || !vis(d); }, 45000, 400);
+    const t0 = Date.now();
+    while (!blockMsg && Date.now() - t0 < 5000) { collect(); blockMsg = messages.find(m => RX.block.test(m)) || null; await sleep(400); }
+    if (blockMsg && !messages.includes(blockMsg)) messages.unshift(blockMsg);
+    if (blockMsg) return {ok: false, blocked: true, step: 'publish', error: blockMsg, messages};
+    const grpMsg = messages.find(m => RX.groupBlock.test(m));
+    if (grpMsg && vis(d)) return {ok: false, step: 'group', error: grpMsg, messages};
+    const review = messages.some(m => RX.pending.test(m)) ? 'awaiting' : null;
+    if (job.linger) { progress('Compartido. Un momento antes del siguiente…'); await sleep(job.linger); }
+    return {ok: true, review, messages, via: 'share', group: chosen, ...(!closed || vis(d) ? {unconfirmed: true} : {})};
+  }
+
   chrome.runtime.onMessage.addListener((msg, sender, send) => {
     if (sender.id !== chrome.runtime.id || !msg) return;
     if (msg.cmd === 'meta') { send(readMeta()); return; }
-    if (msg.cmd !== 'post' && msg.cmd !== 'reply') return;
+    // ¿esta página ya se puede usar? (para no esperar a que termine de descargar el vídeo de un reel)
+    if (msg.cmd === 'ping') { send({since: performance.timeOrigin, ready: !!document.querySelector('[role=main],[role=dialog]') && document.readyState !== 'loading'}); return; }
+    if (msg.cmd !== 'post' && msg.cmd !== 'reply' && msg.cmd !== 'share') return;
     if (window.__fbpBusy) { send({ok: false, step: 'ext', error: 'Publicación en curso'}); return; }
     window.__fbpBusy = true;
-    (msg.cmd === 'reply' ? reply(msg.job) : post(msg.job)).then(send, e => send({ok: false, step: 'script', error: String((e && e.message) || e)})).finally(() => { window.__fbpBusy = false; });
+    (msg.cmd === 'reply' ? reply(msg.job) : msg.cmd === 'share' ? share(msg.job) : post(msg.job)).then(send, e => send({ok: false, step: 'script', error: String((e && e.message) || e)})).finally(() => { window.__fbpBusy = false; });
     return true;
   });
 })();

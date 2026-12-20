@@ -206,10 +206,10 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
             <>
               <h3 className="mb-1 text-base">Protección de la cuenta</h3>
               <p className="mb-2 text-xs text-text-2">Límites que reducen el riesgo de bloqueos. Puedes hacerlos más estrictos, pero no desactivarlos.</p>
-              <Row title="Pausa entre grupos (segundos)" sub={`Mínimo ${SAFE.MIN_PAUSE} s`}>
-                <Num value={st.pause} min={SAFE.MIN_PAUSE} max={SAFE.MAX_PAUSE} step={5} onChange={(v) => updateSettings({ pause: clamp(v, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 15) })} onOutOfRange={(n) => { if (n < SAFE.MIN_PAUSE) toast('La pausa mínima es de 10 segundos') }} />
+              <Row title="Pausa media entre grupos (segundos)" sub={`Varía al azar entre el 60 % y el 160 %, con un descanso de ${SAFE.BREAK_MIN[0]} a ${SAFE.BREAK_MIN[1]} min cada ${SAFE.BREAK_EVERY[0]} a ${SAFE.BREAK_EVERY[1]} grupos. Mínimo ${SAFE.MIN_PAUSE} s.`}>
+                <Num value={st.pause} min={SAFE.MIN_PAUSE} max={SAFE.MAX_PAUSE} step={10} onChange={(v) => updateSettings({ pause: clamp(v, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 120) })} onOutOfRange={(n) => { if (n < SAFE.MIN_PAUSE) toast(`La pausa mínima es de ${SAFE.MIN_PAUSE} segundos`) }} />
               </Row>
-              <Row title="Máximo de grupos por día" sub="Cada grupo, como mucho una vez cada 24 h">
+              <Row title="Máximo de grupos por día" sub={`Hasta ${SAFE.MAX_DAY}, y como mucho ${SAFE.MAX_HOUR} por hora. Cada grupo, una vez cada 24 h.`}>
                 <Num value={st.dayCap} min={1} max={SAFE.MAX_DAY} onChange={(v) => updateSettings({ dayCap: v })} />
               </Row>
               {locked && (
@@ -237,6 +237,10 @@ export function SettingsDialog({ open, onClose, initial = 'general' }: { open: b
                 }} />
               </Row>
               <Row title="Modo prueba" sub="Prepara la publicación en el primer grupo pero no pulsa «Publicar»"><Toggle label="Modo prueba" checked={st.autoTest} onChange={(v) => updateSettings({ autoTest: v })} /></Row>
+              <Row title="Cómo se difunde en cada grupo" sub={st.autoVia === 'share' ? 'Como a mano: se abre la publicación, «Compartir» › «Grupo», se busca el grupo por su nombre, se escribe el texto y se publica. Si adjuntas fotos o vídeos, o no hay publicación de Facebook, se escribe en el grupo.' : 'Se abre cada grupo y se escribe la publicación con el texto, el enlace y los archivos.'}>
+                <Chip selected={st.autoVia === 'share'} onClick={() => updateSettings({ autoVia: 'share' })}>Compartiendo la publicación</Chip>
+                <Chip selected={st.autoVia === 'group'} onClick={() => updateSettings({ autoVia: 'group' })}>Escribiendo en el grupo</Chip>
+              </Row>
               <Row title="Cerrar la ventana de Facebook al terminar"><Toggle label="Cerrar la ventana de Facebook al terminar" checked={st.autoClose} onChange={(v) => updateSettings({ autoClose: v })} /></Row>
               <Row title="Dónde trabaja la publicación automática">
                 <Select value={st.autoWin} onChange={(e) => updateSettings({ autoWin: e.target.value as typeof st.autoWin })}>

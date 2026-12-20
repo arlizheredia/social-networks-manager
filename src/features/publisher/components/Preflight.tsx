@@ -2,10 +2,11 @@ import { Banner, Button, Dialog, Icon, confirmBox, toast } from '@/components/ui
 import { cn } from '@/lib/cn'
 import { useExtension } from '@/features/extension/bridge'
 import { parseFbUrl } from '../fb'
-import { SAFE, setLock, usePublisher } from '../store'
-import { activeGroups, gate, hhmm, isRecent, selectedGroups, usage } from '../logic'
+import { lockHours, SAFE, setLock, usePublisher } from '../store'
+import { activeGroups, dayCapNow, estimateMs, gate, hhmm, isRecent, selectedGroups, usage } from '../logic'
+import { hasVariants } from '../fb'
 import { autoActive, startRun, useFb } from '../run'
-import { fmtDur, fmtEnd, typicalDuration } from '@/lib/eta'
+import { fmtDur, fmtEnd } from '@/lib/eta'
 
 type Lvl = 'ok' | 'warn' | 'err' | 'info'
 const COL: Record<Lvl, string> = { ok: 'text-success', warn: 'text-warn', err: 'text-error', info: 'text-primary' }
@@ -16,7 +17,7 @@ export function Preflight({ open, onClose }: { open: boolean; onClose: () => voi
   const fb = useFb()
   const ext = useExtension((s) => s.publisher)
   if (!open) return null
-  const st = state.settings, u = usage(state), now = Date.now(), left = Math.max(0, st.dayCap - u.day.length)
+  const st = state.settings, u = usage(state), now = Date.now(), { cap, warm } = dayCapNow(state, now), left = Math.max(0, cap - u.day.length)
   const sel = selectedGroups(state).filter((g) => !isRecent(g))
   const text = state.draft.text, r = parseFbUrl(state.draft.url)
   const locked = !!state.lock && state.lock > now
@@ -27,18 +28,19 @@ export function Preflight({ open, onClose }: { open: boolean; onClose: () => voi
   if (st.autoMode) add(ext ? 'info' : 'warn', ext ? 'smart_toy' : 'extension_off', ext ? (st.autoTest ? 'Publicación automática · modo prueba' : 'Publicación automática') : 'Extensión no detectada',
     ext ? (st.autoTest ? 'Se preparará la publicación en el primer grupo sin pulsar «Publicar», para que la revises.' : 'La extensión publicará en cada grupo con tu sesión. Mantén abierta esta pestaña.') : 'Se usará el modo asistido. Instala la extensión para publicar automáticamente.')
   if (locked) add('err', 'block', 'Bloqueo de seguridad activo', `${state.lockMsg ? `Motivo: ${state.lockMsg}. ` : 'Se detectó un aviso de Facebook. '}Podrás publicar a partir de ${hhmm(state.lock!)}.`)
+  const recentWarn = state.warnings.filter((w) => w > now - SAFE.REPEAT_DAYS * 864e5)
+  if (warm) add('warn', 'trending_up', `Vuelta progresiva tras un aviso: hoy, ${cap} de ${st.dayCap} grupos`, 'Después de un bloqueo se vuelve poco a poco para no repetir el ritmo que provocó el aviso.')
+  if (recentWarn.length && !locked) add('warn', 'history', `Facebook te avisó el ${hhmm(recentWarn[recentWarn.length - 1])}`, `Si vuelve a avisar antes de ${hhmm(recentWarn[0] + SAFE.REPEAT_DAYS * 864e5)}, el bloqueo será de ${lockHours(state.warnings, now)} h. Valora usar el modo asistido unos días.`)
   if (left === 0) { const G = gate(state); add('warn', 'event_busy', 'Límite diario alcanzado', `Ya has publicado en ${u.day.length} grupos en 24 h. El asistente esperará hasta ${hhmm(G.ok ? now : G.until)}.`) }
-  else if (sel.length > left) add('warn', 'event_busy', `Hoy solo quedan ${left} de ${st.dayCap} publicaciones`, `Has seleccionado ${sel.length} grupos. El resto quedará pendiente y podrás reanudarlo desde el Historial.`)
-  else add('ok', 'event_available', 'Dentro del límite diario', `${u.day.length + sel.length} de ${st.dayCap} grupos en 24 h.`)
-  // tiempo estimado: lo que tardó cada grupo en las difusiones anteriores (o la pausa más ~45 s de publicación)
-  const per = typicalDuration('difusion') ?? (st.pause + 45) * 1000, today = Math.min(sel.length, left)
-  const estMs = today * per
+  else if (sel.length > left) add('warn', 'event_busy', `Hoy solo quedan ${left} de ${cap} publicaciones`, `Has seleccionado ${sel.length} grupos. El resto quedará pendiente y podrás reanudarlo desde el Historial.`)
+  else add('ok', 'event_available', 'Dentro del límite diario', `${u.day.length + sel.length} de ${cap} grupos en 24 h (como mucho ${SAFE.MAX_HOUR} por hora).`)
+  // tiempo estimado con el ritmo de seguridad: pausas que varían, descansos y máximo por hora
+  const today = Math.min(sel.length, left), estMs = estimateMs(today, st.pause)
   const est = `${fmtDur(estMs)} (termina hacia las ${fmtEnd(now + estMs, now)})${sel.length > today ? `; los otros ${sel.length - today} grupos, cuando se libere el límite diario` : ''}`
-  if (st.pause < 15 || sel.length > 40) add('warn', 'speed', 'Ritmo intenso', `Pausa de ${st.pause} s entre grupos y ${sel.length} grupos. Un ritmo así se parece al de las cuentas de spam y aumenta el riesgo de bloqueo. Tiempo estimado: ${est}.`)
-  else add('ok', 'timer', 'Ritmo', `Pausa de ${st.pause} s entre grupos. Tiempo estimado: ${est}.`)
+  add('ok', 'timer', 'Ritmo de persona', `Pausa media de ${fmtDur(st.pause * 1000)} que varía en cada grupo${st.pause < 300 ? `, y un descanso de ${SAFE.BREAK_MIN[0]} a ${SAFE.BREAK_MIN[1]} min cada ${SAFE.BREAK_EVERY[0]} a ${SAFE.BREAK_EVERY[1]} grupos` : ''}. Tiempo estimado: ${est}.`)
   const recent = activeGroups(state).filter((g) => isRecent(g)).length
   if (recent) add('info', 'lock_clock', `${recent} grupo(s) excluidos`, `Ya publicaste en ellos en las últimas ${SAFE.RECENT_H} h.`)
-  if (sel.length > 3 && !/\{grupo\}/i.test(text)) add('warn', 'content_copy', 'Mismo texto en todos los grupos', 'Facebook detecta mejor el texto repetido. Añade {grupo} o un saludo propio para personalizarlo.')
+  if (sel.length > 3 && !hasVariants(text)) add('warn', 'content_copy', 'Mismo texto en todos los grupos', `El mismo texto en ${sel.length} grupos es la señal de spam más común. Escribe variantes como {Hola|Buenas|Saludos} (Variables, en el editor): cada grupo recibe una distinta.${/\{grupo\}/i.test(text) ? '' : ' Añadir {grupo} también ayuda.'}`)
   const urls = (text.match(/https?:\/\/\S+/g) || []).length, tags = (text.match(/(^|\s)#[\p{L}\p{N}_]+/gu) || []).length
   if (urls > 2) add('warn', 'link', 'Muchos enlaces en el texto', `Hay ${urls} enlaces. Más de 1–2 enlaces por publicación es una señal habitual de spam.`)
   if (tags > 5) add('warn', 'tag', 'Muchos hashtags', `Hay ${tags} hashtags. Usa 1–3 relevantes.`)

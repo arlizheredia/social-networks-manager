@@ -6,11 +6,22 @@ import { cleanGroupName, groupKey, normGroupUrl, parseFbUrl } from './fb'
 import type { Group, HistoryEntry, HistoryItem, PubSettings, Template } from './types'
 
 /** Límites de protección de la cuenta (no se pueden desactivar). */
-export const SAFE = { MIN_PAUSE: 10, MAX_PAUSE: 900, MAX_DAY: 1000, RECENT_H: 24, LOCK_H: 24 }
+/**
+ * Protección de la cuenta. Facebook avisa (y bloquea) cuando una cuenta publica como una máquina: muchos grupos seguidos,
+ * siempre al mismo ritmo y con el mismo texto. Por eso la pausa varía al azar, hay descansos, un máximo por hora y
+ * por día, y tras un aviso se bloquea y se vuelve poco a poco.
+ */
+export const SAFE = {
+  MIN_PAUSE: 60, MAX_PAUSE: 900, MAX_DAY: 80, MAX_HOUR: 15, RECENT_H: 24,
+  /** bloqueo tras un aviso; si se repite en REPEAT_DAYS, el más largo */
+  LOCK_H: 24, LOCK_REPEAT_H: 72, REPEAT_DAYS: 7,
+  /** descanso cada 8 a 12 grupos seguidos, de 4 a 8 minutos (solo con pausas de menos de 5 minutos) */
+  BREAK_EVERY: [8, 12] as const, BREAK_MIN: [4, 8] as const,
+}
 
 export const DEF_SETTINGS: PubSettings = {
-  mode: 'side', pause: 15, dayCap: 500, appendUrl: false, sound: true, clearAfter: 'ask',
-  autoMode: true, autoTest: false, autoClose: true, autoWin: 'minimized', retries: 10, retryEvery: 20, sysNotify: false,
+  mode: 'side', pause: 120, dayCap: 60, appendUrl: false, sound: true, clearAfter: 'ask',
+  autoMode: true, autoTest: false, autoClose: true, autoWin: 'minimized', retries: 10, retryEvery: 20, sysNotify: false, autoVia: 'share',
 }
 
 export const clamp = (v: unknown, a: number, b: number, d: number) => {
@@ -27,8 +38,8 @@ export function cleanSettings(o: unknown): PubSettings {
   const s = { ...DEF_SETTINGS, ...(isObj(o) ? o : {}) } as Obj
   return {
     mode: (['side', 'tab', 'share'] as const).includes(s.mode as never) ? (s.mode as PubSettings['mode']) : 'side',
-    pause: clamp(s.pause, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 15),
-    dayCap: clamp(s.dayCap, 1, SAFE.MAX_DAY, 500),
+    pause: clamp(s.pause, SAFE.MIN_PAUSE, SAFE.MAX_PAUSE, 120),
+    dayCap: clamp(s.dayCap, 1, SAFE.MAX_DAY, 60),
     appendUrl: s.appendUrl === true,
     sound: s.sound !== false,
     clearAfter: (['ask', 'always', 'never'] as const).includes(s.clearAfter as never) ? (s.clearAfter as PubSettings['clearAfter']) : 'ask',
@@ -39,6 +50,7 @@ export function cleanSettings(o: unknown): PubSettings {
     retries: clamp(s.retries, 0, 50, 10),
     retryEvery: clamp(s.retryEvery, 5, 600, 20),
     sysNotify: s.sysNotify === true,
+    autoVia: s.autoVia === 'group' ? 'group' : 'share',
   }
 }
 
@@ -108,6 +120,8 @@ export interface PublisherState {
   sel: { ids: string[]; known: string[] } | null
   lock: number | null
   lockMsg: string
+  /** Cuándo avisó Facebook (los últimos): un aviso repetido en una semana bloquea más tiempo. */
+  warnings: number[]
   /** Id del historial de la última publicación a medias (compatibilidad). */
   runId: string | null
   /** Publicaciones a medias (pueden ser varias: la publicación automática admite varias en paralelo). */
@@ -117,14 +131,14 @@ export interface PublisherState {
 
 const initial: PublisherState = {
   groups: [], history: [], templates: [], settings: DEF_SETTINGS, draft: { url: '', text: '', name: '' }, sel: null,
-  lock: null, lockMsg: '', runId: null, runIds: [], report: { author: '', brand: '' },
+  lock: null, lockMsg: '', warnings: [], runId: null, runIds: [], report: { author: '', brand: '' },
 }
 
 /** Ajustes de Facebook Publisher con los nuevos valores por defecto donde se conservaban los antiguos. */
 function legacySettings(o: Obj | undefined): Obj {
   const s = { ...(o || {}) }
   if (!s.autoWin || s.autoWin === 'nofocus') s.autoWin = 'minimized'
-  if (s.pause == null || s.pause === 30) s.pause = 15
+  if (s.pause == null || s.pause === 30) s.pause = 120
   s.autoMode = true; s.autoTest = false
   return s
 }
@@ -146,7 +160,7 @@ function legacy(): Partial<PublisherState> {
 export const usePublisher = create<PublisherState>()(
   persist(() => ({ ...initial }), {
     name: 'snm.publisher',
-    version: 6,
+    version: 8,
     // en IndexedDB (localStorage tiene unos 5 MB compartidos y, lleno, dejaba de guardar sin aviso); lo guardado
     // antes en localStorage se traslada solo. Con varias pestañas, cada una se pone al día cuando otra guarda
     storage: lazyStorage<PublisherState>(),
@@ -159,6 +173,10 @@ export const usePublisher = create<PublisherState>()(
         if (version < 3) p.settings = { ...p.settings, ...(p.settings.pause === 30 ? { pause: 15 } : {}), ...(p.settings.autoMode === false ? { autoMode: true } : {}) }
         // v4: publicación automática directa, sin modo prueba
         if (version < 4) p.settings = { ...p.settings, autoTest: false }
+        // v7: ritmo de persona (pausa media de 2,5 min que varía, descansos) y 60 grupos al día como máximo por defecto
+        if (version < 7) p.settings = { ...p.settings, pause: Math.max(150, Number(p.settings.pause) || 0), dayCap: Math.min(60, Number(p.settings.dayCap) || 60) }
+        // v8: ritmo de persona con prisa; quien dejó la pausa por defecto (150 s) pasa a 120 s, el resto la conserva
+        if (version < 8 && Number(p.settings.pause) === 150) p.settings = { ...p.settings, pause: 120 }
       }
       return p as PublisherState
     },
@@ -168,7 +186,7 @@ export const usePublisher = create<PublisherState>()(
       return {
         ...current, ...p,
         groups: cleanGroups(p.groups), history: cleanHistory(p.history), templates: cleanTemplates(p.templates),
-        settings: cleanSettings(p.settings), lock: okTs(p.lock),
+        settings: cleanSettings(p.settings), lock: okTs(p.lock), warnings: (Array.isArray(p.warnings) ? p.warnings.map(okTs).filter((x): x is number => !!x) : []).slice(-10),
         draft: { url: str(p.draft?.url, 2000), text: str(p.draft?.text, 63206), name: str(p.draft?.name, 120) },
         runIds: [...new Set([...(Array.isArray(p.runIds) ? p.runIds.filter((x): x is string => typeof x === 'string') : []), ...(typeof p.runId === 'string' && p.runId ? [p.runId] : [])])].slice(0, 20),
       }
@@ -188,6 +206,15 @@ if (typeof window !== 'undefined') {
 /* ---------- Mutaciones ---------- */
 export const updateSettings = (patch: Partial<PubSettings>) => setPub((s) => ({ settings: cleanSettings({ ...s.settings, ...patch }) }))
 export const setLock = (ts: number | null, why = '') => setPub({ lock: ts, lockMsg: ts ? why.slice(0, 400) : '' })
+/** Horas de bloqueo para un aviso nuevo: más si Facebook ya avisó en la última semana. */
+export const lockHours = (warnings: number[] = getPub().warnings, now = Date.now()) => (warnings.some((w) => w > now - SAFE.REPEAT_DAYS * 864e5) ? SAFE.LOCK_REPEAT_H : SAFE.LOCK_H)
+/** Facebook avisó: se anota y se bloquea (24 h, o 72 h si se repite en una semana). Devuelve las horas. */
+export function registerWarning(why: string, now = Date.now()) {
+  const h = lockHours(getPub().warnings, now)
+  setPub((s) => ({ warnings: [...s.warnings, now].slice(-10) }))
+  setLock(now + h * 3600e3, why)
+  return h
+}
 
 /** Aplica una mutación sobre una copia del historial y la guarda. */
 export function mutateHistory(fn: (h: HistoryEntry[]) => void) {

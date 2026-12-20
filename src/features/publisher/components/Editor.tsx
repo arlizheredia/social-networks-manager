@@ -68,6 +68,7 @@ export function Editor() {
               <MenuItem onClick={() => { insert('{grupo}'); close() }} sub="Nombre del grupo de destino">{'{grupo}'}</MenuItem>
               <MenuItem onClick={() => { insert('{fecha}'); close() }} sub="Fecha de hoy (p. ej. 15 de noviembre)">{'{fecha}'}</MenuItem>
               <MenuItem onClick={() => { insert('{enlace}'); close() }} sub="URL de la publicación de origen">{'{enlace}'}</MenuItem>
+              <MenuItem onClick={() => { insert('{Hola|Buenas|Saludos}'); close() }} sub="Cada grupo recibe una de las opciones: el texto no se repite igual">{'{opción 1|opción 2}'}</MenuItem>
             </>
           )}
         </Popover>

@@ -1455,6 +1455,8 @@ function progress(step) {
 function validJob(j) {
   return j && typeof j === 'object' && typeof j.url === 'string' && GROUP_URL.test(j.url) &&
     typeof j.text === 'string' && j.text.length <= 63206 && (j.notify == null || typeof j.notify === 'boolean') && (j.win == null || ['nofocus', 'tab', 'minimized', 'focused'].includes(j.win)) && (!j.link || (typeof j.link === 'string' && /^https:\/\/(www\.facebook\.com|fb\.watch)\//.test(j.link))) && Array.isArray(j.files) && j.files.length <= 20 &&
+    (j.via == null || j.via === 'group' || (j.via === 'share' && typeof j.source === 'string' && /^https:\/\/(www\.|m\.|web\.)?facebook\.com\/\S+$|^https:\/\/fb\.watch\/\S+$/.test(j.source) && typeof j.groupName === 'string' && j.groupName.trim().length > 0)) &&
+    [j.dwell, j.linger].every(v => v == null || (typeof v === 'number' && v >= 0 && v <= 60000)) &&
     j.files.every(f => f && typeof f.name === 'string' && /^(image|video)\//.test(f.type) && typeof f.data === 'string');
 }
 
@@ -1472,8 +1474,11 @@ async function noFocusBounds(url) {
   } catch {}
   return o;
 }
-async function openGroup(url, mode) {
+/* early: no esperar a que la pestaña termine de cargar del todo (un reel sigue descargando el vídeo); basta con que
+   la página nueva (no la anterior de la misma pestaña) responda y tenga su contenido. */
+async function openGroup(url, mode, early = false) {
   await ready;
+  const navAt = Date.now();
   mode = ['nofocus', 'tab', 'minimized', 'focused'].includes(mode) ? mode : 'nofocus';
   let tabId = null;
   if (fbTabId != null) { try { const t = await chrome.tabs.get(fbTabId); if ((mode === 'tab') === (fbWinId == null)) tabId = fbTabId; else { await closeAll(); } void t; } catch { fbTabId = null; } }
@@ -1502,7 +1507,19 @@ async function openGroup(url, mode) {
     }
     fbWinId = w.id; fbTabId = tabId = w.tabs[0].id; wins = [...new Set([...wins, w.id])]; saveState();
   }
-  const ok = await loaded;
+  let ok;
+  if (early) {
+    let done = false;
+    const usable = (async () => {
+      while (!done) {
+        await sleep(400);
+        try { const r = await chrome.tabs.sendMessage(tabId, {cmd: 'ping'}); if (r && r.ready && r.since >= navAt - 1000) return true; } catch { /* aún no */ }
+      }
+      return false;
+    })();
+    ok = await Promise.race([loaded, usable]);
+    done = true;
+  } else ok = await loaded;
   return ok ? tabId : null;
 }
 
@@ -1533,11 +1550,14 @@ async function handlePost(job) {
   if (!st.online) return {ok: false, step: 'network', error: 'Sin conexión con Facebook. Comprueba tu conexión a Internet.'};
   if (st.loggedIn === false) return {ok: false, step: 'login', error: 'No has iniciado sesión en Facebook en este navegador.'};
   progress('Abriendo el grupo…');
-  const tabId = await openGroup(job.url, job.win);
-  if (tabId == null) return {ok: false, step: 'load', error: 'El grupo no terminó de cargar'};
+  // compartiendo: se abre la publicación de origen (no el grupo) y se comparte en el grupo desde ella
+  const share = job.via === 'share';
+  if (share) progress('Abriendo la publicación…');
+  const tabId = await openGroup(share ? job.source.replace(/^https:\/\/(m|web)\./, 'https://www.') : job.url, job.win, share);
+  if (tabId == null) return {ok: false, step: 'load', error: share ? 'La publicación no terminó de cargar' : 'El grupo no terminó de cargar'};
   for (let i = 0; i < 30; i++) {
     try {
-      const r = await chrome.tabs.sendMessage(tabId, {cmd: 'post', job});
+      const r = await chrome.tabs.sendMessage(tabId, {cmd: share ? 'share' : 'post', job});
       if (r) return r;
     } catch { /* fb.js aún no está listo */ }
     await sleep(500);
