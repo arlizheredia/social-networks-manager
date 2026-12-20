@@ -5,7 +5,6 @@ import { loadTR } from '@/features/comments/tracking'
 import { cleanGroups, cleanHistory, cleanSettings, cleanTemplates, getPub, setPub, usePublisher } from '@/features/publisher/store'
 import { groupKey } from '@/features/publisher/fb'
 import { download } from '@/lib/util'
-import { restoreAutos, useAutos } from '@/features/comments/auto/store'
 import { useInfluencers, type Influencer } from '@/features/competition/influencers'
 import { allCompReports, saveCompReport, setComp, useCompetition, type SavedCompReport } from '@/features/competition/store'
 
@@ -17,7 +16,6 @@ export async function collectBackup() {
     publisher: { groups: p.groups, history: p.history, templates: p.templates, settings: p.settings },
     comments: { prefs: getPrefs(), db: await DB.exportAll() },
     influencers: useInfluencers.getState().list,
-    automations: { list: useAutos.getState().list, raffles: useAutos.getState().raffles, ignored: useAutos.getState().ignored },
     competition: await (async () => { const reports = await allCompReports(); const c = useCompetition.getState(); return { competitors: c.competitors, brand: c.brand, provinces: c.provinces, reports } })(),
   }
 }
@@ -84,7 +82,6 @@ export async function mergeBackup(j: Any) {
     const have = new Set((await allCompReports()).map((r) => r.id))
     for (const r of (comp.reports || []) as SavedCompReport[]) if (r?.id && r.model && !have.has(r.id)) await saveCompReport(r)
   }
-  restoreAutos(j.automations)
   // influencers: solo los que faltan
   if (Array.isArray(j.influencers)) {
     const cur = useInfluencers.getState().list, ids = new Set(cur.map((x) => x.id))
