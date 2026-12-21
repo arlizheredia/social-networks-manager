@@ -43,3 +43,18 @@ describe('Recargar la página durante una extracción', () => {
     expect(kv.has('snm-ckpt/t1|p1')).toBe(false)
   })
 })
+
+describe('Seguir solo tras recargar', () => {
+  it('se reanudan los interrumpidos al recargar, no los pausados a mano, descartados, archivados ni en la papelera', async () => {
+    const { toResume } = await import('@/features/comments/tracking')
+    const base = { createdAt: '', name: 'S', date: '', postIds: [], fbOrder: 'all' as const, fbLimit: 0, items: {} }
+    const list = [
+      { ...base, id: 'a', status: 'paused' as const, interrupted: true },
+      { ...base, id: 'b', status: 'paused' as const },
+      { ...base, id: 'c', status: 'paused' as const, interrupted: true, archived: true },
+      { ...base, id: 'd', status: 'paused' as const, interrupted: true, deletedAt: '2026-12-01' },
+      { ...base, id: 'e', status: 'done' as const, interrupted: true },
+    ]
+    expect(toResume(list as never).map((t) => t.id)).toEqual(['a'])
+  })
+})

@@ -729,6 +729,25 @@ function notifyDesk(title: string, body: string, link?: string) {
 /** Enlace a un seguimiento en Historial › Análisis de comentarios. */
 export const historyLink = (tid: string) => `#/historial?tab=seg&t=${encodeURIComponent(tid)}`
 
+/** Seguimientos que quedaron a medias al recargar (F5) o cerrar la página y que el usuario no descartó. */
+export const toResume = (tracks: Tracking[]) => tracks.filter((t) => t.interrupted && t.status === 'paused' && !t.deletedAt && !t.archived)
+/**
+ * Al abrir la app, sigue sola la extracción de los seguimientos que se interrumpieron al recargar o cerrar la página,
+ * desde la publicación en que iban (lo ya extraído se conserva y no se vuelve a leer). Espera a que carguen los
+ * seguimientos y la extensión; sin la extensión quedan en pausa con el aviso para continuarlos.
+ */
+export async function resumeInterruptedTracks() {
+  for (let i = 0; i < 20 && (!useTR.getState().loaded || !useExtension.getState().extractor); i++) await wsleep(1000)
+  const st = useTR.getState()
+  if (!st.loaded || !useExtension.getState().extractor) return
+  const list = toResume(st.tracks).filter((t) => !st.runs.includes(t.id))
+  if (!list.length) return
+  toast(list.length === 1
+    ? `Se reanuda el seguimiento «${list[0].name}», que se interrumpió al recargar la página (lo ya extraído se conserva).`
+    : `Se reanudan ${list.length} seguimientos que se interrumpieron al recargar la página (lo ya extraído se conserva).`, 'forum')
+  for (const t of list) void runTracking(t.id, { bg: true })
+}
+
 export async function runTracking(tid: string, o: { /** en segundo plano (lecturas automáticas): sin traer la ventana al frente */ bg?: boolean } = {}) {
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() } catch { /* */ }
   const st = useTR.getState()

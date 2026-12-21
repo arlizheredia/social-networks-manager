@@ -5,7 +5,7 @@ import { ConfirmHost, Loader } from '@/components/ui'
 import { startExtensionBridge } from '@/features/extension/bridge'
 import { scanCache } from '@/features/ai/engine'
 import { loadMedia } from '@/features/publisher/media'
-import { loadTR } from '@/features/comments/tracking'
+import { loadTR, resumeInterruptedTracks } from '@/features/comments/tracking'
 import { useSettings } from '@/store/settings'
 
 const Home = lazy(() => import('@/pages/HomePage'))
@@ -24,7 +24,8 @@ export function App() {
     startExtensionBridge()
     scanCache()
     loadMedia()
-    loadTR()
+    // los seguimientos que quedaron a medias al recargar (F5) siguen solos
+    void loadTR().then(() => resumeInterruptedTracks())
   }, [])
   return (
     <HashRouter>
