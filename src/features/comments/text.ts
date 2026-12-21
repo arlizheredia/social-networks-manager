@@ -75,7 +75,7 @@ export function parseFbDate(str: unknown, baseIso?: string): string | null {
 /* ---------- Tokenización y sentimiento ---------- */
 export const STOP = new Set(('sido estoy está están tengo tenía hemos he a al algo algunas algunos ante antes como con contra cual cuando de del desde donde durante e el ella ellas ellos en entre era eran es esa esas ese eso esos esta estaba estado estan estar estas este esto estos fue fueron ha hace hacia han hasta hay la las le les lo los mas me mi mis mucho muy nada ni no nos nosotros o os otra otro para pero poco por porque que quien se sea ser si sin sobre son su sus tambien te tiene tienen todo todos tu tus un una uno unos usted ustedes y ya yo vos q k pq xq x d tb tmb jaja jajaja jajajaja jeje ok asi aqui ahi solo cada mismo misma hoy van va voy será sí también así aquí ahí más qué cómo cuál dónde él tú mí ' +
   'the a an and or but if of to in on at by for with about as is are was were be been being have has had do does did not no yes it its this that these those i you he she we they me my your our their them his her so just than then there here what which who whom will would can could should from up out into over all any some more most very too also').split(/\s+/))
-const POS = ['bueno', 'buena', 'buenos', 'buenas', 'excelente', 'genial', 'gracias', 'increíble', 'increible', 'hermoso', 'hermosa', 'bonito', 'bonita', 'lindo', 'linda', 'perfecto', 'perfecta', 'encanta', 'encantó', 'amo', 'amor', 'felicidades', 'felicitaciones', 'bien', 'mejor', 'maravilloso', 'maravillosa', 'fantástico', 'fantastico', 'feliz', 'super', 'súper', 'recomendado', 'recomiendo', 'espectacular', 'bendiciones', 'éxito', 'exito', 'apoyo', 'top', 'crack', 'bravo', 'precioso', 'preciosa', 'divino', 'fascinante', 'orgullo', 'calidad', 'rápido', 'rapido', 'agradecido', 'agradecida', 'great', 'good', 'love', 'awesome', 'amazing', 'excellent', 'thanks', 'thank', 'nice', 'beautiful', 'perfect', 'best', 'happy', 'wonderful', 'cool', 'congrats', 'congratulations', 'recommend',
+const POS = ['gusta', 'gustan', 'gustó', 'gusto', 'éxitos', 'exitos', 'bendiga', 'bendigan', 'bendecidos', 'bueno', 'buena', 'buenos', 'buenas', 'excelente', 'genial', 'gracias', 'increíble', 'increible', 'hermoso', 'hermosa', 'bonito', 'bonita', 'lindo', 'linda', 'perfecto', 'perfecta', 'encanta', 'encantó', 'amo', 'amor', 'felicidades', 'felicitaciones', 'bien', 'mejor', 'maravilloso', 'maravillosa', 'fantástico', 'fantastico', 'feliz', 'super', 'súper', 'recomendado', 'recomiendo', 'espectacular', 'bendiciones', 'éxito', 'exito', 'apoyo', 'top', 'crack', 'bravo', 'precioso', 'preciosa', 'divino', 'fascinante', 'orgullo', 'calidad', 'rápido', 'rapido', 'agradecido', 'agradecida', 'great', 'good', 'love', 'awesome', 'amazing', 'excellent', 'thanks', 'thank', 'nice', 'beautiful', 'perfect', 'best', 'happy', 'wonderful', 'cool', 'congrats', 'congratulations', 'recommend',
   'mejores', 'lo mejor', 'excelentes', 'buenisimo', 'buenísimo', 'buenisima', 'buenísima',
   'puntual', 'puntuales', 'eficiente', 'eficientes', 'amable', 'amables', 'atento', 'atenta', 'atentos', 'personalizada', 'personalizado', 'satisfecho', 'satisfecha', 'satisfechos', 'contento', 'contenta', 'contentos', 'fresco', 'fresca', 'frescos', 'frescas', 'confiable', 'confiables', 'seguro', 'segura', 'responsables', 'profesional', 'profesionales', 'impecable', 'encantado', 'encantada', 'agradezco', 'riquísimo', 'riquisimo', 'rico', 'rica', 'delicioso', 'deliciosa', 'ok', 'fast', 'friendly', 'fresh', 'reliable']
 const NEG = ['malo', 'mala', 'malos', 'malas', 'pésimo', 'pesimo', 'pésima', 'pesima', 'horrible', 'terrible', 'odio', 'asco', 'fraude', 'estafa', 'estafadores', 'mentira', 'mentiras', 'mentirosos', 'peor', 'basura', 'triste', 'decepción', 'decepcion', 'decepcionado', 'decepcionada', 'problema', 'problemas', 'queja', 'nunca', 'lamentable', 'vergüenza', 'verguenza', 'robo', 'ladrones', 'caro', 'lento', 'error', 'falla', 'fallas', 'mal', 'tarde', 'molesto', 'molesta', 'indignante', 'abuso', 'denuncia', 'cancelar', 'bad', 'worst', 'hate', 'awful', 'scam', 'fraud', 'poor', 'sad', 'angry', 'disappointed', 'problem', 'slow', 'broken', 'fake', 'never',
@@ -92,6 +92,9 @@ const NEG_STEMS = ['desagrad', 'tardanz', 'demor', 'retras', 'malolient', 'podri
 const POS_STEMS = ['recomend', 'agradec', 'excelen', 'encant', 'maravill', 'fantast', 'satisf', 'puntual', 'eficien', 'profesional', 'felicit', 'impecabl']
 const ADVERSATIVE = new Set(['pero', 'aunque', 'sin embargo', 'embargo', 'but', 'however'])
 const NEGATORS = new Set(['no', 'nunca', 'ni', 'jamás', 'jamas', 'not', 'never', 'sin'])
+const LINK = new Set(['me', 'te', 'le', 'nos', 'les', 'se', 'lo', 'la', 'es', 'son', 'fue', 'fueron', 'era', 'eran', 'esta', 'estan', 'estaba', 'estuvo', 'muy', 'tan', 'tanto', 'parece', 'parecen', 'quedo', 'quedaron', 'salio', 'salieron', 'llego', 'llegaron', 'is', 'was', 'very', 'so'])
+const WAIT = /^(esperando|espera|esperamos|esperar)$/
+const DELAY = /^(llevo|llevamos|lleva|sigo|seguimos|sigue|todavia|aun|hace|desde|dias|semanas|meses|horas|tanto|cansad[oa]s?|nada|ninguna|nadie|eternamente|mas|horas)$/
 
 const NEG_PHRASE = /(^|[^\p{L}])((todavia|aun|ya) no (me |nos |le )?(ha |han )?(llega|llegan|llego|llegaron|llegado|entregan|entregaron|responden|contestan)|no (me |nos )?(ha|han) (llegado|entregado|respondido|contestado)|nunca (me )?(llego|llegaron|respondieron|contestaron)|sigo esperando|seguimos esperando|no (me |nos )?(responden|contestan|atienden)|nadie (me )?(responde|contesta|atiende)|no (puedo|pude) (pagar|comprar|entrar)|me cobraron (dos|2) veces)(?=$|[^\p{L}])/u
 export const norm = (w: string) => w.normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -157,9 +160,15 @@ export function sentiment(text: string): { score: number; label: Sentiment } {
   toks.forEach((w, i) => {
     if (ADVERSATIVE.has(w)) { boost = 2; return }
     if (w === 'nadie' && i > 0 && (toks[i - 1] === 'que' || toks[i - 1] === 'como')) return
+    // «menos mal» es alivio, no queja
+    if (norm(w) === 'mal' && i > 0 && toks[i - 1] === 'menos') return
+    // «esperando el mío» es ilusión; solo es queja con señales de demora: «llevo una semana esperando», «sigo esperando», «aún esperando»
+    if (WAIT.test(norm(w)) && !toks.slice(Math.max(0, i - 4), i + 5).some((x) => DELAY.test(norm(x)))) return
     const pol = tempPolarity(toks, i) || pricePolarity(toks, i) || polarity(w)
     if (!pol) return
-    const neg = (i > 0 && NEGATORS.has(toks[i - 1])) || (i > 1 && NEGATORS.has(toks[i - 2]) && !polarity(toks[i - 1]))
+    // la negación invierte la palabra siguiente; dos palabras más allá solo a través de un pronombre o verbo de enlace
+    // («no me gusta», «no es bueno»), para que «aceitunas sin hueso, gracias» no invierta el «gracias»
+    const neg = (i > 0 && NEGATORS.has(toks[i - 1])) || (i > 1 && NEGATORS.has(toks[i - 2]) && toks[i - 2] !== 'sin' && LINK.has(norm(toks[i - 1])))
     const v = neg ? -pol : pol
     score += (v < 0 ? -1.5 : 1) * boost
   })

@@ -14,7 +14,7 @@ describe('Comparaciones con la competencia', () => {
     ]
     const list = finalize(raw.map((c) => ({ ...c, platform: 'facebook' as const })), { platform: 'facebook' })
     const cmp = list.find((c) => c.id === '2')!
-    expect(cmp.sentiment).toBe('negativo')
+    expect(cmp.sentiment).toBe('neutral') // elogiar a otra tienda no es un comentario negativo; va en su apartado
     expect(cmp.brandStance).toBe(true)
     const m = await buildReport({ comments: list, focus: '', terms: ['Kanasta24'], author: '', client: 'Kanasta24' })
     expect(m.rivals[0]?.name).toMatch(/Bodega del Chago/)
@@ -52,5 +52,24 @@ describe('Informe de comentarios: descartados, citas y numeración', () => {
     const nums = [...html.matchAll(/<h2>(\d+)\. /g)].map((x) => +x[1])
     expect(nums).toEqual(nums.map((_, i) => i + 1))
     expect(html).toMatch(/<h2>1\. Resumen ejecutivo<\/h2>/)
+  })
+})
+
+describe('Comentarios que no son negativos', () => {
+  it('buenos deseos, alivio, ilusión por el pedido, encargos con «sin» y elogios a otra tienda', () => {
+    setPrefs({ report: { ...getPrefs().report, terms: 'Kanasta24' } })
+    const raw = [
+      { id: '1', authorName: 'Teresa', text: 'Un producto corazón que este mi hijo aquí y la pasé conmigo cualguiera cosa sería ideal con mucho amor en cuba para mí celebro cuando lo tengo el día en l mes no importa te deseo lo mejor me encantan los turrones' },
+      { id: '2', authorName: 'Rosa', text: 'Menos mal que no se me fue el 1ero de diciembre para desearles éxitos y miles de bendiciones' },
+      { id: '3', authorName: 'Rodolfo', text: 'Esperando el mio de Kanasta 24' },
+      { id: '4', authorName: 'Dinna', text: 'Jjj. La preferida de Santiago de Cuba, la mejor, la del envío más rápido (en menos de 24 horas), la más eficiente, la de productos de excelencia y, además, certificados para el consumo es La Bodega del Chago. Estoy orgullosa de ser su cliente.' },
+      { id: '5', authorName: 'Yanet', text: 'Lesbia Ballester,me gustaría además rodajas de piña en almíbar , mayonesa y aceitunas sin hueso, gracias, Dios les bendiga, Felicidades,soy de Camagüey.' },
+      { id: '6', authorName: 'Luis', text: 'Llevo una semana esperando el pedido y nadie responde' },
+    ]
+    const list = finalize(raw.map((c) => ({ ...c, platform: 'facebook' as const })), { platform: 'facebook' })
+    const s = Object.fromEntries(list.map((c) => [c.id, c.sentiment]))
+    expect(s).toMatchObject({ 1: 'positivo', 2: 'positivo', 3: 'neutral', 4: 'neutral', 5: 'positivo', 6: 'negativo' })
+    expect(list.find((c) => c.id === '1')!.brandStance).toBeFalsy()
+    expect(list.find((c) => c.id === '4')!.brandStance).toBe(true)
   })
 })

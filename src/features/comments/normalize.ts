@@ -55,7 +55,9 @@ export const COMMERCE_RE = /(^|[^\p{L}])(precios?|barat[oa]s?|car[oa]s?|calidad|
 const PHRASE_WORD = new Set('pa para cuando donde adonde como que cual cuanto cuanta cuantos porque ya no si me te se lo le les nos hay es son esta estan va van fue tiene tienen quiero quieren necesito alguien aqui ahi alla hoy manana ayer siempre nunca todo toda todos nada algo muy mas menos bien mal esto eso aquello ese esa dijiste dijo dicen pues entonces tambien solo'.split(' '))
 /** ¿Es una frase y no el nombre de un negocio? */
 export const phraseNotName = (name: string) => normL(name).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(Boolean).some((w) => PHRASE_WORD.has(w))
-export const ENTITY_STOP = new Set('la el los las lo es pues hola mira yo tu mi su ademas pero y o que si no ya me te le hoy ahi aqui eso esto este esta muy mas bueno gracias buenas buenos dias senor senora'.split(' '))
+export const ENTITY_STOP = new Set('la el los las lo un una unos unas es pues hola mira yo tu mi su ademas pero y o que si no ya me te le hoy ahi aqui eso esto este esta muy mas bueno gracias buenas buenos dias senor senora dios felicidades feliz navidad nochebuena'.split(' '))
+/** Lugares: «en Cuba», «soy de Camagüey» no son otra tienda */
+const PLACE_RE = /^(cuba|cubano|cubana|habana|la habana|pinar del rio|artemisa|mayabeque|matanzas|cienfuegos|villa clara|santa clara|sancti spiritus|ciego de avila|camaguey|las tunas|holguin|granma|bayamo|manzanillo|santiago|santiago de cuba|guantanamo|isla de la juventud|oriente|miami|florida|estados unidos|espana|madrid|mexico|usa|eeuu)$/
 
 /**
  * postAuthor / postText: autor y texto de la publicación cuando no vienen en cada comentario (una sola publicación
@@ -88,17 +90,22 @@ function brandStance(list: Comment[], postAuthor = '', postText = '') {
     let why = ''
     if (AVOID_RE.test(t)) why = 'recomienda no comprar'
     else if (PREFER_RE.test(t) && !brand && COMMERCE_RE.test(t)) why = 'prefiere otra opción'
-    else if ((PRAISE_OTHER_RE.test(t) || USE_OTHER_RE.test(t)) && !brand && COMMERCE_RE.test(t)) {
+    // «te deseo lo mejor» es un buen deseo, no una comparación
+    else if ((PRAISE_OTHER_RE.test(t.replace(/(deseo|deseamos|desearles|desearte|deseandole|deseandoles|les deseo|te deseo) (todo )?lo mejor/g, ' ')) || USE_OTHER_RE.test(t)) && !brand && COMMERCE_RE.test(t)) {
       let raw = c.text
       ;[c.replyTo, ...(c.mentions || []), c.authorName].filter(Boolean).forEach((n) => { raw = raw.split(n!).join(' · ') })
       const ents = (raw.match(/[A-ZÁÉÍÓÚÑ][\p{L}\d]+(?:\s+(?:del|de|la|el|los|las|y)?\s*[A-ZÁÉÍÓÚÑ][\p{L}\d]+)*/gu) || [])
         .map((e) => e.trim().replace(/^(Pues|Mira|Yo|Hola|Bueno|Ahora|Siempre)\s+/, '')).filter((e) => { const w = normL(e).split(' '); return !(w.length === 1 && (ENTITY_STOP.has(w[0]) || e === e.toUpperCase())) && !brandIn(normL(e), keys) })
+      ents.splice(0, ents.length, ...ents.filter((e) => !PLACE_RE.test(normL(e))))
       if (ents.length) why = (PRAISE_OTHER_RE.test(t) ? 'elogia a otra marca (' : 'compra en la competencia (') + ents[0] + ')'
     }
     if (!why) return
     c.sentimentOwn = c.sentimentScore
-    c.sentimentScore = Math.min(-1, c.sentimentScore < 0 ? c.sentimentScore : -c.sentimentScore || -1)
-    c.sentiment = 'negativo'; c.sentimentFrom = why; c.brandStance = true
+    c.sentimentFrom = why; c.brandStance = true
+    // solo «no compren aquí» es una queja contra la marca; elogiar, preferir o comprar en otra tienda queda neutral
+    // (no es un comentario negativo ni positivo para la marca) y se marca como comparación con la competencia
+    if (why === 'recomienda no comprar') { c.sentimentScore = Math.min(-1, c.sentimentScore < 0 ? c.sentimentScore : -c.sentimentScore || -1); c.sentiment = 'negativo' }
+    else { c.sentimentScore = 0; c.sentiment = 'neutral' }
   })
 }
 
