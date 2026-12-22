@@ -3,7 +3,8 @@ import { Card, Icon } from '@/components/ui'
 import { RankBars } from '@/components/charts/Charts'
 import { cn } from '@/lib/cn'
 import { fmtNum, fmtRelative } from '@/lib/util'
-import { impactGroups, impactOf, topAuthorsBy } from '../analysis'
+import { impactGroups, impactOf, topAuthorsBy, type ImpactGroup } from '../analysis'
+import { ATTR_LABEL, classifyNegative, comparePriority, negativeSummary, SEVERITY_LABEL, TOPIC_LABEL, type NegTag, type Severity } from '../negative'
 import type { Comment, Sentiment } from '../types'
 
 const plural = (n: number, one: string, many: string) => `${fmtNum(n)} ${n === 1 ? one : many}`
@@ -24,13 +25,42 @@ function Quote({ c }: { c: Comment }) {
   )
 }
 
+const SEV_CLS: Record<Severity, string> = { S1: 'bg-error text-surface', S2: 'bg-error-container text-error', S3: 'bg-warn-container text-warn', S4: 'bg-surface-3 text-text-2' }
+const tagCls = 'rounded-md px-1.5 py-0.5 text-[11px] font-medium'
+
+/** Ficha de un comentario negativo: seguridad alimentaria, gravedad, tema, a quién culpa, intensidad y accionabilidad. */
+export function NegTags({ t }: { t: NegTag }) {
+  return (
+    <div className="mb-1.5 flex flex-wrap items-center gap-1">
+      {t.safety && <span className={cn(tagCls, 'inline-flex items-center gap-0.5 bg-error text-surface')} title="Revisión manual inmediata y trazabilidad por lote, producto y pedido"><Icon name="health_and_safety" className="!text-[14px]" />Seguridad alimentaria: {t.safety}</span>}
+      <span className={cn(tagCls, SEV_CLS[t.severity])} title={'Gravedad: ' + t.why}>{SEVERITY_LABEL[t.severity]}</span>
+      {t.topics.map((k) => <span key={k} className={cn(tagCls, 'bg-surface-3 text-text')}>{TOPIC_LABEL[k]}</span>)}
+      <span className={cn(tagCls, 'bg-surface-3 text-text-2')} title="A quién culpa el cliente (la responsabilidad real se confirma al verificar)">{ATTR_LABEL[t.attribution]}</span>
+      <span className={cn(tagCls, 'bg-surface-3 text-text-2')} title="Para el tono de la respuesta; no cambia la prioridad">Intensidad {t.intensity}</span>
+      <span className={cn(tagCls, 'bg-surface-3 text-text-2')} title={t.action === 'genérica' ? 'Sin datos del pedido ni pruebas: para seguir el sentimiento' : 'Sirve para buscar la causa'}>{t.action === 'genérica' ? 'Genérica' : t.action === 'datos y pruebas' ? 'Con datos y pruebas' : 'Con datos'}</span>
+      {t.pattern && <span className={cn(tagCls, 'bg-warn-container text-warn')}>Se repite</span>}
+      {t.contacted && <span className={cn(tagCls, 'bg-warn-container text-warn')}>Ya reclamó</span>}
+    </div>
+  )
+}
+
+/** Negativos agrupados por parecido y ordenados por prioridad; el representante de cada grupo es el más prioritario. */
+function byPriority(list: Comment[], max: number): (ImpactGroup & { tag: NegTag })[] {
+  return impactGroups(list, 'negativo', 1000).map((g) => {
+    const ranked = g.items.map((c) => ({ c, tag: classifyNegative(c), impact: impactOf(c) })).sort(comparePriority)
+    return { ...g, rep: ranked[0].c, items: ranked.map((x) => x.c), tag: ranked[0].tag }
+  }).sort((a, b) => comparePriority({ tag: a.tag, impact: a.impact }, { tag: b.tag, impact: b.impact })).slice(0, max)
+}
+
 /**
  * Comentarios positivos o negativos de mayor impacto (reacciones y respuestas), agrupados por parecido,
  * y las personas que más comentan de ese tipo.
  */
 export function ImpactSection({ list, sent, onPerson }: { list: Comment[]; sent: Extract<Sentiment, 'positivo' | 'negativo'>; onPerson: (name: string) => void }) {
   const pos = sent === 'positivo'
-  const groups = impactGroups(list, sent, 5)
+  // los negativos, por prioridad (seguridad alimentaria → gravedad → a quién culpa → accionabilidad); los positivos, por impacto
+  const groups: (ImpactGroup & { tag?: NegTag })[] = pos ? impactGroups(list, sent, 5) : byPriority(list, 6)
+  const sum = pos ? null : negativeSummary(list)
   const people = topAuthorsBy(list, sent, 6)
   const total = list.filter((c) => !c.isTeam && c.sentiment === sent).length
   const [open, setOpen] = useState<number | null>(null)
@@ -42,11 +72,19 @@ export function ImpactSection({ list, sent, onPerson }: { list: Comment[]; sent:
           <Icon name={pos ? 'thumb_up' : 'thumb_down'} className="!text-[20px]" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="text-lg text-text">{pos ? 'Comentarios positivos de mayor impacto' : 'Comentarios negativos de mayor impacto'}</h3>
+          <h3 className="text-lg text-text">{pos ? 'Comentarios positivos de mayor impacto' : 'Comentarios negativos por prioridad'}</h3>
           <p className="text-xs text-text-2">
             {plural(total, pos ? 'comentario positivo' : 'comentario negativo', pos ? 'comentarios positivos' : 'comentarios negativos')} del público.
-            El impacto suma las reacciones y las respuestas; los comentarios parecidos se agrupan.
+            {pos ? ' El impacto suma las reacciones y las respuestas; los comentarios parecidos se agrupan.'
+              : ' Primero la seguridad alimentaria, luego la gravedad (S1 crítico a S4 bajo), a quién culpa el cliente y si trae datos o pruebas; a igualdad, el impacto. Los parecidos se agrupan.'}
           </p>
+          {sum && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {!!sum.safety && <span className={cn(tagCls, 'inline-flex items-center gap-0.5 bg-error text-surface')}><Icon name="health_and_safety" className="!text-[14px]" />{plural(sum.safety, 'de seguridad alimentaria', 'de seguridad alimentaria')}</span>}
+              {(['S1', 'S2', 'S3', 'S4'] as Severity[]).filter((k) => sum.severity[k]).map((k) => <span key={k} className={cn(tagCls, SEV_CLS[k])}>{k}: {fmtNum(sum.severity[k]!)}</span>)}
+              {Object.entries(sum.topics).sort((a, b) => b[1]! - a[1]!).map(([k, n]) => <span key={k} className={cn(tagCls, 'bg-surface-3 text-text-2')}>{TOPIC_LABEL[k as keyof typeof TOPIC_LABEL]}: {fmtNum(n!)}</span>)}
+            </div>
+          )}
         </div>
       </div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -58,6 +96,7 @@ export function ImpactSection({ list, sent, onPerson }: { list: Comment[]; sent:
                 <span>Impacto <b className="font-medium text-text">{fmtNum(g.impact)}</b></span>
                 {g.items.length > 1 && <span>· {plural(g.items.length, 'comentario parecido', 'comentarios parecidos')} de {plural(g.authors, 'persona', 'personas')}</span>}
               </div>
+              {g.tag && <NegTags t={g.tag} />}
               <Quote c={g.rep} />
               {g.items.length > 1 && (
                 <>
@@ -66,7 +105,7 @@ export function ImpactSection({ list, sent, onPerson }: { list: Comment[]; sent:
                   </button>
                   {open === i && (
                     <div className="mt-2 space-y-2 border-t border-outline-2 pt-2">
-                      {g.items.slice(1).sort((a, b) => impactOf(b) - impactOf(a)).map((c) => <Quote key={c.id} c={c} />)}
+                      {(pos ? g.items.slice(1).sort((a, b) => impactOf(b) - impactOf(a)) : g.items.slice(1)).map((c) => <Quote key={c.id} c={c} />)}
                     </div>
                   )}
                 </>

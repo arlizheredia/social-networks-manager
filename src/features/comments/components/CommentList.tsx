@@ -10,6 +10,7 @@ import { SENT_LABEL, platName } from '../text'
 import { focusName } from '../analysis'
 import type { Comment, Sentiment } from '../types'
 import { ReplyDialog, TeamDialog } from './ReplyDialog'
+import { ATTR_LABEL, classifyNegative, SEVERITY_LABEL, TOPIC_LABEL } from '../negative'
 
 const SENT_CLS: Record<Sentiment, string> = { positivo: 'text-success', neutral: 'text-text-2', negativo: 'text-error' }
 const PAGE = 100
@@ -20,6 +21,8 @@ function CommentCard({ c, depth, onReply, score }: { c: Comment; depth: number; 
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (flash) ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [flash])
   const long = c.text.length > 360 || c.text.split('\n').length > 5
+  // ficha de los negativos del público: gravedad y seguridad alimentaria a la vista, el resto al pasar el ratón
+  const neg = useMemo(() => (c.sentiment === 'negativo' && !c.isTeam && c.text?.trim() ? classifyNegative(c) : null), [c, c.sentiment, c.text])
   return (
     <div ref={ref} className={cn('flex gap-2.5 transition-shadow', flash && 'rounded-2xl ring-2 ring-primary ring-offset-2 ring-offset-surface', depth > 0 && 'ml-6 sm:ml-12', c.needsTeam && 'rounded-2xl border-l-4 border-warn bg-warn-container/45 py-2 pr-2 pl-2')}>
       {c.authorAvatar ? <img src={c.authorAvatar} alt="" loading="lazy" decoding="async" className="size-8 shrink-0 rounded-full object-cover" referrerPolicy="no-referrer" /> : <div className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-3 text-xs font-medium">{(c.authorName || '?').replace(/^@/, '').slice(0, 1).toUpperCase()}</div>}
@@ -40,6 +43,13 @@ function CommentCard({ c, depth, onReply, score }: { c: Comment; depth: number; 
             </>}
           </Popover>
           {c.brandStance && c.sentimentFrom && <span className="inline-flex items-center gap-0.5 font-medium text-error" title="Comparación con la competencia o recomendación en contra: es un punto crítico"><Icon name="warning" className="!text-[14px]" />{c.sentimentFrom.charAt(0).toUpperCase() + c.sentimentFrom.slice(1)}</span>}
+          {neg && (
+            <span className={cn('inline-flex items-center gap-0.5 font-medium', neg.severity === 'S1' || neg.severity === 'S2' ? 'text-error' : neg.severity === 'S3' ? 'text-warn' : 'text-text-2')}
+              title={[`Gravedad ${SEVERITY_LABEL[neg.severity]}: ${neg.why}`, neg.topics.length ? 'Tema: ' + neg.topics.map((k) => TOPIC_LABEL[k]).join(', ') : '', ATTR_LABEL[neg.attribution], `Intensidad ${neg.intensity}`,
+                neg.action === 'genérica' ? 'Genérica (sin datos ni pruebas)' : neg.action === 'datos y pruebas' ? 'Con datos y pruebas' : 'Con datos', neg.pattern ? 'Se repite' : '', neg.contacted ? 'Ya reclamó' : ''].filter(Boolean).join(' · ')}>
+              {neg.safety && <><Icon name="health_and_safety" className="!text-[14px]" />Seguridad alimentaria ·</>}{SEVERITY_LABEL[neg.severity]}
+            </span>
+          )}
           {c._post && <span className="max-w-48 truncate">· {c._post}</span>}
           {score != null && <span className="text-primary">relevancia {Math.round(score * 100)}</span>}
           {c.teamAnswered && !c.isTeam && <span className="text-success">✓ Respondido</span>}

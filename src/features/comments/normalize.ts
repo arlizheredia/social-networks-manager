@@ -1,6 +1,7 @@
 /** Normalización de comentarios: jerarquía, menciones, sentimiento, postura de marca y acuerdo (portado fielmente). */
 import { getPrefs, setPrefs } from './prefs'
 import { detectPlatform, EMOJI_RE, norm, normL, parseFbDate, PLATFORMS, sentiment, tokenize } from './text'
+import { safetyComplaint } from './negative'
 import type { Comment, Meta, Parsed, Platform, RawComment, Sentiment } from './types'
 
 const isOpaqueId = (s: string) => /^MS4wLj/.test(s) || (/^[A-Za-z0-9_-]{24,}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && /[a-z]/.test(s))
@@ -154,9 +155,15 @@ function applySentOverrides(list: Comment[]) {
     c.sentimentManual = true; c.sentimentFrom = 'cambiado a mano'
   })
 }
+/** Seguridad alimentaria (moho, caducado, cuerpo extraño, malestar…): siempre es un comentario negativo, diga lo que diga el resto. */
+function foodSafety(c: Comment) {
+  const why = safetyComplaint(c.text || '')
+  if (!why || c.sentiment === 'negativo') return
+  c.sentimentOwn = c.sentimentScore; c.sentiment = 'negativo'; c.sentimentScore = Math.min(-2, c.sentimentScore); c.sentimentFrom = 'seguridad alimentaria: ' + why
+}
 const SENT_TMP = ['sentimentFrom', 'sentimentOwn', 'brandStance', 'aboutBrand', 'sentimentManual', 'sentimentAuto'] as const
 export function rescoreSentiment(list: Comment[], postAuthor = '', postText = '') {
-  list.forEach((c) => { const s = sentiment(c.text || ''); c.sentiment = s.label; c.sentimentScore = s.score; SENT_TMP.forEach((k) => delete c[k]) })
+  list.forEach((c) => { const s = sentiment(c.text || ''); c.sentiment = s.label; c.sentimentScore = s.score; SENT_TMP.forEach((k) => delete c[k]); foodSafety(c) })
   brandStance(list, postAuthor, postText); applySentOverrides(list); inheritAgreement(list, new Map(list.map((c) => [c.id, c])))
 }
 
@@ -198,6 +205,7 @@ export function finalize(raw: RawComment[], meta: Meta): Comment[] {
     const s = sentiment(c.text); c.sentiment = s.label; c.sentimentScore = s.score
     // reseña sin texto que se incline: manda si recomienda o no la página
     if (c.review && c.review.recommends != null && s.label === 'neutral') { c.sentiment = c.review.recommends ? 'positivo' : 'negativo'; c.sentimentScore = c.review.recommends ? 1 : -1.5 }
+    foodSafety(c)
     c.createdTs = c.createdAt ? Date.parse(c.createdAt) : NaN
     c.dateText = c.dateText ?? ''
     c.dateApprox = !!c.dateApprox
