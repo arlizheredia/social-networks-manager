@@ -7,7 +7,9 @@
 import { SITE_DIMS, type SiteDim, type SiteRow } from './siteAudit'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BrandIcon, Icon } from '@/components/ui'
-import { DataTable, SegmentedBar, ViewToggle } from '@/components/charts/Charts'
+import { DataTable, ViewToggle } from '@/components/charts/Charts'
+import { Donut, RadarChart, radarReading } from './charts'
+import { radarData } from './radar'
 import { cn } from '@/lib/cn'
 import { PROVINCES } from './data'
 import type { CompModel, CompRow } from './analyze'
@@ -63,10 +65,10 @@ function Panel({ title, sub, table, children, className, tableFirst }: { title: 
 }
 
 /* ---------- Indicadores ---------- */
-function Kpi({ label, value, sub, tone, extra }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad'; extra?: ReactNode }) {
+function Kpi({ label, value, sub, tone, extra, icon, brand }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad'; extra?: ReactNode; icon?: string; brand?: boolean }) {
   return (
-    <div className="rounded-2xl bg-surface-2 px-4 py-3">
-      <div className="text-xs text-text-2">{label}</div>
+    <div className={cn('rounded-2xl px-4 py-3', brand ? 'bg-[var(--viz-1-wash)] ring-1 ring-[var(--viz-1)]/25' : 'bg-surface-2')}>
+      <div className="flex items-center gap-1.5 text-xs text-text-2">{icon && <Icon name={icon} className={cn('!text-[16px]', brand ? 'text-[var(--viz-1)]' : 'text-text-3')} />}<span className="min-w-0 truncate">{label}</span></div>
       <div className="mt-0.5 text-2xl leading-8 font-medium text-text tabular-nums">{value}</div>
       {sub && <div className={cn('text-xs', tone === 'good' ? 'text-success' : tone === 'bad' ? 'text-error' : 'text-text-2')}>{tone && <Icon name={tone === 'good' ? 'arrow_downward' : 'arrow_upward'} className="!text-[14px] align-[-2px]" />}{sub}</div>}
       {extra}
@@ -178,11 +180,13 @@ function HBars({ rows, unit, note }: { rows: { label: string; value: number; kin
   return (
     <div ref={ref} className="relative space-y-1.5" onMouseLeave={() => setTip(null)}>
       {rows.map((r) => (
-        <div key={r.label} className="grid grid-cols-[minmax(80px,38%)_1fr_auto] items-center gap-2 text-[13px]"
+        <div key={r.label} className="grid grid-cols-[minmax(80px,38%)_1fr_auto] items-center gap-2.5 text-[13px]"
           onMouseMove={(e) => { const b = ref.current!.getBoundingClientRect(); setTip({ x: e.clientX - b.left, y: e.clientY - b.top, h: b.height, body: <><b>{r.label}</b>{r.kind === 'por confirmar' && ' · sin confirmar'}<br />{r.shown ?? r.value} {unit}</> }) }}>
           <span className={cn('truncate', r.kind === 'marca' ? 'font-medium text-text' : 'text-text-2')} title={r.label}>{r.label}</span>
-          <span className="anim-fill h-3 rounded-r-[4px]" style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: fill(r.kind) === 'transparent' ? 'transparent' : fill(r.kind), border: r.kind === 'por confirmar' ? '2px dashed var(--viz-rival)' : undefined }} />
-          <span className="text-xs text-text-2 tabular-nums">{r.shown ?? r.value}</span>
+          <span className="h-3.5 overflow-hidden rounded-r-[4px] bg-[var(--viz-grid)]/45">
+            <span className="anim-fill block h-full rounded-r-[4px]" style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: fill(r.kind) === 'transparent' ? 'transparent' : fill(r.kind), border: r.kind === 'por confirmar' ? '2px dashed var(--viz-rival)' : undefined }} />
+          </span>
+          <span className={cn('text-xs tabular-nums', r.kind === 'marca' ? 'font-medium text-[var(--viz-1)]' : 'text-text-2')}>{r.shown ?? r.value}</span>
         </div>
       ))}
       {note && <p className="pt-1 text-xs text-text-2">{note}</p>}
@@ -307,6 +311,8 @@ export function CompDashboard({ m }: { m: CompModel }) {
   const socialComps = (S?.byCompetitor || []).filter((b) => b.profiles.length)
   const bestByComp = (S?.byCompetitor || []).filter((b) => b.content.best).sort((a, z) => z.content.best!.reach - a.content.best!.reach)
   const offers = (S?.byCompetitor || []).filter((b) => b.offers.combos > 0).sort((a, z) => z.offers.combos - a.offers.combos)
+  const radar = radarData(m)
+  const reading = radar ? radarReading(radar) : null
   const perLb = (C?.ladder || []).map((l) => ({ who: l.who, kind: l.kind, v: Math.min(...l.combos.map((c) => c.perLb ?? Infinity)) })).filter((x) => isFinite(x.v)).sort((a, b) => a.v - b.v)
   return (
     <div className="mb-6 min-w-0 space-y-4">
@@ -314,15 +320,31 @@ export function CompDashboard({ m }: { m: CompModel }) {
         <div className="min-w-0 basis-full sm:basis-auto sm:flex-1"><h2 className="text-xl">Panel de análisis</h2><p className="text-xs text-text-2">Solo en pantalla: el informe que se exporta no lleva gráficos.</p></div>
         {legend}
       </div>
+      {/* en primer lugar: la marca frente a sus principales competidores */}
+      {radar && (
+        <Panel title={`${m.brand} frente a sus principales competidores`} sub="Cada aspecto de 0 a 100 respecto al mejor del grupo (100 = el mejor). Pasa el ratón por un eje para ver los valores; pulsa un nombre para ocultarlo."
+          table={{ head: ['Aspecto', ...radar.series.map((x) => x.name)], rows: radar.axes.map((a, i) => [a.label, ...radar.series.map((x) => (x.values[i] == null ? 'sin dato' : `${x.values[i]} · ${x.raw[i]}`))]) }}>
+          <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
+            <RadarChart data={radar} />
+            {reading && (reading.wins.length > 0 || reading.loses.length > 0) && (
+              <div className="space-y-3 text-[13px]">
+                {reading.wins.length > 0 && <div className="rounded-2xl bg-success-container/60 p-3"><div className="mb-0.5 flex items-center gap-1 font-medium text-success"><Icon name="trending_up" className="!text-[18px]" />Dónde gana</div><p className="text-text">{reading.wins.join(', ').replace(/^./, (c) => c.toUpperCase())}.</p></div>}
+                {reading.loses.length > 0 && <div className="rounded-2xl bg-error-container/60 p-3"><div className="mb-0.5 flex items-center gap-1 font-medium text-error"><Icon name="trending_down" className="!text-[18px]" />Dónde pierde</div>
+                  <ul className="space-y-0.5 text-text">{reading.loses.map((l) => <li key={l.axis}>{l.axis.replace(/^./, (c) => c.toUpperCase())}: le gana <b className="font-medium">{l.who}</b></li>)}</ul></div>}
+              </div>
+            )}
+          </div>
+        </Panel>
+      )}
       {/* indicadores */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Competidores analizados" value={String(rivals.length)} sub={rivals.some((r) => r.kind === 'por confirmar') ? `${rivals.filter((r) => r.kind === 'por confirmar').length} sin confirmar` : undefined} />
-        <Kpi label="Combo más barato en el oriente" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
-        <Kpi label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
-        <Kpi label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
-        <Kpi label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? (bEntry.currency === 'USD' ? usd(bEntry.price) : `${bEntry.price} ${bEntry.currency}`) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined}
+        <Kpi icon="groups" label="Competidores analizados" value={String(rivals.length)} sub={rivals.some((r) => r.kind === 'por confirmar') ? `${rivals.filter((r) => r.kind === 'por confirmar').length} sin confirmar` : undefined} />
+        <Kpi icon="sell" label="Combo más barato en el oriente" value={C?.floor ? usd(C.floor.combo.price) : '—'} sub={C?.floor ? short(C.floor.who, 22) : undefined} />
+        <Kpi icon="equalizer" label="Mediana del combo de entrada" value={C?.medianMin != null ? usd(C.medianMin) : '—'} sub="de la competencia en el oriente" />
+        <Kpi icon="scale" label="Mejor precio por libra" value={C?.bestPerLb?.combo.perLb != null ? `${C.bestPerLb.combo.perLb} USD/lb` : '—'} sub={C?.bestPerLb ? short(C.bestPerLb.who, 22) : undefined} />
+        <Kpi icon="storefront" brand label={`Combo de entrada de ${short(m.brand, 14)}`} value={bEntry ? (bEntry.currency === 'USD' ? usd(bEntry.price) : `${bEntry.price} ${bEntry.currency}`) : '—'} sub={vsMed != null ? `${vsMed > 0 ? '+' : ''}${vsMed} % frente a la mediana` : bEntry ? undefined : 'sin combos con precio'} tone={vsMed != null ? (vsMed > 0 ? 'bad' : 'good') : undefined}
           extra={bEntry && <div className="mt-1 text-xs text-text-2" title={/^https?:\/\//.test(bEntry.url || '') ? `Precio tomado de ${bEntry.url}` : 'Precio guardado en la ficha'}>«{short(bEntry.name, 40)}»</div>} />
-        <Kpi label="Opinión positiva" value={m.social.total ? `${m.social.posPct} %` : '—'} sub={m.social.total ? `${m.social.negPct} % en contra · ${m.social.total} coment.` : 'sin seguimientos'} />
+        <Kpi icon="sentiment_satisfied" brand label="Opinión positiva" value={m.social.total ? `${m.social.posPct} %` : '—'} sub={m.social.total ? `${m.social.negPct} % en contra · ${m.social.total} coment.` : 'sin seguimientos'} />
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel title="Mapa de posicionamiento" sub="Precio del combo de entrada frente al plazo de entrega" className="lg:col-span-2" tableFirst
@@ -352,7 +374,7 @@ export function CompDashboard({ m }: { m: CompModel }) {
         )}
         {m.social.total > 0 && (
           <Panel title={`Opinión sobre ${m.brand}`} sub={`${m.social.total} comentarios en Facebook`} table={{ head: ['Opinión', 'Comentarios', '%'], rows: [['A favor', m.social.pos, m.social.posPct], ['Neutrales', m.social.neu, 100 - m.social.posPct - m.social.negPct], ['En contra', m.social.neg, m.social.negPct]] }}>
-            <SegmentedBar parts={[{ label: 'A favor', value: m.social.pos, color: 'var(--viz-pos)', ink: 'var(--viz-on-fill)' }, { label: 'Neutrales', value: m.social.neu, color: 'var(--viz-neu)', ink: 'var(--viz-on-neu)' }, { label: 'En contra', value: m.social.neg, color: 'var(--viz-neg)', ink: 'var(--viz-on-fill)' }]} />
+            <Donut center={`${m.social.posPct} %`} sub="a favor" parts={[{ label: 'A favor', value: m.social.pos, color: 'var(--viz-pos)' }, { label: 'Neutrales', value: m.social.neu, color: 'var(--viz-neu)' }, { label: 'En contra', value: m.social.neg, color: 'var(--viz-neg)' }]} />
             {!!C?.demanded.length && <p className="mt-3 text-xs text-text-2">Lo que más piden: {C.demanded.slice(0, 5).map((d) => `${d.product.toLowerCase()} (${d.count})`).join(', ')}.</p>}
           </Panel>
         )}
